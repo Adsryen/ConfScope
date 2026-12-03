@@ -159,7 +159,7 @@ export function validateConfigIssues(content: string, fmt: Format): ValidationIs
       // uniqueKeys 默认开启:重复键会进入 errors;同时捕获语法错误。
       // 解析走 yamlCompat：多行流标量续行缩进这类与运行端（SnakeYAML）不一致的
       // 严格性会被定向修复，真正的语法错误仍照常报出。
-const { doc, mapOffsetToOriginal } = parseYamlDocumentCompat(content, { uniqueKeys: true });
+      const { doc, mapOffsetToOriginal } = parseYamlDocumentCompat(content, { uniqueKeys: true });
       // yaml 的报错文案本身就带「at line L, column C」，这里只补结构化行列供跳转。
       // pos 可能来自「修复后文本」：先换算回原文偏移，行列才对得上用户看到的正文。
       return doc.errors.map((e) => {
