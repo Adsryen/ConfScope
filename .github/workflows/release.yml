@@ -135,11 +135,16 @@ jobs:
             goarch: amd64
           # macos-14 已于 2026-11 从 GitHub 托管 runner 退役：派发落到已下线的
           # macos-14-arm64-us-default 配置上，作业秒级 cancelled（v1.12.0 run 47119408545 实测）。
-          # darwin 两档整体迁到 macos-15；产物名按 platform-goarch 生成，不受影响。
+          # darwin 两档整体迁出 macos-14；产物名按 platform-goarch 生成，不受影响。
           - os: macos-15
             platform: darwin
             goarch: arm64
-          - os: macos-15
+          # amd64 这档刻意走 Intel 池（macos-15-intel，实测 x86_64 / macOS 15.7.9 / Xcode 16.4）：
+          # 1) arm64 池在 macos-14 退役后全网挤到 macos-15，实测排队 15 分钟被判
+          #    "The job was not acquired by Runner of type hosted"（run 47129073381 attempt 1），
+          #    换个标签就是换个池子；2) 宿主即 x86_64，不需要 wails 交叉编译，
+          #    少一层「GOARCH 被静默忽略、发布出打不开的 arm64 壳」的风险面。
+          - os: macos-15-intel
             platform: darwin
             goarch: amd64
           - os: ubuntu-24.04-arm
@@ -275,6 +280,39 @@ jobs:
           fi
         env:
           GOARCH: ${{ matrix.goarch }}
+
+      # 交叉编译要有实据：darwin 两档都跑在 arm64 镜像上（macos-15 标签即 arm64，
+      # macos-14 时代也是），GOARCH 只是传给 wails 的环境变量。若 wails 静默回落到宿主架构，
+      # 产出的 .app 里就是打不开的 arm64 二进制，而 CI 依旧全绿——Intel 用户只有装上去才知道。
+      # 这里用 lipo 直接读 Mach-O 的架构，不符预期就把这条腿判红。
+      - name: Assert macOS binary architecture
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/bin -maxdepth 2 -name '*.app' -type d | head -n 1)"
+          if [ -z "${APP_PATH}" ] || [ ! -d "${APP_PATH}" ]; then
+            echo "ERROR: no .app bundle found under build/bin" >&2
+            ls -laR build/bin || true
+            exit 1
+          fi
+          BIN="${APP_PATH}/Contents/MacOS/ConfScope"
+          test -f "${BIN}" || { echo "ERROR: missing Mach-O at ${BIN}" >&2; exit 1; }
+          ARCHS="$(lipo -archs "${BIN}")"
+          case "${{ matrix.goarch }}" in
+            amd64) WANT="x86_64" ;;
+            arm64) WANT="arm64" ;;
+            *) echo "ERROR: 未预期的 goarch=${{ matrix.goarch }}" >&2; exit 1 ;;
+          esac
+          echo "binary=${BIN} lipo_archs=[${ARCHS}] want=${WANT}"
+          # shellcheck disable=SC2086
+          for a in ${ARCHS}; do
+            if [ "${a}" = "${WANT}" ]; then FOUND=1; fi
+          done
+          if [ "${FOUND:-0}" != "1" ]; then
+            echo "ERROR: darwin/${{ matrix.goarch }} 产物实际架构是 [${ARCHS}]，期望含 ${WANT}" >&2
+            exit 1
+          fi
 
       # macOS 打包成 .dmg 安装镜像
       - name: Package macOS artifact
