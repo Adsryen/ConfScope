@@ -10,6 +10,14 @@
 会校验 tag / package.json / 本文件顶部三处版本一致）。本文件是发布说明的唯一事实源：
 GitHub Release 正文与应用内更新面板都从这里取（scripts/sync-github-release-notes.mjs 与
 scripts/extract-release-notes.mjs），1.0.0 起各段已按 tag 区间提交取证回填。
+
+行尾「仓库指针」约定（1.12.0 起，判据钉在 tests/ux/releaseChainContractStaysAligned.test.ts）：
+每条功能 bullet 的行尾带一层括号，写明这段改动的出处——PR 号、commit 短哈希、落点文件，例如
+  （[#5](https://github.com/Adsryen/ConfScope/pull/5) · [825e9d8](https://github.com/Adsryen/ConfScope/commit/825e9d8) · `src/lib/yamlCompat.ts`）。
+GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用内更新面板是纯文本（没有链接能力），
+抽取时由 changelogSection.mjs 的 stripRepoPointers 把整组括号剥掉，面板只留人话。
+只有真链接才算指针：写成 `825e9d8` 反引号或 (825e9d8) 纯文本都不算，会原样落进应用——
+漏接线时看得见，而不是静默丢信息。贡献者致谢放在该段的「### 致谢」小节。
 -->
 
 ## [Unreleased]
@@ -20,19 +28,30 @@ scripts/extract-release-notes.mjs），1.0.0 起各段已按 tag 区间提交取
 - **编辑态换成 CodeMirror 6**：折叠三角、行号、缩进引导线（画到全部层级）、原生选区与输入法处理。
   折叠规则与浏览态是同一套：YAML 顶层块、JSON 对象、Properties/TOML 段，
   连 `mail: '<p ...>` 这类多行引号标量的顶格续行也能折；浏览态同样可以按层级折叠。
+  （[#5](https://github.com/Adsryen/ConfScope/pull/5) · [825e9d8](https://github.com/Adsryen/ConfScope/commit/825e9d8) · `src/components/CodeEditor.tsx`、`src/lib/codeFold.ts`）
 - **查找栏接回编辑态**：`Ctrl+F` 开栏、Enter / Shift+Enter / F3 / Shift+F3 导航、Esc 按分层归属
   （只收查找栏，不会穿透关掉宿主弹层）；开栏即搜的取词口径与浏览态一致（选区 > 栏内旧词 > 外部搜索词）。
+  （[#5](https://github.com/Adsryen/ConfScope/pull/5) · [825e9d8](https://github.com/Adsryen/ConfScope/commit/825e9d8) · `src/components/CodeEditor.tsx`、`src/components/AlertModal.tsx`）
 - **校验没通过时给出「仍然生成变更计划」出口**：本地解析器的口径不再一票否决——Nacos 发布接口
   不解析正文，真正解析发生在应用启动时，由用户拍板继续；基线未知等硬阻断不受影响。
+  （[#5](https://github.com/Adsryen/ConfScope/pull/5) · [825e9d8](https://github.com/Adsryen/ConfScope/commit/825e9d8) · `src/components/ConfigEditor.tsx`）
 
 ### Fixed
 - **YAML 多行引号标量的顶格续行不再被误判为语法错误**。以前这份配置明明能被服务端正常解析，
   编辑器却报「缺少闭合引号」并拦住生成变更计划；现在解析口径与 Java / Go / Python 主流实现一致，
   只补齐顶格续行的缩进，NBSP / 全角空格等内容字符原样保留，真正的未闭合引号与重复键照常报错。
+  （[825e9d8](https://github.com/Adsryen/ConfScope/commit/825e9d8) · `src/lib/yamlCompat.ts`）
 - **「跳到第 N 行」不再落错位置**：兼容处理后剩余错误的行列坐标换算回原文，
-  校验提示指哪一行就跳哪一行。
+  校验提示指哪一行就跳哪一行。（[825e9d8](https://github.com/Adsryen/ConfScope/commit/825e9d8) · `src/lib/validate.ts`）
 - **编辑态缩略图与查找条的位置修正**：正文顶部留白与缩略图纵向对齐，
   查找条和 ⌕ 按钮在缩略图在场时让出同一份留白，不再压在缩略图上。
+  （[825e9d8](https://github.com/Adsryen/ConfScope/commit/825e9d8) · `src/styles.css`、`src/components/CodeView.tsx`）
+
+### 致谢
+- 本版本的编辑态与 YAML 校验改动来自 [@970023688](https://github.com/970023688) 的投稿；
+  评审提出的两条缺陷——语义空格（NBSP / 全角空格）被当成缩进吃掉、兼容修复后校验跳转错行错列——
+  都在合入前修好，逐条复核后才合并。
+  （[#5](https://github.com/Adsryen/ConfScope/pull/5) · [825e9d8](https://github.com/Adsryen/ConfScope/commit/825e9d8) · 经 [a021422](https://github.com/Adsryen/ConfScope/commit/a021422) 并入 main）
 
 ## [1.11.3] - 2026-11-02
 

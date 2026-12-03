@@ -41,7 +41,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SECTION_LABELS, listChangelogVersions, normalizeVersion } from "../../scripts/changelogSection.mjs";
+import { SECTION_LABELS, findChangelogSection, isGithubOnlyHeading, listChangelogVersions, normalizeVersion, repoReferencesOf, stripRepoPointers, toAppFacingMarkdown } from "../../scripts/changelogSection.mjs";
 import { isGeneratedBody, latestPointerProblem, manualBodyChars, planRelease, renderReleaseBody, resolveCompareBase } from "../../scripts/sync-github-release-notes.mjs";
 import { PROJECT_ROOT, stripComments } from "./scanUtils";
 
@@ -957,7 +957,10 @@ describe("发布说明的两个消费方同源（轮58）", () => {
         // 两边口径的差别就是 markdown 记号：比之前统一剥掉
         .map((line) => line.replace(/`([^`]*)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"));
     const plainBullets = bullets(plain.stdout);
-    const bodyBullets = bullets(readFileSync(bodyFile, "utf8"));
+    // 网页侧独有的两类内容（行尾仓库指针、致谢小节）先用共用口径收敛，再逐条比。
+    // 归一化必须由 scripts/changelogSection.mjs 提供：测试里另写一份"看起来一样"的规则，
+    // 就等于把同源判据钉在自己的副本上，抽取脚本改了口径也不会红。
+    const bodyBullets = bullets(toAppFacingMarkdown(readFileSync(bodyFile, "utf8")));
     expect(plainBullets.length).toBeGreaterThan(3);
     expect(bodyBullets).toEqual(plainBullets);
   });
@@ -969,6 +972,91 @@ describe("发布说明的两个消费方同源（轮58）", () => {
     const fixture = runSyncScript(["--print-body=0.9.8", `--changelog=${join(fixtureDir(), "CHANGELOG.md")}`]);
     expect(fixture.code, "段落抽得出就不该非 0").toBe(0);
     expect(fixture.stdout, "CHANGELOG 的最后一段没有下一段可依，退回 commits 链接").toContain(`/commits/v0.9.8`);
+  });
+});
+
+// 轮150：CHANGELOG 每条功能 bullet 行尾带「仓库指针」（PR / commit 链接 + 落点文件），
+// GitHub Release 正文原样渲染成可点的出处；应用内更新面板是纯文本（pre-wrap、点不动链接），
+// 抽取时整组剥掉，致谢小节也只给网页看。
+// 判据落在共用口径上：网页与应用的差异必须正好是这两类内容，多一分就是漂移。
+describe("发布说明的仓库指针与致谢（轮150）", () => {
+  const changelog = readFileSync(join(PROJECT_ROOT, "CHANGELOG.md"), "utf8");
+
+  /** 段落的 bullet 块：返回每条 bullet 的最后一行（指针按行尾匹配，多行 bullet 落在末行）。 */
+  function bulletLastLines(body: string): string[] {
+    const lines = body.split("\n");
+    const isBoundary = (line: string) => /^[-*] \S/.test(line.trimStart()) || /^\s{0,3}#/.test(line);
+    const starts = lines
+      .map((line, index) => (/^[-*] \S/.test(line.trimStart()) ? index : -1))
+      .filter((index) => index >= 0);
+    return starts.map((start) => {
+      // 块到「下一条 bullet 或下一个小节标题」为止：漏掉标题边界会把 `### Fixed` 当成末行
+      let last = lines[start].trimEnd();
+      for (let index = start + 1; index < lines.length; index += 1) {
+        if (isBoundary(lines[index])) break;
+        if (lines[index].trim()) last = lines[index].trimEnd();
+      }
+      return last;
+    });
+  }
+
+  it("口径单元：真链接才算指针，裸哈希原样留着（所以漏接线看得见）", () => {
+    const withPointer = "修好了折叠。（[#5](https://github.com/" + REPO + "/pull/5) · [825e9d8](https://github.com/" + REPO + "/commit/825e9d8) · `src/lib/x.ts`）";
+    expect(stripRepoPointers(withPointer)).toBe("修好了折叠。");
+    expect(repoReferencesOf(withPointer)).toEqual(["5", "825e9d8"]);
+    // 变异对照：括号里没有真链接 ⇒ 不是指针，一个字符都不该动
+    expect(stripRepoPointers("修好了折叠。（825e9d8）")).toBe("修好了折叠。（825e9d8）");
+    expect(stripRepoPointers("修好了折叠。（[825e9d8](https://example.com/x/commit/825e9d8)）")).toBe("修好了折叠。（[825e9d8](https://example.com/x/commit/825e9d8)）");
+    expect(repoReferencesOf("修好了折叠。（825e9d8）")).toEqual([]);
+    // 句中括号不是指针：只有行尾那一组才归网页侧
+    expect(stripRepoPointers("Esc 按分层归属（只收查找栏）不动它")).toBe("Esc 按分层归属（只收查找栏）不动它");
+  });
+
+  it("致谢小节只在网页侧，同段其它小节照常进应用", () => {
+    expect(isGithubOnlyHeading("### 致谢")).toBe(true);
+    expect(isGithubOnlyHeading("## Acknowledgments")).toBe(true);
+    expect(isGithubOnlyHeading("### 修复")).toBe(false);
+    const appFacing = toAppFacingMarkdown("### 修复\n- 修好了\n### 致谢\n- 谢谢 @octocat\n### 安全\n- 补了闸门");
+    expect(appFacing).toContain("修好了");
+    expect(appFacing).toContain("补了闸门");
+    expect(appFacing).not.toContain("谢谢");
+  });
+
+  it(`真实 [${PKG_VERSION}] 段落：每条 bullet 行尾都解析得出仓库引用，且有 commit 级指针`, () => {
+    const section = findChangelogSection(changelog, PKG_VERSION);
+    expect(section, `CHANGELOG 没有 [${PKG_VERSION}] 段落`).not.toBeNull();
+    const lasts = bulletLastLines(section!.body);
+    expect(lasts.length, "当前版本段落应该有多条 bullet").toBeGreaterThanOrEqual(6);
+    for (const last of lasts) {
+      expect(repoReferencesOf(last).length, `bullet 行尾缺仓库指针：${last}`).toBeGreaterThan(0);
+    }
+    const commits = lasts.flatMap((line) => repoReferencesOf(line)).filter((ref) => /^[0-9a-f]{7,40}$/.test(ref));
+    expect(new Set(commits).size, "整段至少要指到具体 commit，不能只挂 PR").toBeGreaterThan(0);
+    expect(section!.body, "致谢小节要点名 PR 作者").toMatch(/###\s*致谢/);
+    expect(section!.body).toMatch(/\[@[A-Za-z0-9-]+\]\(https:\/\/github\.com\//);
+  });
+
+  it("实跑两个消费方：网页侧留可点出处，应用侧连 github.com 与裸哈希都不该出现", () => {
+    const plain = runNotesScript([PKG_VERSION]);
+    expect(plain.code, plain.stderr).toBe(0);
+    expect(plain.stdout).not.toContain("github.com");
+    expect(plain.stdout).not.toMatch(/\b[0-9a-f]{7,40}\b/);
+    expect(plain.stdout).not.toContain("致谢");
+    const dir = fixtureDir();
+    const bodyFile = join(dir, "release-body.md");
+    expect(runSyncScript([`--print-body=${PKG_VERSION}`, `--out=${bodyFile}`]).code).toBe(0);
+    const body = readFileSync(bodyFile, "utf8");
+    expect(body).toContain(`https://github.com/${REPO}/commit/`);
+    expect(body).toContain(`https://github.com/${REPO}/pull/`);
+    expect(body).toContain("致谢");
+    // 归一化之后必须与应用侧逐字对齐——差异只允许是指针与致谢这两类
+    const fold = (text: string) =>
+      text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => /^[-*] \S/.test(line))
+        .map((line) => line.replace(/`([^`]*)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"));
+    expect(fold(toAppFacingMarkdown(body))).toEqual(fold(plain.stdout));
   });
 });
 

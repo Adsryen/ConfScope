@@ -15,6 +15,8 @@
 // 段落定位与中文小节口径都走 scripts/changelogSection.mjs（轮58 起与
 // sync-github-release-notes.mjs 同源），本文件只负责"给应用更新面板看的纯文本"这一层的
 // 记号处理：white-space: pre-wrap 的纯文本里留 markdown 记号就是噪点。
+// 应用侧口径由 changelogSection.mjs 的 toAppFacingMarkdown 统一负责（轮150 起）：
+// 行尾「仓库指针」（commit/PR 链接 + 落点文件）整组剥掉，`### 致谢` 这类只给网页看的小节整段丢掉。
 //
 // 用法:
 //   node scripts/extract-release-notes.mjs 1.9.2
@@ -25,7 +27,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SECTION_LABELS, findChangelogSection } from "./changelogSection.mjs";
+import { SECTION_LABELS, findChangelogSection, toAppFacingMarkdown } from "./changelogSection.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -49,7 +51,8 @@ function stripHtmlComments(text) {
 export function extractReleaseNotes(markdown, version) {
   const section = findChangelogSection(markdown, version);
   if (!section) return null;
-  const body = stripHtmlComments(section.body);
+  // 先按应用侧口径收敛（丢 GitHub 专有小节、剥行尾仓库指针），再走记号处理
+  const body = toAppFacingMarkdown(stripHtmlComments(section.body));
 
   const lines = [];
   let sawContent = false;
@@ -69,7 +72,9 @@ export function extractReleaseNotes(markdown, version) {
     }
     sawContent = true;
     // 缩进的 bullet 要保住相对缩进，所以只 trimStart 不 trim
-    lines.push(stripInlineMarkdown(line.trimStart()));
+    const rendered = stripInlineMarkdown(line.trimStart());
+    // 剥掉整行只有仓库指针的那一行后可能留下空行：别让它在 bullet 中间截断
+    if (rendered.trim()) lines.push(rendered);
   }
   return sawContent ? lines.join("\n") : "";
 }
