@@ -1,10 +1,12 @@
 /**
  * 编辑态两层文字的度量必须同源（轮107 光标错位事故后新增）。
  *
- * 缺陷形状：配置浏览的编辑态不是普通 textarea，而是「透明 textarea 叠在高亮 <pre> 之上」——
+ * 轮107 的缺陷形状：配置浏览的编辑态当时不是普通 textarea，而是「透明 textarea 叠在高亮 <pre> 之上」——
  * 用户看到的字形画在 pre 层（带 .search-hit 命中底、hljs-* 语法色），
  * 光标与选区由 textarea 层自己画。两层靠相同的字体、字号、行高、内边距才能逐字符对齐，
  * 只要有一条只作用于字形层的规则声明了参与布局的属性，两层就从那一刻起错位。
+ * 轮135 起编辑态换成 CodeMirror 6 单层渲染（同一层既画字形也画光标/选区），
+ * 两层分叉的物理前提已经不存在：守卫改为钉住「旧双层结构不许回流」+「几何只在 editorTheme 一处声明」。
  *
  * 实测代价：给命中词加 padding: 0 1px 之后，单行 4 处命中把可见文字一路推右，
  * 最坏 dx = 8.07px ≈ 1.07 个字符宽（12.5px 等宽字体下 7.53px/字符）。
@@ -38,10 +40,11 @@ import { describe, expect, it } from "vitest";
 
 const PROJECT_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CSS_PATH = join(PROJECT_ROOT, "src/styles.css");
+const EDITOR_PATH = join(PROJECT_ROOT, "src/components/CodeEditor.tsx");
 
-/** 字形层：透明 textarea 底下那层高亮文本，命中词与语法着色都画在这里。 */
+/** 旧实现的字形层选择器。轮135 之后编辑态是 CodeMirror 单层，这些类名不许回流。 */
 const GLYPH_LAYER_RE = /\.search-hit|\.hljs-[\w-]*|\[class\*="hljs-"\]|\.code-editor-pre/;
-/** 光标层：真的 textarea，光标和选区由它画，内容本身是透明的。 */
+/** 旧实现的光标层（透明 textarea）。同上，已由 CodeMirror 的 contenteditable 取代。 */
 const CARET_LAYER_RE = /\.code-editor-ta\b/;
 
 /**
@@ -95,7 +98,6 @@ const METRIC_PROPS = [
   "scale",
 ];
 
-/** 两层共用的那份规则必须声明的几何属性——只在一份规则里写一遍，改一处两层同时生效。 */
 /**
  * 字形层唯一合法的布局声明：把这一层交回容器/继承的中性值。
  * 表里没有的那些属性（display / position / width / transform / zoom…）写不出中性值，
@@ -145,8 +147,6 @@ function isNeutralMetric(decl: { prop: string; value: string }): boolean {
 function metricOffenders(rule: Rule): Array<{ prop: string; value: string; line: number }> {
   return rule.decls.filter((decl) => METRIC_PROPS.includes(decl.prop) && !isNeutralMetric(decl));
 }
-
-const SHARED_GEOMETRY_PROPS = ["font-family", "font-size", "line-height", "padding", "tab-size", "white-space"];
 
 interface Rule {
   /** 逗号拆开的选择器项，浏览器认的是每一项 */
@@ -225,16 +225,13 @@ function collectRules(text: string, baseLine = 1): Rule[] {
 
 const CSS = blankComments(readFileSync(CSS_PATH, "utf8"));
 const RULES = collectRules(CSS);
+const EDITOR = readFileSync(EDITOR_PATH, "utf8");
 
 /** 只命中字形层、没同时命中光标层的规则——它的布局属性只会被一层吃到。 */
 function glyphOnlyRules(rules: Rule[] = RULES): Rule[] {
   const hitGlyph = (rule: Rule) => rule.sels.some((sel) => GLYPH_LAYER_RE.test(sel));
   const hitCaret = (rule: Rule) => rule.sels.some((sel) => CARET_LAYER_RE.test(sel));
   return rules.filter((rule) => hitGlyph(rule) && !hitCaret(rule));
-}
-
-function sharedRule(): Rule | undefined {
-  return RULES.find((rule) => rule.sels.some((sel) => GLYPH_LAYER_RE.test(sel)) && rule.sels.some((sel) => CARET_LAYER_RE.test(sel)));
 }
 
 describe("编辑态字形层与光标层的度量对齐", () => {
@@ -283,12 +280,14 @@ describe("编辑态字形层与光标层的度量对齐", () => {
     ).toEqual([]);
   });
 
-  it("两层共用的几何只在一份规则里声明", () => {
-    const rule = sharedRule();
-    expect(rule, "找不到同时命中 .code-editor-pre 与 .code-editor-ta 的那份共用规则，改名要连这份守卫一起改").toBeDefined();
-    const declared = new Set((rule?.decls ?? []).map((decl) => decl.prop));
-    const missing = SHARED_GEOMETRY_PROPS.filter((prop) => !declared.has(prop));
-    expect(missing, `这些几何属性必须在两层共用的规则里写一遍，拆到两层各写一份迟早对不上：${missing.join(", ")}`).toEqual([]);
+  it("编辑态单层渲染：几何只在 CodeMirror 主题里声明一处，旧双层规则不许回流", () => {
+    // 旧实现把几何拆在 .code-editor-pre / .code-editor-ta 两层各写一份（「共用规则」就是对齐前提）。
+    // CodeMirror 只有一个渲染层，这两组类名一旦回流就意味着又长出了第二层。
+    expect(CSS, "旧的双层字形层 .code-editor-pre 回流了：编辑态的几何会重新分家").not.toMatch(/\.code-editor-pre\b/);
+    expect(CSS, "旧的双层光标层 .code-editor-ta 回流了：编辑态的几何会重新分家").not.toMatch(/\.code-editor-ta\b/);
+    // 行高这类参与网格的几何只许在 editorTheme 里声明一次，拆成两处迟早对不上。
+    expect(EDITOR, "找不到 ROW_H 常量").toMatch(/const ROW_H = \d+/);
+    expect(EDITOR.match(/lineHeight:/g) ?? [], "lineHeight 必须只在 editorTheme 里声明一处").toHaveLength(1);
   });
 
   it("命中高亮只用不参与布局的手段表达", () => {
@@ -301,17 +300,19 @@ describe("编辑态字形层与光标层的度量对齐", () => {
     });
   });
 
-  it("透明 textarea 的选区自己定色，字形才不被刷掉", () => {
-    const selection = RULES.find((rule) => rule.sels.includes(".code-editor-ta::selection"));
-    expect(selection, "选区规则被删掉了：textarea 默认选区是实心蓝加白字，会把 pre 层画出来的字形糊掉").toBeDefined();
-    const decls = selection?.decls ?? [];
+  it("编辑器选区自己定色，且不把字形刷掉", () => {
+    // 旧实现是透明 textarea 的 ::selection 自己声明 color: transparent，让 pre 层的字形透出来。
+    // CodeMirror 单层渲染后字形就在这一层：选区只许加半透明底色，绝不许把文字颜色设成 transparent
+    // （那等于把选中的字擦掉），也不许退回浏览器默认的实心蓝。
+    const selection = /"&\.cm-focused \.cm-selectionBackground, \.cm-selectionBackground, \.cm-content ::selection": \{([^}]*)\}/.exec(
+      EDITOR
+    );
+    expect(selection, "CodeMirror 的选区规则被删掉了：默认选区是实心蓝加白字，会把选中字形糊掉").not.toBeNull();
+    const body = selection![1];
+    expect(body, "选区必须自己声明底色，否则又是浏览器默认实心蓝").toMatch(/backgroundColor: "rgba\(64, 120, 200, 0\.35\)"/);
     expect(
-      decls.some((decl) => decl.prop === "color" && decl.value === "transparent"),
-      "选区里的 color 必须是 transparent，字形要靠字形层透出来"
-    ).toBe(true);
-    expect(
-      decls.some((decl) => decl.prop.startsWith("background")),
-      "选区必须自己声明底色，否则又是浏览器默认实心蓝"
-    ).toBe(true);
+      /(^|[\s{;])color:/.test(body),
+      "选区规则不许写 color（transparent 会把字形擦掉，实色会盖掉语法配色）：字形就在这一层，只靠半透明底色表达选中"
+    ).toBe(false);
   });
 });

@@ -115,23 +115,23 @@ describe("浏览态收起查找条把焦点还给正文区（波38 R62）", () =
   });
 });
 
-describe("编辑态收起查找条把焦点还给 textarea（与浏览态口径一致）", () => {
-  it("Ctrl+F 开栏后 Esc 归还 textarea", () => {
+describe("编辑态收起查找条把焦点还给编辑区（与浏览态口径一致）", () => {
+  it("Ctrl+F 开栏后 Esc 归还编辑区", () => {
     const { container } = withI18n(<CodeEditor value={MULTI} onChange={() => {}} format="Properties" />);
-    const ta = container.querySelector("textarea") as HTMLTextAreaElement;
+    const ta = container.querySelector(".cm-content") as HTMLElement;
 
-    fireEvent.keyDown(ta, { key: "f", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
     fireEvent.keyDown(findInput(container) as HTMLInputElement, { key: "Escape" });
 
     expect(findInput(container)).toBeNull();
     expect(document.activeElement).toBe(ta);
   });
 
-  it("点 ✕ 归还 textarea（两条出口同一个函数）", () => {
+  it("点 ✕ 归还编辑区（两条出口同一个函数）", () => {
     const { container } = withI18n(<CodeEditor value={MULTI} onChange={() => {}} format="Properties" />);
-    const ta = container.querySelector("textarea") as HTMLTextAreaElement;
+    const ta = container.querySelector(".cm-content") as HTMLElement;
 
-    fireEvent.keyDown(ta, { key: "f", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
     fireEvent.click(closeButton(container) as HTMLButtonElement);
 
     expect(findInput(container)).toBeNull();

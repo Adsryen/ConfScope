@@ -13,6 +13,11 @@
  * 还钉一条口径收敛：开栏 / 改词 / 导航的落地原先分家（一条 useEffect 在绘制后滚、updater 在
  * 更新中滚），合并成 useLayoutEffect 里同一次「提交后、绘制前」落地。分家的代价量过：
  * 绘制后才滚会先闪一帧旧位置，两条出口还会互相覆盖。
+ *
+ * CodeMirror 版编辑态（CodeEditor）换了实现形态但约束不变：视口由 CodeMirror 自己管，
+ * 落地是 `useEffect` 里的 `revealHit(...)`，依赖只有纯计数器 `navTick`（正文不进依赖，
+ * 改词不把视口从正在编辑的行拽走）；出口仍然恰好一条，导航仍然是 `setActiveIdx` + `setNavTick`
+ * 两个纯 updater。守卫对它是「两种 hook 都算，带定位的效果只能有一条 + 依赖必须是 navTick」。
  */
 import { describe, expect, it } from "vitest";
 import { readScannedSource } from "./scanUtils";
@@ -96,10 +101,25 @@ function paintOrderViolation(src: string): string | null {
   return null;
 }
 
-/** 唯一那条绘制前的落地效果（顺带钉住「恰好一条」，取到多条就是守卫在空转）。 */
-function landingBlock(src: string): string {
-  const landing = effectBlocks(src, "useLayoutEffect").filter((block) => VERTICAL_LANDING.test(block));
-  expect(landing.length, `绘制前的落地效果应有且只有一条，找到 ${landing.length} 条`).toBe(1);
+/**
+ * 编辑态（CodeMirror 版）的落地出口：定位走 `revealHit`，落地排在绘制后的 useEffect 里
+ * （正文由 CodeMirror 自己管 DOM，不存在「绘制前量矩形 / 先闪一帧旧位置」那条口径），
+ * 所以出口的判据是「不区分 hook 种类，带定位的效果恰好一条」。
+ */
+function editorLandingViolation(src: string): string | null {
+  const landing = [...effectBlocks(src, "useEffect"), ...effectBlocks(src, "useLayoutEffect")].filter((block) =>
+    VERTICAL_LANDING.test(block)
+  );
+  if (landing.length !== 1) return `编辑态的垂直落地出口应恰好一条，找到 ${landing.length} 条`;
+  return null;
+}
+
+/** 编辑态唯一那条落地效果（两种 hook 都算，取到多条交给上层判红）。 */
+function anyLandingBlock(src: string): string {
+  const landing = [...effectBlocks(src, "useEffect"), ...effectBlocks(src, "useLayoutEffect")].filter((block) =>
+    VERTICAL_LANDING.test(block)
+  );
+  expect(landing.length, `编辑态的落地效果应有且只有一条，找到 ${landing.length} 条`).toBe(1);
   return landing[0];
 }
 
@@ -118,24 +138,20 @@ function effectDeps(block: string): string {
  * 光标会在下一个字被从正在编辑的行拽走——配置直接改到别的行上去。
  */
 function landingFollowsBodyViolation(src: string): string | null {
-  const deps = effectDeps(landingBlock(src));
-  if (/\b(doc|lines|hits|html|totalLines)\b/.test(deps)) {
+  const deps = effectDeps(anyLandingBlock(src));
+  if (/\b(doc|lines|hits|html|totalLines|value|code|effectiveTerm)\b/.test(deps)) {
     return `正文进了落地依赖：打字会把光标与视口从正在编辑的那行拽到第一处命中（[${deps.trim()}]）`;
   }
   return null;
 }
 
-/** 编辑态专属的口径（轮30 F-22）：垂直落地必须排在「换类 + 水平定位」那条之前。 */
-function landingBeforeDecorateViolation(src: string): string | null {
-  const landing = landingBlock(src);
-  const decorate = effectBlocks(src, "useLayoutEffect").find((b) => b.includes("revealMarkHorizontally"));
-  expect(decorate, "没找到换类 + 水平定位那条效果，这条守卫在空转").toBeTruthy();
-  const at = src.indexOf(landing);
-  const decorateAt = src.indexOf(decorate as string);
-  expect(at, "落地效果不在源文件里（切片口径失效）").toBeGreaterThanOrEqual(0);
-  // 同一批 useLayoutEffect 按声明顺序执行：排在后面就会先按旧位置量一次矩形
-  if (at > decorateAt) return "垂直落地声明在「换类 + 水平」之后：同一次提交里量到的是没滚过的旧位置";
-  return null;
+/**
+ * 编辑态专属的口径（轮30 F-22 的新形状）：落地只在导航时发生。
+ * CodeMirror 版用一个纯计数器 `navTick` 表达「我又跳了一次」，正文不进依赖；
+ * 少了 navTick，落地就退回「只靠 activeIdx 变了触发」，单命中时再按 Enter 一动不动。
+ */
+function landingDrivenByNavTick(src: string): boolean {
+  return /\bnavTick\b/.test(effectDeps(anyLandingBlock(src)));
 }
 
 /** F-18 判据：落地不许只靠 activeIdx 变化被触发。 */
@@ -166,9 +182,9 @@ describe("跳下一处的副作用留在更新之外（轮29 F-17 / F-18）", ()
 
   it("编辑态的垂直落地也只有一个出口，且不跟正文变化跑（轮30 F-22）", () => {
     const src = readScannedSource(CODE_EDITOR);
-    expect(paintOrderViolation(src), "编辑态的落地出口形状不对").toBeNull();
+    expect(editorLandingViolation(src), "编辑态的落地出口形状不对").toBeNull();
     expect(landingFollowsBodyViolation(src), "编辑态的落地不许把正文也算作触发条件").toBeNull();
-    expect(landingBeforeDecorateViolation(src), "编辑态的垂直落地要排在换类 + 水平之前").toBeNull();
+    expect(landingDrivenByNavTick(src), "编辑态的落地不再由导航计数驱动：单命中时再跳一次一动不动").toBe(true);
   });
 
   it("落地顺序：垂直 → 换当前命中的类 → 水平（先切类才量得准）", () => {
@@ -202,13 +218,16 @@ describe("守卫自身不空转：五种退回必须判红", () => {
   it("退回「编辑态 updater 里定位」判红", () => {
     const honest = readScannedSource(CODE_EDITOR);
     expect(updaterSideEffectViolation(honest)).toBeNull();
-    const regressed = honest.replace("revealHit(hits[next]);", "").replace(
-      "commitActiveIdx(next);",
-      `commitActiveIdx(() => {
+    // CodeMirror 版的提交口是 setActiveIdx（不再有 commitActiveIdx 那条口径）
+    const regressed = honest.replace(
+      "setActiveIdx((prev) => (prev + delta + hits.length) % hits.length);",
+      `setActiveIdx((prev) => {
+        const next = (prev + delta + hits.length) % hits.length;
         revealHit(hits[next]);
         return next;
       });`
     );
+    expect(regressed !== honest, "变异没落到 updater 里，这条自检是空转").toBe(true);
     expect(updaterSideEffectViolation(regressed), "编辑态把定位塞回 updater 却没判红").not.toBeNull();
   });
 
@@ -248,29 +267,32 @@ ${ANCHOR}`
     expect(regressed.indexOf("scrollLineIntoView("), "撤掉垂直落地后这条判据不再成立（vertical 取到 -1）").toBe(-1);
   });
 
-  it("退回「编辑态的落地写在绘制后的 useEffect 里」判红", () => {
+  it("退回「编辑态多开第二条落地出口」判红", () => {
     const honest = readScannedSource(CODE_EDITOR);
-    const landing = landingBlock(honest);
-    const regressed = honest.replace(landing, landing.replace("useLayoutEffect", "useEffect"));
-    expect(regressed, "变异没落到编辑态的落地效果上，这条自检是空转").not.toBe(honest);
-    expect(paintOrderViolation(regressed), "编辑态的落地退回绘制后的 useEffect 却没判红").not.toBeNull();
+    expect(editorLandingViolation(honest)).toBeNull();
+    const landing = anyLandingBlock(honest);
+    // 复制一份同样的落地 effect：两条出口会互相覆盖，也说明「唯一出口」失守
+    const regressed = honest.replace(landing, `${landing}\n\n${landing}`);
+    expect(regressed !== honest, "变异没落到落地效果上，这条自检是空转").toBe(true);
+    expect(editorLandingViolation(regressed), "多开第二条落地出口却没判红").not.toBeNull();
   });
 
   it("退回「正文进了编辑态落地的依赖」判红", () => {
     const honest = readScannedSource(CODE_EDITOR);
-    const landing = landingBlock(honest);
-    const regressed = honest.replace(landing, landing.replace("[findOpen,", "[html, findOpen,"));
-    expect(regressed, "变异没改到依赖数组，这条自检是空转").not.toBe(honest);
+    const landing = anyLandingBlock(honest);
+    expect(landing, "取样点漂了：编辑态的落地依赖不再是 navTick").toContain("[navTick]");
+    const regressed = honest.replace(landing, landing.replace("[navTick]", "[navTick, value]"));
+    expect(regressed !== honest, "变异没改到依赖数组，这条自检是空转").toBe(true);
     expect(landingFollowsBodyViolation(regressed), "正文进了落地依赖却没判红（打字会拽走光标）").not.toBeNull();
   });
 
-  it("退回「编辑态的落地声明在换类之后」判红", () => {
+  it("退回「落地不再跟 navTick 走」判红", () => {
     const honest = readScannedSource(CODE_EDITOR);
-    const landing = landingBlock(honest);
-    const decorate = effectBlocks(honest, "useLayoutEffect").find((b) => b.includes("revealMarkHorizontally")) as string;
-    // 把两条对调：落地跑到换类 + 水平之后
-    const swapped = honest.replace(landing, "@@LANDING@@").replace(decorate, landing).replace("@@LANDING@@", decorate);
-    expect(swapped, "对调没改动源码，这条自检是空转").not.toBe(honest);
-    expect(landingBeforeDecorateViolation(swapped), "落地排在换类之后却没判红").not.toBeNull();
+    const landing = anyLandingBlock(honest);
+    expect(landingDrivenByNavTick(honest), "编辑态的落地本来就没有导航计数，这条自检是空转").toBe(true);
+    // 换成只跟正文走：单命中时再按 Enter 不会被触发，正好是 F-18 的复发形状
+    const regressed = honest.replace(landing, landing.replace("[navTick]", "[value]"));
+    expect(regressed !== honest, "变异没落到依赖数组上，这条自检是空转").toBe(true);
+    expect(landingDrivenByNavTick(regressed), "落地不再由导航计数驱动却没判红").toBe(false);
   });
 });

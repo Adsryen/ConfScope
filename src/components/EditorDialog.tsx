@@ -52,8 +52,8 @@ export default function EditorDialog({ title, hint, active, onClose, footer, chi
   // 这段 effect 排在 useDialogFocus 之后，覆盖它的默认落点；不碰选区（不擅自把光标甩到文首或文末）。
   useEffect(() => {
     if (!visible) return;
-    const textarea = modalRef.current?.querySelector<HTMLTextAreaElement>(".code-editor-ta");
-    textarea?.focus();
+    const body = modalRef.current?.querySelector<HTMLElement>(".cm-content");
+    body?.focus();
   }, [visible]);
 
   return (

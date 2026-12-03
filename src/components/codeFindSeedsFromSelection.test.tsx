@@ -15,6 +15,7 @@ import CodeView from "./CodeView";
 import CodeEditor from "./CodeEditor";
 import { clearViewState } from "../lib/viewState";
 import { MAX_FIND_TERM_FROM_SELECTION } from "../lib/findSelection";
+import { getEditorText, setEditorSelection } from "./codeEditorTestSupport";
 
 const BROWSE_CODE = 'server.port=8080\nname = "confscope"\nqps: 10000\nport = 8081\n';
 
@@ -207,11 +208,10 @@ describe("编辑态：textarea 的选中内容同样能开栏即搜", () => {
     (document.activeElement as HTMLElement | null)?.blur?.();
   });
 
-  it("textarea.setSelectionRange 后按 Ctrl+F，查找词来自选区首行", () => {
+  it("编辑器选区后按 Ctrl+F，查找词来自选区首行", () => {
     const { container } = render(<EditHarness />);
-    const ta = container.querySelector("textarea") as HTMLTextAreaElement;
-    const start = ta.value.indexOf('name = "confscope"');
-    ta.setSelectionRange(start, start + 'name = "confscope"'.length);
+    const start = getEditorText(container).indexOf('name = "confscope"');
+    setEditorSelection(start, start + 'name = "confscope"'.length, container);
 
     openWithCtrlF();
 
@@ -224,8 +224,7 @@ describe("编辑态：textarea 的选中内容同样能开栏即搜", () => {
         <CodeEditor value={BROWSE_CODE} onChange={() => {}} format="Properties" searchTerm="port" />
       </I18nProvider>
     );
-    const ta = container.querySelector("textarea") as HTMLTextAreaElement;
-    ta.setSelectionRange(3, 3);
+    setEditorSelection(3, 3, container);
 
     openWithCtrlF();
 
@@ -237,8 +236,7 @@ describe("编辑态：textarea 的选中内容同样能开栏即搜", () => {
     openWithCtrlF();
     fireEvent.change(findInput(container) as HTMLInputElement, { target: { value: "port" } });
 
-    const ta = container.querySelector("textarea") as HTMLTextAreaElement;
-    ta.setSelectionRange(0, "server.port".length);
+    setEditorSelection(0, "server.port".length, container);
     fireEvent.keyDown(window, { key: "f", ctrlKey: true });
 
     expect(findInput(container)?.value).toBe("server.port");

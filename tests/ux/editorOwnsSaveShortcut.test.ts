@@ -19,8 +19,14 @@ const LIB = "src/lib/saveShortcut.ts";
 const EDITOR = "src/components/CodeEditor.tsx";
 const APP = "src/App.tsx";
 
-/** 编辑区里的接管：判据 + 拦默认行为 + 调宿主 onSave，三件缺一都算没接管成功。 */
-const EDITOR_HANDOFF = /if \(onSave && isSaveShortcutKey\(e\)\) \{\s*e\.preventDefault\(\);\s*onSave\(\);/;
+/**
+ * 编辑区里的接管：CodeMirror keymap 里一条 `Mod-s`，拦默认行为 + 调宿主 onSave，
+ * 三件必须同处一个条目——少一件就不是「编辑区自己接管」，而是交给原生 / 全局兜底。
+ */
+const EDITOR_HANDOFF =
+  /key:\s*"Mod-s",\s*preventDefault:\s*true,\s*run:\s*\(\)\s*=>\s*\{\s*onSaveRef\.current\?\.\(\);\s*return true;\s*\}/;
+/** 保存键的声明处：全站只许出现在编辑区那条 keymap 里（第二处监听 = 一次按键存两遍）。 */
+const SAVE_KEY_DECL = /key:\s*"Mod-s"/g;
 /** 宿主接线点。 */
 const WIRING = /onSave=\{/g;
 /** 自己手搓保存判据（绕过单一事实源）。 */
@@ -41,11 +47,29 @@ describe("保存快捷键只认一个出口（波27 R47）", () => {
     expect(lib).toMatch(/window\.addEventListener\("keydown", onKeyDown\)/);
   });
 
-  it("编辑区真的接管了 Ctrl/Cmd+S：判据、preventDefault、onSave 一次到位", () => {
+  it("编辑区真的接管了 Ctrl/Cmd+S：Mod-s 条目、preventDefault、onSave 一次到位", () => {
     const editor = readScannedSource(EDITOR);
     expect(editor).toMatch(/onSave\?: \(\) => void;/);
     expect(editor).toMatch(EDITOR_HANDOFF);
-    expect(editor).toContain('from "../lib/saveShortcut"');
+    // CodeMirror 用键名规格声明快捷键；保存键全站只有这一处，没有第二套监听。
+    expect(countMatches(SAVE_KEY_DECL, editor), `${EDITOR} 的 Mod-s 条目不止一条`).toBe(1);
+    const others = sourceFiles().filter(
+      (file) => file !== EDITOR && /key:\s*"Mod-s"/.test(readScannedSource(file))
+    );
+    expect(others, "出现了第二处 Ctrl/Cmd+S 监听：一次按键会存两遍").toEqual([]);
+    // 不许退回手搓键名（那也是绕过唯一声明）。见下方「保存判据只有单一事实源一份」。
+    expect(editor).not.toMatch(HANDROLLED_KEY);
+  });
+
+  it("自检：拿掉 preventDefault 或 onSave 调用，守卫必须判红（不是空转）", () => {
+    const editor = readScannedSource(EDITOR);
+    expect(editor, "参照源已不满足新形状，自检无意义").toMatch(EDITOR_HANDOFF);
+    const noPrevent = editor.replace("preventDefault: true,", "");
+    expect(noPrevent, "去掉 preventDefault 后必须不再满足接管形状").not.toMatch(EDITOR_HANDOFF);
+    const noSave = editor.replace("onSaveRef.current?.();", "");
+    expect(noSave, "去掉 onSave 调用后必须不再满足接管形状").not.toMatch(EDITOR_HANDOFF);
+    expect(noPrevent, "变异没落到源码里，这条自检是空转").not.toBe(editor);
+    expect(noSave, "变异没落到源码里，这条自检是空转").not.toBe(editor);
   });
 
   it("宿主接线点不少于 2 处（编辑抽屉 + 新建配置弹窗），防止守卫空转", () => {

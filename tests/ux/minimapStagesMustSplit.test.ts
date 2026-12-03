@@ -132,20 +132,32 @@ describe("缩略图显隐与右侧留白（轮28 F-13）", () => {
       /const canScrollContent = metrics\.scrollHeight <= 0 \|\| metrics\.scrollHeight > metrics\.clientHeight \+ 1;/
     );
     expect(mm, "量不到几何时不许闪没：首帧放行").toMatch(/if \(!canScrollContent\) return null;/);
-    for (const [file, src] of [
-      [VIEW, readScannedSource(VIEW)],
-      [EDITOR, readScannedSource(EDITOR)],
-    ] as const) {
-      expect(src, `${file} 的留白依据必须是设置位，不是显隐`).toMatch(/const minimapReserved = showMinimap && totalLines > 0;/);
-      const lines = padLines(src);
-      expect(lines.length, `${file} 读不到右侧留白的声明`).toBeGreaterThan(0);
-      for (const line of lines) {
-        expect(line, `${file} 留白跟着缩略图显隐变 ⇒ 正文宽变 ⇒ 高度又变 ⇒ 抖动`).not.toMatch(
-          /canScroll|scrollHeight|clientHeight|hasMinimap/
-        );
-      }
-      expect(src, `${file} 的留白数值必须取共享组件那份常量`).toContain("MINIMAP_RESERVED_RIGHT");
+    const view = readScannedSource(VIEW);
+    expect(view, `${VIEW} 的留白依据必须是设置位，不是显隐`).toMatch(/const minimapReserved = showMinimap && totalLines > 0;/);
+    const viewPadLines = padLines(view);
+    expect(viewPadLines.length, `${VIEW} 读不到右侧留白的声明`).toBeGreaterThan(0);
+    for (const line of viewPadLines) {
+      expect(line, `${VIEW} 留白跟着缩略图显隐变 ⇒ 正文宽变 ⇒ 高度又变 ⇒ 抖动`).not.toMatch(
+        /canScroll|scrollHeight|clientHeight|hasMinimap/
+      );
     }
+    expect(view, `${VIEW} 的留白数值必须取共享组件那份常量`).toContain("MINIMAP_RESERVED_RIGHT");
+  });
+
+  it("编辑态换 CodeMirror 后：显隐与留白仍只由设置位与正文决定，不读滚动几何", () => {
+    // CodeMirror 版把两条留白变量换成了 --cm-editor-pad-right（写在 .cm-content 上），
+    // 显隐位也从 minimapReserved 改成 hasMinimap；判据意图不变：
+    // 显隐与留白都只能看「设置开了 + 有正文」，读 clientHeight/scrollHeight 就会回到 F-13 的自激振荡。
+    const src = readScannedSource(EDITOR);
+    expect(src, "编辑态的显隐必须由设置位 + 有正文决定（不读滚动几何）").toMatch(
+      /const hasMinimap = showMinimap && value\.trim\(\)\.length > 0;/
+    );
+    const pad = /"--cm-editor-pad-right": ([^,\n]+),/.exec(src);
+    expect(pad, "读不到编辑态右侧留白的声明").not.toBeNull();
+    expect(pad![1], "编辑态留白跟着滚动几何变 ⇒ 正文宽变 ⇒ 高度又变 ⇒ 抖动").not.toMatch(
+      /canScroll|scrollHeight|clientHeight/
+    );
+    expect(pad![1], "编辑态留白必须由设置派生的 hasMinimap 决定，而不是渲染态").toContain("hasMinimap");
   });
 
   it("缩略图尺寸的 ResizeObserver 依赖跟着显隐位（元素自己消失后要有人再量它）", () => {
@@ -362,13 +374,11 @@ describe("缩略图的鼠标出口必须自己收尾（轮31 F-25 / F-26 / F-27�
     // 查找条 / ⌕ 浮标 / 缩略图这三块浮层（research/wheelbar_probe.txt 的 532×38、wheelopen_probe.txt 的 26×26）
     // 从此不需要各自接线：它们是根内的落点，兜底按几何把那一格投给登记的正文面。
     // 逐点结论（滚一格要动正文 + 当帧三层同步）在 CodeView.test.tsx / CodeEditor.test.tsx 复跑过才删的旧接线。
-    for (const [file, surface] of [
-      [VIEW, "areaRef"],
-      [EDITOR, "taRef"],
-    ] as const) {
+    {
+      const file = VIEW;
       const src = readScannedSource(file);
       expect((src.match(/useWheelSurface\(/g) || []).length, `${file} 登记了几块滚动面？`).toBe(1);
-      expect(src, `${file} 没把正文容器登记给兜底`).toContain(`useWheelSurface(${surface},`);
+      expect(src, `${file} 没把正文容器登记给兜底`).toContain("useWheelSurface(areaRef,");
       // 轮33 F-34 G1/G2：组件级根必须自己开 localPriority。宿主面板（.apply-detail / .modal-overlay）
       // 在落点的祖先链里，不开就会被闸门挡掉，查找浮标重新变回死区——这条不是可选优化。
       expect(src, `${file} 没挂组件自己的兜底根：宿主页面（历史版本 / 变更计划）没有页面级根，会退回死区`).toMatch(
@@ -378,6 +388,19 @@ describe("缩略图的鼠标出口必须自己收尾（轮31 F-25 / F-26 / F-27�
       const call = /useWheelSurface\([^;]*\)/.exec(src)?.[0] ?? "";
       expect(call, `${file}：读不到那句登记`).not.toBe("");
       expect(call, `${file}：登记的必须是引用，不是登记那一刻的节点`).not.toMatch(/\.current\b/);
+      expect((src.match(/useWheelScrollsContainer\(/g) || []).length, `${file} 还留着旧的 per-surface 接线`).toBe(0);
+      expect(src, `${file} 还在递 reattachKey：改成登记引用之后这个概念就不该存在了`).not.toMatch(/reattachKey/);
+    }
+    // 编辑态换 CodeMirror 之后由 `.cm-scroller` 自身滚动：它的正文容器自带滚动，
+    // 再登记兜底面 + 组件级根只会和 CM 抢同一格，所以两处都必须是零。
+    {
+      const file = EDITOR;
+      const src = readScannedSource(file);
+      expect(
+        (src.match(/useWheelSurface\(/g) || []).length,
+        `${file}：编辑态换 CodeMirror 后由 .cm-scroller 自身滚动，不该再登记兜底面`
+      ).toBe(0);
+      expect(src, `${file}：编辑态不该再挂兜底根，CM 的滚动容器就是它自己`).not.toMatch(/useWheelColumnResolver\(/);
       expect((src.match(/useWheelScrollsContainer\(/g) || []).length, `${file} 还留着旧的 per-surface 接线`).toBe(0);
       expect(src, `${file} 还在递 reattachKey：改成登记引用之后这个概念就不该存在了`).not.toMatch(/reattachKey/);
     }
@@ -546,9 +569,11 @@ describe("自检：几种退回都必须判红", () => {
 
   it("自检四：编辑态自己再画一份画布必须判红", () => {
     const editor = readScannedSource(EDITOR);
+    expect(editor, "真源码里已经有第二份画布了：缩略图只许住在 CodeMinimap.tsx").not.toMatch(/getContext\("2d"\)/);
+    // CodeMirror 版里原来那句 `const vars = {` 已经不存在了，锚点改到显隐位这一行。
     const regressed = editor.replace(
-      "const vars = {",
-      `const drawSecondCanvas = (canvas: HTMLCanvasElement) => canvas.getContext("2d");\n  const vars = {`
+      "const hasMinimap = showMinimap",
+      `const drawSecondCanvas = (canvas: HTMLCanvasElement) => canvas.getContext("2d");\n  const hasMinimap = showMinimap`
     );
     expect(regressed, "变异没落到源码里，这条自检是空转").not.toBe(editor);
     expect(/getContext\("2d"\)/.test(regressed), "视图里冒出第二份 getContext 就必须判红").toBe(true);

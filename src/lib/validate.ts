@@ -2,9 +2,9 @@
 // 每条问题尽量带上 1 基行号/列号（R28）：长 JSON 少个逗号时，用户要知道滚到第几行，
 // 而不是从 position 8123 这种机器坐标开始数。
 
-import { parseDocument } from "yaml";
 import { translate } from "../locales";
 import { lineOffsets, offsetToLineColumn, splitLines } from "./codeLines";
+import { parseYamlDocumentCompat } from "./yamlCompat";
 import type { Format } from "./format";
 
 /** 一条校验问题：文案直接可展示，行列用于「跳到第 N 行」定位。 */
@@ -156,11 +156,14 @@ export function validateConfigIssues(content: string, fmt: Format): ValidationIs
       return [];
     }
     case "YAML": {
-      // uniqueKeys 默认开启:重复键会进入 errors;同时捕获语法错误
-      const doc = parseDocument(content, { uniqueKeys: true });
-      // yaml 的报错文案本身就带「at line L, column C」，这里只补结构化行列供跳转
+      // uniqueKeys 默认开启:重复键会进入 errors;同时捕获语法错误。
+      // 解析走 yamlCompat：多行流标量续行缩进这类与运行端（SnakeYAML）不一致的
+      // 严格性会被定向修复，真正的语法错误仍照常报出。
+const { doc, mapOffsetToOriginal } = parseYamlDocumentCompat(content, { uniqueKeys: true });
+      // yaml 的报错文案本身就带「at line L, column C」，这里只补结构化行列供跳转。
+      // pos 可能来自「修复后文本」：先换算回原文偏移，行列才对得上用户看到的正文。
       return doc.errors.map((e) => {
-        const pos = Array.isArray(e.pos) ? offsetToLineColumn(content, e.pos[0]) : null;
+        const pos = Array.isArray(e.pos) ? offsetToLineColumn(content, mapOffsetToOriginal(e.pos[0])) : null;
         return issue(`YAML:${e.message.split("\n")[0]}`, pos?.line, pos?.column);
       });
     }

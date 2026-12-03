@@ -12,6 +12,8 @@ import { publishConfigChange } from "../lib/configChangeBus";
 import { ARRIVE_FLASH_CLASS } from "../lib/arriveFlash";
 import { listAuditSessions } from "../lib/auditSessionLog";
 
+import { editorContent, getEditorText, setEditorText } from "./codeEditorTestSupport";
+
 const apiMocks = vi.hoisted(() => ({
   listNamespaces: vi.fn(),
   listConfigs: vi.fn(),
@@ -2505,8 +2507,10 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     autoCompare: true,
   };
 
-  function tuneTextarea(): HTMLTextAreaElement | null {
-    return document.querySelector(".diff-tune-panel .code-editor-ta") as HTMLTextAreaElement | null;
+  function tuneScope(): ParentNode {
+    const panel = document.querySelector(".diff-tune-panel");
+    if (!panel) throw new Error("微调面板不在场");
+    return panel;
   }
 
   /**
@@ -2577,12 +2581,12 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     // 先整块挑过来，再在挑完的基础上手写——这就是用户描述的真实顺序
     fireEvent.click(screen.getByRole("button", { name: "Take left to right preview" }));
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    const editor = tuneTextarea();
+    const editor = editorContent(tuneScope());
     expect(editor).not.toBeNull();
     // seed = 挑块后的右侧预览正文
-    expect(editor!.value).toBe("server:\n  port: 8080\nname: demo");
+    expect(getEditorText(tuneScope())).toBe("server:\n  port: 8080\nname: demo");
 
-    fireEvent.change(editor!, { target: { value: "server:\n  port: 7001\nname: demo" } });
+    setEditorText("server:\n  port: 7001\nname: demo", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
 
     // R6：正文一改，行号就不再指向挑过的内容，标记必须失效而且要说清为什么
@@ -2615,12 +2619,12 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
 
-    fireEvent.change(tuneTextarea()!, { target: { value: "   " } });
+    setEditorText("   ", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
     await waitFor(() => expect(tuneErrorText()).toContain("Content cannot be empty"));
     expect(screen.getByText("No merge preview changes yet")).toBeInTheDocument();
 
-    fireEvent.change(tuneTextarea()!, { target: { value: "server:\n  port: [8080\n  bad: }" } });
+    setEditorText("server:\n  port: [8080\n  bad: }", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
     await waitFor(() => expect(tuneErrorText()).toContain("YAML"));
     expect(screen.getByText("No merge preview changes yet")).toBeInTheDocument();
@@ -2640,7 +2644,7 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     fireEvent.click(screen.getByRole("button", { name: "Take left to right preview" }));
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
     // 手写回右侧原本的内容 ⇒ 等价于没改
-    fireEvent.change(tuneTextarea()!, { target: { value: "server:\n  port: 9090\nname: demo" } });
+    setEditorText("server:\n  port: 9090\nname: demo", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
 
     // 挑块被手写覆盖，手写又与右侧原文一致 ⇒ 这一项没变更
@@ -2656,7 +2660,7 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     await screen.findByText("Generated 1 file comparisons");
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    fireEvent.change(tuneTextarea()!, { target: { value: "server:\n  port: 7001" } });
+    setEditorText("server:\n  port: 7001", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
     expect(await screen.findByText("1 files queued for the right target")).toBeInTheDocument();
     // r136：保存即收起弹层，字迹已经落在右侧预览上（徽标 + 汇总条），不用再守着编辑区
@@ -2671,14 +2675,14 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     // r136 起页面上还留着弹层自己的底栏，「确认框关掉了」只能按 .modal-sm 判
     await waitFor(() => expect(document.querySelector(".modal-sm .modal-footer")).toBeNull());
     expect(screen.getByText("Manually tuned")).toBeInTheDocument();
-    expect(tuneTextarea()).not.toBeNull();
+    expect(editorContent(tuneScope())).not.toBeNull();
     expect(document.body.textContent).toContain("port: 7001");
 
     fireEvent.click(tuneDialogButton("Restore original right content")!);
     fireEvent.click(modalButton("Discard and restore")!);
     await waitFor(() => expect(screen.getByText("No merge preview changes yet")).toBeInTheDocument());
     expect(screen.queryByText("Manually tuned")).not.toBeInTheDocument();
-    expect(tuneTextarea()).toBeNull();
+    expect(document.querySelector(".diff-tune-panel .cm-content")).toBeNull();
     expect(document.body.textContent).toContain("port: 9090");
 
     fireEvent.click(screen.getByRole("button", { name: "Enter Configuration Change Plan (1 files)" }));
@@ -2692,14 +2696,14 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
     // 手写回与服务端原文一字不差 ⇒ 没有可丢的东西
-    fireEvent.change(tuneTextarea()!, { target: { value: "server:\n  port: 9090" } });
+    setEditorText("server:\n  port: 9090", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
     // 保存即收起：这一句在 r136 之前是「留在编辑态」的反证，现在改成「弹层已经不在」
     expect(await screen.findByRole("button", { name: "Tune right side" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
     fireEvent.click(tuneDialogButton("Restore original right content")!);
-    await waitFor(() => expect(tuneTextarea()).toBeNull());
+    await waitFor(() => expect(document.querySelector(".diff-tune-panel .cm-content")).toBeNull());
     expect(document.querySelector(".modal-footer")).toBeNull();
   });
 
@@ -2709,14 +2713,14 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     await screen.findByText("Generated 1 file comparisons");
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    fireEvent.change(tuneTextarea()!, { target: { value: "server:\n  port: 7001\n# 手写的第三行" } });
+    setEditorText("server:\n  port: 7001\n# 手写的第三行", tuneScope());
     // 没保存就收起：这是长文本守门允许「取消」不设确认的前提——字迹必须还在
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(document.querySelector(".modal-footer")).toBeNull();
-    expect(tuneTextarea()).toBeNull();
+    expect(document.querySelector(".diff-tune-panel .cm-content")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    expect(tuneTextarea()!.value).toBe("server:\n  port: 7001\n# 手写的第三行");
+    expect(getEditorText(tuneScope())).toBe("server:\n  port: 7001\n# 手写的第三行");
     // 收起不等于落进计划：没保存的草稿不影响要写出去的正文
     expect(screen.queryByText("Manually tuned")).not.toBeInTheDocument();
   });
@@ -2733,7 +2737,7 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     expect(dialog.querySelector(".modal-header h3")?.textContent).toContain("Fine-tune right side:");
     expect(dialog.querySelector(".modal-header h3")?.textContent).toContain("app.yaml");
     // 初始焦点在正文里，不在 × 上：一开就能直接打字 / Ctrl+F
-    expect(dialog.querySelector(".code-editor-ta")).toBe(document.activeElement);
+    expect(dialog.querySelector(".cm-content")).toBe(document.activeElement);
   });
 
   it("keeps a failed validation inside the dialog instead of collapsing it", async () => {
@@ -2742,7 +2746,7 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     await screen.findByText("Generated 1 file comparisons");
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    fireEvent.change(tuneTextarea()!, { target: { value: "   " } });
+    setEditorText("   ", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
 
     await waitFor(() => expect(tuneErrorText()).toContain("Content cannot be empty"));
@@ -2758,7 +2762,7 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
 
     fireEvent.click(screen.getByRole("button", { name: "Take left to right preview" }));
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    fireEvent.change(tuneTextarea()!, { target: { value: "server:\n  port: 7001\nname: demo" } });
+    setEditorText("server:\n  port: 7001\nname: demo", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
 
     // 解释不能跟着弹层一起消失：它说的是「下一次点箭头含义变了」，正是关掉窗口后要面对的事
@@ -2781,12 +2785,12 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
     const handwritten = "server:\n  port: 7001\n# 手写的第三行";
-    fireEvent.change(tuneTextarea()!, { target: { value: handwritten } });
+    setEditorText(handwritten, tuneScope());
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(document.querySelector(".modal-overlay")).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    expect(tuneTextarea()!.value).toBe(handwritten);
+    expect(getEditorText(tuneScope())).toBe(handwritten);
   });
 
   it("records the manual tune in the compare session without the config body", async () => {
@@ -2795,7 +2799,7 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     await screen.findByText("Generated 1 file comparisons");
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    fireEvent.change(tuneTextarea()!, { target: { value: "password: hunter2-secret" } });
+    setEditorText("password: hunter2-secret", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
 
     // createAuditSession 用 unshift：[0] 才是本次对比的会话，历史用例的排在后面
@@ -2814,7 +2818,7 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     await screen.findByText("8080");
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    fireEvent.change(tuneTextarea()!, { target: { value: "server:\n  port: 7001" } });
+    setEditorText("server:\n  port: 7001", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
 
     await waitFor(() => expect(document.body.textContent).toContain("port: 7001"));
@@ -2834,7 +2838,7 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
     await screen.findByText("8080");
 
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    fireEvent.change(tuneTextarea()!, { target: { value: "server:\n  port: 7001" } });
+    setEditorText("server:\n  port: 7001", tuneScope());
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
 
     await act(async () => {
@@ -2877,15 +2881,15 @@ describe("DiffView 第三步人工微调右侧目标内容（轮60 B线）", () 
 
     fireEvent.click(screen.getByRole("button", { name: /b\.yaml/ }));
     fireEvent.click(screen.getByRole("button", { name: "Tune right side" }));
-    fireEvent.change(tuneTextarea()!, { target: { value: "half written on b" } });
+    setEditorText("half written on b", tuneScope());
 
     // 切到另一项：抽屉必须收起。挂在面板自己的 state 上时，b 的半截正文会显示在 a 上，
     // 在 a 上点保存就把 b 的内容写进 a 的计划（轮7 R60 钉过的同一颗坑）。
     fireEvent.click(screen.getByRole("button", { name: /a\.yaml/ }));
-    expect(tuneTextarea()).toBeNull();
+    expect(document.querySelector(".diff-tune-panel .cm-content")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /b\.yaml/ }));
-    expect(tuneTextarea()!.value).toBe("half written on b");
+    expect(getEditorText(tuneScope())).toBe("half written on b");
     fireEvent.click(screen.getByRole("button", { name: "Save tune" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Enter Configuration Change Plan (1 files)" }));

@@ -12,8 +12,12 @@
  * 3. 推迟的只能是「查找栏自己输入的词」。外部内容搜索词（searchTerm）必须留在即时那一侧：
  *    它是左侧列表跨文件搜索的结果，命中数要与列表同一帧一致（configContentSearch.test.ts 钉的跨模块不变式）。
  * 4. 轮49：量 DOM 那一派（DiffPanel / UnifiedDiff）的这套编排收进 src/lib/useFindLayer.ts，
- *    于是「谁调 hook」变成两件事——未迁移的两个代码视图自己调，迁移后的两个宿主只能经共享层调。
+ *    于是「谁调 hook」变成两件事——未迁移的浏览态自己调，迁移后的两个宿主只能经共享层调。
  *    宿主里再出现一次 useDebouncedFindTerm 就是第二套延迟口径（条子与正文会各说各话）。
+ * 5. CodeMirror 版编辑态（CodeEditor）根本没有延迟窗口：FindBar 的输入直接 setFindTerm，
+ *    命中表在同一份受控 state 上同步算出。它既不存在 pending/flush 双份真相，
+ *    navigate 也就不需要「先提交」这一步（原约束由受控 state 天然满足）。
+ *    本文件把这条也钉住：编辑态不许把缓冲加回来，也不许再接一遍延迟 hook。
  */
 import { describe, expect, it } from "vitest";
 import { readScannedSource, sourceFiles } from "./scanUtils";
@@ -24,8 +28,8 @@ const CODE_VIEW = "src/components/CodeView.tsx";
 const CODE_EDITOR = "src/components/CodeEditor.tsx";
 const DIFF_PANEL = "src/components/DiffPanel.tsx";
 const UNIFIED_DIFF = "src/components/UnifiedDiff.tsx";
-/** 直接调 hook 的地方：两个未迁宿主 + 共享层。 */
-const CALLERS = [CODE_VIEW, CODE_EDITOR, LAYER];
+/** 直接调 hook 的地方：未迁的浏览态 + 共享层（CodeMirror 版编辑态没有延迟窗口）。 */
+const CALLERS = [CODE_VIEW, LAYER];
 /** 经共享层拿命中词的两个宿主（轮49 迁完）。 */
 const LAYER_HOSTS = [DIFF_PANEL, UNIFIED_DIFF];
 
@@ -38,6 +42,10 @@ const HOOK_CALL = /useDebouncedFindTerm\(findTerm, (?:totalLines|rows\.length)\)
 /** 命中层只认这一份 term；名字换了就是第二份口径的开头。未迁宿主与共享层各按自己的入参名。 */
 const EFFECTIVE_TERM_HOST = /const effectiveTerm = findOpen \? committedFindTerm : [^\n]*searchTerm/;
 const EFFECTIVE_TERM_LAYER = /const effectiveTerm = findOpen \? committedTerm : externalTerm;/;
+/** CodeMirror 版编辑态：只有一个 term，受控 state 直接进命中层（没有 committed 这一层）。 */
+const EFFECTIVE_TERM_EDITOR = /const effectiveTerm = findOpen \? findTerm : searchTerm;/;
+/** 第二份 term 缓冲（pending/flush、committed）都不许出现在编辑态。 */
+const SECOND_TERM_BUFFER = /\b\w*[Pp]ending\b|\bflush\w+/;
 /** 「先提交没落地的字符」那一步：宿主叫 findTermPending/flushFindTerm，共享层叫 isPending/flushTerm。 */
 const COMMIT_FIRST = /if \((?:findTermPending|isPending)\) \{\s*(?:flushFindTerm|flushTerm)\(\);/;
 
@@ -65,7 +73,7 @@ describe("查找词输入延迟单一来源（轮29 F-16）", () => {
     expect(policy).toMatch(/clearTimeout\(timerRef\.current\)/);
   });
 
-  it("调 hook 的只有三处，且外部 searchTerm 一律留在即时那一侧", () => {
+  it("调 hook 的只有浏览态与共享层，且外部 searchTerm 一律留在即时那一侧", () => {
     for (const file of CALLERS) {
       const view = readScannedSource(file);
       expect(view, `${file} 没引用 lib/findInput`).toMatch(/from "(?:\.\.\/lib|\.)\/findInput"/);
@@ -73,9 +81,12 @@ describe("查找词输入延迟单一来源（轮29 F-16）", () => {
       expect(view, `${file} 自己写了一份延迟`).not.toMatch(/FIND_INPUT_DEBOUNCE_MS|findInputDelayFor/);
     }
     expect(referencingFiles("useDebouncedFindTerm"), "hook 的定义/调用站点变了").toEqual([...CALLERS, POLICY].sort());
-    for (const file of [CODE_VIEW, CODE_EDITOR]) {
-      expect(readScannedSource(file), `${file} 的命中层不再只认这一份 term`).toMatch(EFFECTIVE_TERM_HOST);
-    }
+    expect(readScannedSource(CODE_VIEW), `${CODE_VIEW} 的命中层不再只认这一份 term`).toMatch(EFFECTIVE_TERM_HOST);
+    // CodeMirror 版编辑态：不引延迟层、不自己写延迟，受控 state 直接进命中层
+    const editor = readScannedSource(CODE_EDITOR);
+    expect(editor, `${CODE_EDITOR} 又引了 lib/findInput（第二套延迟口径）`).not.toMatch(/from "(?:\.\.\/lib|\.)\/findInput"/);
+    expect(editor, `${CODE_EDITOR} 自己写了一份延迟`).not.toMatch(/FIND_INPUT_DEBOUNCE_MS|findInputDelayFor|useDebouncedFindTerm/);
+    expect(editor, `${CODE_EDITOR} 的命中层不再只认这一份 term`).toMatch(EFFECTIVE_TERM_EDITOR);
     expect(readScannedSource(LAYER), `${LAYER} 的命中层不再只认这一份 term`).toMatch(EFFECTIVE_TERM_LAYER);
     // 迁移后的宿主不许绕过共享层
     for (const file of LAYER_HOSTS) {
@@ -97,6 +108,15 @@ describe("查找词输入延迟单一来源（轮29 F-16）", () => {
       const nav = view.slice(view.indexOf("const navigate = useCallback("));
       expect(nav, `${file} 的 navigate 里没有「先提交」这一步`).toMatch(COMMIT_FIRST);
     }
+    // CodeMirror 版编辑态：findTerm 就是命中层的输入，没有可提交的缓冲。
+    // 原约束（Enter 不许拿旧词的命中表跳格子）由受控 state 天然满足：
+    // 敲字 → setFindTerm → 同一份 effectiveTerm 同步算出 hits → navigate 读的就是新表。
+    const editor = readScannedSource(CODE_EDITOR);
+    expect(editor, `${CODE_EDITOR} 又出现了 pending/flush 双份真相`).not.toMatch(SECOND_TERM_BUFFER);
+    const editorNav = editor.slice(editor.indexOf("const navigate = useCallback("));
+    expect(editorNav, `${CODE_EDITOR} 的 navigate 不再基于同一份 hits`).toMatch(/if \(!hits\.length\) return;/);
+    expect(editorNav, `${CODE_EDITOR} 的 navigate 里又加了提交缓冲`).not.toMatch(SECOND_TERM_BUFFER);
+    expect(editor, `${CODE_EDITOR} 的 findTerm 没有直接进命中计算`).toMatch(/findCodeHits\(\s*value,\s*term,/);
     // 宿主不许自带一份 navigate 状态机：步进编排只在共享层
     for (const file of LAYER_HOSTS) {
       const src = readScannedSource(file);
@@ -106,7 +126,7 @@ describe("查找词输入延迟单一来源（轮29 F-16）", () => {
   });
 });
 
-describe("守卫自身不空转：三种退回必须判红", () => {
+describe("守卫自身不空转：四种退回必须判红", () => {
   it("自检一：视图退回「直接读输入框的值」必须判红", () => {
     const view = readScannedSource(CODE_VIEW);
     expect(view).toMatch(EFFECTIVE_TERM_HOST);
@@ -137,5 +157,16 @@ describe("守卫自身不空转：三种退回必须判红", () => {
     const regressed = layer.replace("const effectiveTerm = findOpen ? committedTerm : externalTerm;", "const effectiveTerm = committedTerm;");
     expect(regressed !== layer, "变异没落到源码里，这条自检是空转").toBe(true);
     expect(regressed).not.toMatch(EFFECTIVE_TERM_LAYER);
+  });
+
+  it("自检五：编辑态补回 pending 缓冲必须判红（CodeMirror 版）", () => {
+    const editor = readScannedSource(CODE_EDITOR);
+    expect(editor).not.toMatch(SECOND_TERM_BUFFER);
+    const regressed = editor.replace(
+      "const navigate = useCallback(",
+      "const findTermPending = false;\n  const navigate = useCallback("
+    );
+    expect(regressed !== editor, "变异没落到源码里，这条自检是空转").toBe(true);
+    expect(regressed, "补回 pending 缓冲却没判红").toMatch(SECOND_TERM_BUFFER);
   });
 });

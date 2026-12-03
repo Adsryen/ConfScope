@@ -10,6 +10,8 @@ import { loadOperationHistory } from "../store/operationHistory";
 import type { ApplyEntryPayload } from "../lib/applyEntry";
 import ConfigEditor from "./ConfigEditor";
 
+import { editorView, getEditorText, setEditorText } from "./codeEditorTestSupport";
+
 const apiMocks = vi.hoisted(() => ({
   publishConfig: vi.fn(),
 }));
@@ -56,10 +58,6 @@ function fieldByLabel(label: string): HTMLInputElement {
   return screen.getByText(label).closest("label")!.querySelector("input")!;
 }
 
-function editorTextarea(): HTMLTextAreaElement {
-  return document.querySelector("textarea")!;
-}
-
 function latestError(): AppErrorItem | undefined {
   let errors: AppErrorItem[] = [];
   const unsubscribe = subscribeErrors((items) => {
@@ -91,29 +89,28 @@ describe("ConfigEditor", () => {
     const content = "server:\n  port: 8080\n  port: 9090\n";
 
     fireEvent.change(fieldByLabel("Data ID"), { target: { value: "app.yaml" } });
-    fireEvent.change(editorTextarea(), { target: { value: content } });
+    setEditorText(content);
     fireEvent.click(screen.getByRole("button", { name: "生成变更计划" }));
 
     const jump = await screen.findByRole("button", { name: /跳到第 \d+ 行/ });
     fireEvent.click(jump);
 
-    const ta = editorTextarea();
-    expect(ta.value).toBe(content); // 跳转不改草稿
+    const view = editorView();
+    expect(view.state.doc.toString()).toBe(content); // 跳转不改草稿
     const line = Number.parseInt(/跳到第 (\d+) 行/.exec(jump.textContent ?? "")?.[1] ?? "", 10);
     const rows = content.split("\n");
     const start = rows.slice(0, line - 1).reduce((acc, row) => acc + row.length + 1, 0);
-    expect(ta.selectionStart).toBe(start);
-    expect(ta.value.slice(ta.selectionStart, ta.selectionEnd)).toBe(rows[line - 1]);
-    expect(document.activeElement).toBe(ta); // 焦点回到编辑区，可以直接改
+    const selection = view.state.selection.main;
+    expect(selection.from).toBe(start);
+    expect(view.state.doc.sliceString(selection.from, selection.to)).toBe(rows[line - 1]);
+    expect(document.activeElement).toBe(view.contentDOM); // 焦点回到编辑区，可以直接改
   });
 
   it("blocks plan generation when the content fails format validation", async () => {
     renderEditor();
 
     fireEvent.change(fieldByLabel("Data ID"), { target: { value: "app.yaml" } });
-    fireEvent.change(editorTextarea(), {
-      target: { value: "server:\n  port: 8080\n  port: 9090" },
-    });
+    setEditorText("server:\n  port: 8080\n  port: 9090");
     fireEvent.click(screen.getByRole("button", { name: "生成变更计划" }));
 
     expect(await screen.findByText("格式校验未通过")).toBeInTheDocument();
@@ -127,7 +124,7 @@ describe("ConfigEditor", () => {
 
     fireEvent.change(fieldByLabel("Data ID"), { target: { value: " app.yaml " } });
     fireEvent.change(fieldByLabel("Group"), { target: { value: " " } });
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
     fireEvent.click(screen.getByRole("button", { name: "Generate change plan" }));
 
     await waitFor(() => expect(onStartApply).toHaveBeenCalledTimes(1));
@@ -154,20 +151,20 @@ describe("ConfigEditor", () => {
     const { onClose, onStartApply } = renderEditor();
 
     fireEvent.change(fieldByLabel("Data ID"), { target: { value: "app.yaml" } });
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
     fireEvent.click(screen.getByRole("button", { name: "生成变更计划" }));
 
     await waitFor(() => expect(onStartApply).toHaveBeenCalledTimes(1));
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText("新建配置")).toBeInTheDocument();
-    expect(editorTextarea().value).toBe("server:\n  port: 8080");
+    expect(getEditorText()).toBe("server:\n  port: 8080");
   });
 
   it("tells the user the plan route is unavailable instead of pretending a publish failed", async () => {
     const { onStartApply } = renderEditor({ onStartApply: undefined });
 
     fireEvent.change(fieldByLabel("Data ID"), { target: { value: "app.yaml" } });
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
     fireEvent.click(screen.getByRole("button", { name: "生成变更计划" }));
 
     expect(await screen.findByText("当前页面无法打开变更计划")).toBeInTheDocument();
@@ -180,7 +177,7 @@ describe("ConfigEditor", () => {
     const { onStartApply } = renderEditor({ conn: { ...conn, readonly: true } });
 
     fireEvent.change(fieldByLabel("Data ID"), { target: { value: "app.yaml" } });
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
     fireEvent.click(screen.getByRole("button", { name: "生成变更计划" }));
 
     expect(await screen.findByText("当前页面无法打开变更计划")).toBeInTheDocument();
@@ -198,14 +195,14 @@ describe("ConfigEditor", () => {
   it("草稿写过后点遮罩先问一句，确认才真关（R36）", () => {
     const { onClose } = renderEditor();
     fireEvent.change(fieldByLabel("Data ID"), { target: { value: "app.yaml" } });
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
 
     clickOverlay(overlays()[0]);
 
     expect(screen.getByText("放弃未发布的内容？")).toBeInTheDocument();
     expect(screen.getByText(/配置 app\.yaml 尚未发布/)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
-    expect(editorTextarea().value).toBe("server:\n  port: 8080"); // 只是问，内容还在
+    expect(getEditorText()).toBe("server:\n  port: 8080"); // 只是问，内容还在
 
     fireEvent.click(screen.getByRole("button", { name: "放弃内容" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -213,7 +210,7 @@ describe("ConfigEditor", () => {
 
   it("四处出口都要拦住：底部「取消」也先问", () => {
     const { onClose } = renderEditor();
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
 
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
@@ -223,7 +220,7 @@ describe("ConfigEditor", () => {
 
   it("内容写过后点 × 也先问一句", () => {
     const { onClose } = renderEditor();
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
 
     fireEvent.click(document.querySelector<HTMLButtonElement>(".modal-x")!);
 
@@ -252,7 +249,7 @@ describe("ConfigEditor", () => {
 
   it("确认框自己的遮罩不冒泡：关掉它不会又被外层重新问一遍", () => {
     const { onClose } = renderEditor();
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
     clickOverlay(overlays()[0]);
     expect(screen.getByText("放弃未发布的内容？")).toBeInTheDocument();
 
@@ -261,12 +258,12 @@ describe("ConfigEditor", () => {
 
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByText("放弃未发布的内容？")).not.toBeInTheDocument();
-    expect(editorTextarea().value).toBe("server:\n  port: 8080");
+    expect(getEditorText()).toBe("server:\n  port: 8080");
   });
 
   it("Esc 走同一道闸门：先问一句，再按一次只收掉提问", () => {
     const { onClose } = renderEditor();
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.getByText("放弃未发布的内容？")).toBeInTheDocument();
@@ -276,7 +273,7 @@ describe("ConfigEditor", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByText("放弃未发布的内容？")).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
-    expect(editorTextarea().value).toBe("server:\n  port: 8080");
+    expect(getEditorText()).toBe("server:\n  port: 8080");
 
     // 想真走人还得再按一次并确认。
     fireEvent.keyDown(window, { key: "Escape" });
@@ -286,7 +283,7 @@ describe("ConfigEditor", () => {
 
   it("discard guard reads English in en-US", () => {
     const { onClose } = renderEditor({}, "en-US");
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
 
     clickOverlay(overlays()[0]);
 
@@ -300,7 +297,7 @@ describe("ConfigEditor", () => {
 
   it("嵌套的「放弃草稿」确认框自己成环，焦点不被外层编辑器抢走（R38）", () => {
     renderEditor();
-    fireEvent.change(editorTextarea(), { target: { value: "server:\n  port: 8080" } });
+    setEditorText("server:\n  port: 8080");
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
     const inner = screen.getByRole("dialog", { name: "放弃未发布的内容？" });

@@ -87,7 +87,7 @@ describe("编辑态查找栏的 Esc 归属（波37 R61）", () => {
   it("宿主弹层在场时，Esc 只收起查找栏，弹层与草稿都在", async () => {
     const onClose = vi.fn();
     const { container } = renderInOverlay(onClose, <CodeEditor value={MULTI} onChange={() => {}} format="Properties" />);
-    const ta = container.querySelector("textarea") as HTMLTextAreaElement;
+    const ta = container.querySelector(".cm-content") as HTMLElement;
 
     fireEvent.keyDown(ta, { key: "f", ctrlKey: true });
     await waitFor(() => expect(findInput(container)).not.toBeNull());
@@ -95,7 +95,7 @@ describe("编辑态查找栏的 Esc 归属（波37 R61）", () => {
 
     expect(onClose, "ConfigEditor.tsx:59 注册的正是这一层，按一次 Esc 不该把整个弹层关掉").not.toHaveBeenCalled();
     expect(findInput(container)).toBeNull();
-    expect(container.querySelector("textarea")).toBe(ta);
+    expect(container.querySelector(".cm-content")).toBe(ta);
   });
 
   it("查找栏没打开时，Esc 照常关宿主弹层", () => {
@@ -105,7 +105,7 @@ describe("编辑态查找栏的 Esc 归属（波37 R61）", () => {
     fireEvent.keyDown(window, { key: "Escape" });
 
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(container.querySelector("textarea")).not.toBeNull();
+    expect(container.querySelector(".cm-content")).not.toBeNull();
   });
 
   it("组合态的 Esc 属于输入法：既不关查找栏也不关弹层", async () => {

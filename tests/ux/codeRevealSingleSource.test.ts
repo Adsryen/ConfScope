@@ -8,10 +8,12 @@
  * 更麻烦的是那份列宽算式本身量不准两处系统性偏差：CSS 写着 tab-size: 2 而 column 按码点算，
  * 一个制表符只记 1 列；中日韩字符在等宽字体里占两倍字宽。⇒ 唯一口径改成量命中 <mark> 的实际矩形。
  *
- * 口径：
- * 1. 水平定位只许调 src/lib/codeScroll.ts 的 revealMarkHorizontally，组件里不许再出现算式化的 scrollLeft 赋值；
- * 2. 两个视图（浏览态 / 编辑态）都必须**在提交后**量矩形（useLayoutEffect）：navigate 在 setState 的
+ * 口径（轮133：编辑态换成 CodeMirror，DOM 量矩形那条口径只剩浏览态）：
+ * 1. 浏览态的水平定位只许调 src/lib/codeScroll.ts 的 revealMarkHorizontally；编辑态没有 <mark> 可量，
+ *    水平定位并入 CM 的 `EditorView.scrollIntoView` —— 两边都不许出现算式化的 scrollLeft 赋值；
+ * 2. 浏览态必须**在提交后**量矩形（useLayoutEffect）：navigate 在 setState 的
  *    updater 里同步滚动，那一刻 DOM 里还是上一处命中，读 DOM 就会量到旧位置；
+ *    编辑态把「选中命中 + 送进视口」收在一次 dispatch 里，且只有 revealHit 一个调用出口；
  * 3. 浏览态的外部搜索词路径（R74 locateFirstExternalHit）也须带上水平定位，别退回只滚垂直；
  * 4. 探针字宽那套旧实现（PROBE_CHARS / measureCharWidth / scrollColumnIntoView）不许复活；
  * 5. 假布局桩（src/test/codeLayout.ts 与 lib 单测的手写 DOM）必须给**视口相对**的 rect：
@@ -55,38 +57,55 @@ describe("查找命中的水平定位单一出口（波58 F-7）", () => {
   const siteFiles = files.filter((file) => !file.startsWith("src/lib/"));
   const read = readScannedSource;
 
-  it("两个视图都从 lib 引水平定位，各自不再留一份算式", () => {
+  it("浏览态仍从 lib 引水平定位；编辑态交给 CodeMirror 的 scrollIntoView，两边都不许留算式", () => {
     // 先钉住归属地本身：lib 里那一份实现没了的话，下面「组件不许有第二份」就成了空判据
     expect(read(LIB), "src/lib/codeScroll.ts 里找不到 revealMarkHorizontally 的实现").toMatch(/export function revealMarkHorizontally\(/);
-    for (const file of [CODE_VIEW, CODE_EDITOR]) {
-      const src = read(file);
-      expect(src, `${file} 没有引用 lib/codeScroll`).toMatch(LIB_IMPORT);
-      expect(computedScrollLeftSites(src), `${file} 里出现了第二份算式化的横向定位`).toEqual([]);
-    }
+    const view = read(CODE_VIEW);
+    expect(view, `${CODE_VIEW} 没有引用 lib/codeScroll`).toMatch(LIB_IMPORT);
+    expect(computedScrollLeftSites(view), `${CODE_VIEW} 里出现了第二份算式化的横向定位`).toEqual([]);
+    // 编辑态（CM）：没有 DOM mark 可量，水平定位并入 CM 的 scrollIntoView，只许一个 API 出口
+    const editor = read(CODE_EDITOR);
+    expect(editor, `${CODE_EDITOR} 没有走 CM 的 scrollIntoView（命中送不进视口）`).toMatch(/EditorView\.scrollIntoView\(/);
+    expect(computedScrollLeftSites(editor), `${CODE_EDITOR} 里出现了第二份算式化的横向定位`).toEqual([]);
   });
 
-  it("编辑态只把偏移同步给高亮层，别的横向赋值一律算第二份实现", () => {
+  it("任何站点都不许出现第二份算式化的横向定位", () => {
     const offenders = siteFiles.flatMap((file) =>
       computedScrollLeftSites(readScannedSource(file)).map((rhs) => `${file}: .scrollLeft = ${rhs}`)
     );
     expect(offenders, "出现了第二份水平定位实现").toEqual([]);
   });
 
-  it("水平定位写在提交之后：读 DOM 矩形不能发生在 setState updater 里", () => {
-    for (const file of [CODE_VIEW, CODE_EDITOR]) {
-      const blocks = layoutEffectBlocks(read(file));
-      expect(
-        blocks.some((block) => block.includes("revealMarkHorizontally")),
-        `${file} 没在 useLayoutEffect 里做水平定位（在 updater 里量只能量到上一处命中的矩形）`
-      ).toBe(true);
-    }
+  it("浏览态的水平定位写在提交之后；编辑态的跳转只有 revealHit 一个出口", () => {
+    const view = read(CODE_VIEW);
+    const blocks = layoutEffectBlocks(view);
+    expect(
+      blocks.some((block) => block.includes("revealMarkHorizontally")),
+      `${CODE_VIEW} 没在 useLayoutEffect 里做水平定位（在 updater 里量只能量到上一处命中的矩形）`
+    ).toBe(true);
+
+    // 编辑态：DOM 量矩形这条口径已不存在（CM 里没有 <mark>），改钉「唯一出口 + 与命中/导航同步」。
+    const editor = read(CODE_EDITOR);
+    expect(editor, `${CODE_EDITOR} 又引回了 DOM 量矩形的水平定位（CM 里没有 mark 可量，已由 scrollIntoView 取代）`).not.toContain(
+      "revealMarkHorizontally"
+    );
+    const calls = [...editor.matchAll(/\brevealHit\(/g)];
+    expect(calls, `${CODE_EDITOR} 的跳转出现了第二处出口（换一处命中会滚两次）`).toHaveLength(1);
+    const effect = [...editor.matchAll(/useEffect\(\(\) => \{[\s\S]*?\n\s*\}, \[([^\]]*)\]\);/g)].find((m) => m[0].includes("revealHit("));
+    expect(effect, `${CODE_EDITOR} 的 revealHit 不再由导航效果驱动`).toBeTruthy();
+    expect(effect![1].replace(/\s+/g, " ").trim(), `${CODE_EDITOR} 的跳转不再随导航计数（navTick）落地`).toBe("navTick");
+    expect(effect![0], `${CODE_EDITOR} 的跳转没先判「栏开着且有命中」`).toMatch(/if \(!findOpen \|\| !hits\.length\) return;/);
+    expect(effect![0], `${CODE_EDITOR} 的跳转没读当前命中序号`).toContain("activeIdx");
   });
 
-  it("编辑态改完 textarea 的偏移必须同步高亮层，否则着色层与选区错开", () => {
+  it("编辑态的跳转在一次 dispatch 里同时提交选区与滚动，不再手写 scroll 偏移", () => {
     const editor = read(CODE_EDITOR);
-    const block = layoutEffectBlocks(editor).find((b) => b.includes("revealMarkHorizontally")) ?? "";
-    expect(block, "编辑态的水平定位块里没找到 revealMarkHorizontally").toContain("revealMarkHorizontally");
-    expect(block).toMatch(/syncScroll\(\)/);
+    const start = editor.indexOf("const revealHit = useCallback");
+    const reveal = start < 0 ? "" : editor.slice(start, editor.indexOf("const navigate = useCallback"));
+    expect(reveal, "找不到 revealHit 的实现体（形状变了，守卫在空转）").not.toBe("");
+    expect(reveal, "跳转没把命中送进视口").toMatch(/EditorView\.scrollIntoView\(from, \{ y: "center" \}\)/);
+    expect(reveal, "跳转没把选区落到命中上（光标与标红会错开）").toMatch(/selection: \{ anchor: from, head: to \}/);
+    expect(reveal, "编辑态又手写滚动偏移（第二份定位实现）").not.toMatch(/scroll(Top|Left)\s*=/);
   });
 
   it("内容搜索点开的 R74 路径也带水平定位，不许只滚垂直", () => {

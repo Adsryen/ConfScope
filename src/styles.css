@@ -558,8 +558,7 @@ textarea {
 .conn-inline-input:focus-visible,
 .lang-switch:focus-visible,
 .history-filter-select:focus-visible,
-.history-filter-input:focus-visible,
-.code-editor-ta:focus-visible {
+.history-filter-input:focus-visible {
   box-shadow: var(--focus-ring-shadow);
 }
 
@@ -2694,6 +2693,9 @@ textarea {
   right: 6px;
   height: var(--code-row-h);
   line-height: var(--code-row-h);
+  /* 左侧让出折叠槽（12px）：行号仍然右对齐，数字不会压到三角上 */
+  padding-left: 12px;
+  box-sizing: border-box;
   text-align: right;
   font-size: 11.5px;
   font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
@@ -2705,6 +2707,43 @@ textarea {
 .code-ln.is-current {
   color: var(--text-hi);
   background: rgba(244, 71, 71, 0.22);
+}
+/* 行号槽里的层级折叠三角：行号槽整体 pointer-events:none，只有这颗按钮收回指针事件 */
+.code-fold-btn {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 12px;
+  height: var(--code-row-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.code-fold-btn:hover {
+  color: var(--text-hi);
+  background: rgba(255, 255, 255, 0.06);
+}
+.code-fold-btn.is-collapsed {
+  color: var(--text-hi);
+}
+.code-fold-btn::before {
+  content: "\25BE"; /* ▾ */
+}
+.code-fold-btn.is-collapsed::before {
+  content: "\25B8"; /* ▸ */
+}
+/* 折叠态正文：一行一个 .code-row，被收起的行连同行尾换行一起 display:none。
+   换行符在 span 内部（见 lib/codeFold.wrapCodeRows），所以 .code-area 的 textContent 不变。 */
+.code-row.is-folded {
+  display: none;
 }
 /* 缩略图（VSCode minimap）：canvas 画行条，视口框标注当前可见范围。
    右与下各让开一个原生滚动条位（轮31 F-28）：滚动容器与它都 inset:0 铺满，
@@ -2890,8 +2929,7 @@ textarea {
    所以这台机器量不出来的错位，换一台就能差出半个字符到几个字符——真机判据见
    tests/retest/specs/99-s-editor-caret-alignment.spec.ts 的字体同源那条，静态守卫见
    tests/ux/codeEditorGlyphLayerFont.test.ts。 */
-.code-area code,
-.code-editor-pre code {
+.code-area code {
   font: inherit;
   background: none;
   padding: 0;
@@ -5128,51 +5166,34 @@ button.diff-workflow-step-btn:hover {
   overflow: hidden;
   background: var(--bg);
 }
-.code-editor-pre,
-.code-editor-ta {
-  margin: 0;
+/* CodeMirror 6 编辑态：宿主容器铺满 .code-editor，缩略图仍是它的兄弟节点。 */
+.code-editor-cm-host {
   position: absolute;
   inset: 0;
-  /* 左侧让出行号槽：滚动时文本从槽下面穿过，不会压住行号；
-     右侧让出缩略图（--code-pad-right），否则最后几列字被 66px 的图盖住 */
-  padding: var(--code-pad-top) var(--code-pad-right) 12px var(--code-pad-left);
-  border: 0;
-  font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  font-size: 12.5px;
-  line-height: var(--code-row-h); /* 必须与 JS ROW_H 严格一致 */
-  tab-size: 2;
-  white-space: pre;
+  --cm-editor-pad-right: 14px;
+  --cm-content-pad-top: 12px;
+  --cm-indent-guide: rgba(255, 255, 255, 0.12);
+  --cm-indent-depth: 0;
+}
+.code-editor-cm-host .cm-editor {
+  height: 100%;
+}
+.code-editor-cm-host .cm-scroller {
   overflow: auto;
   overscroll-behavior: contain;
 }
-.code-editor-pre {
-  pointer-events: none;
-  color: var(--text);
-  z-index: 1;
-  background: transparent; /* 让命中行底色（z-index 更低的 .code-lines）透出 */
-}
-.code-editor-ta {
-  width: 100%;
-  height: 100%;
-  resize: none;
-  background: transparent;
-  color: transparent;
-  caret-color: var(--text-hi);
+.code-editor-cm-host .cm-editor.cm-focused {
   outline: none;
-  z-index: 2;
 }
-/* 编辑态选区自己定色。textarea 的文字是透明的（字形由底下的 pre 层画），浏览器默认选区
-   是实心蓝并把选中文字刷成白：划选时那截字形会被选区带糊掉，深底上对比也不足。
-   选区底色 + color: transparent，字形继续由 pre 层画透出来。 */
-.code-editor-ta::selection {
-  background: rgba(56, 116, 195, 0.42);
-  color: transparent;
+.code-editor-cm-host .cm-searchMatch {
+  background: rgba(244, 71, 71, 0.28);
 }
-.code-editor-ta::placeholder {
-  color: var(--text-dim);
-  -webkit-text-fill-color: var(--text-dim);
+.code-editor-cm-host .cm-searchMatch.cm-searchMatch-selected {
+  background: rgba(244, 71, 71, 0.5);
 }
-/* 编辑态的行号槽要压在横向滚动的文本之上（浏览态同款规则，这里只提层） */
+.code-editor-cm-host .cm-search-hit-current {
+  background: rgba(244, 71, 71, 0.5);
+}
 .code-editor .code-gutter {
   z-index: 3;
 }

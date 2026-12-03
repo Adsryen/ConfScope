@@ -22,6 +22,8 @@
  *    它消费谓词而不是抄键名，所以仍不算「多一处劫持点」——这条由下面第 6 个用例钉住形状。
  *    轮49 把监听点的名单从「三个宿主」改成「两个宿主 + 一个共享层」：量 DOM 那一派
  *    （DiffPanel / UnifiedDiff）改用 src/lib/useFindLayer.ts，宿主自己再挂一份就判红。
+ *    CodeMirror 版编辑态（CodeEditor）重写后仍照这把形状挂监听（参数名叫 event、条件写在
+ *    handler 里），所有权判定与 IME 让位的先后不变。
  */
 import { describe, expect, it } from "vitest";
 import { readScannedSource, sourceFiles } from "./scanUtils";
@@ -52,8 +54,11 @@ const LISTENERS = [...VIEWS, FIND_LAYER];
 const PREDICATE_HOSTS = ["src/components/AuditView.tsx"];
 const ATTR = "FIND_KEY_OWNER_ATTR";
 
-/** 视图里唯一合法的接管形状：把事件源和本视图根交给共享判定，自己不再算条件。 */
-const TAKE_CALL = /takesFindKeyOwnership\(\{\s*target: e\.target,\s*root:\s*[^\n]*rootRef\.current\s*\}\)/;
+/**
+ * 视图里唯一合法的接管形状：把事件源和本视图根交给共享判定，自己不再算条件。
+ * 事件参数名按宿主的 handler 签名走（CodeView 是 `e`，CodeMirror 版编辑态是 `event`）。
+ */
+const TAKE_CALL = /takesFindKeyOwnership\(\{\s*target: [A-Za-z_$][\w$]*\.target,\s*root:\s*[^\n]*rootRef\.current\s*\}\)/;
 
 /** 已被本轮拆掉的旧判据。名字按两份旧实现里的原样钉，复活即分叉。 */
 const LEGACY_TESTS: Array<[string, RegExp]> = [
@@ -64,8 +69,11 @@ const LEGACY_TESTS: Array<[string, RegExp]> = [
   ["自己读焦点（焦点判定现在归 lib，视图不许再取 activeElement）", /document\.activeElement/],
 ];
 
-/** Ctrl+F / F3 的劫持点，用来数「全站有几处在管这个快捷键」。 */
-const FIND_KEY_TEST = /key === "f" \|\| key === "F"/;
+/**
+ * Ctrl+F / F3 的劫持点，用来数「全站有几处在管这个快捷键」。
+ * 两种等价写法都要认：先 `const key = e.key` 再比较，或直接 `event.key === "f"`。
+ */
+const FIND_KEY_TEST = /key === "f" \|\| (?:[A-Za-z_$][\w$]*\.)?key === "F"/;
 
 /**
  * 按括号配对截出 `useEffect(...)` 整块（含依赖数组）。
@@ -207,7 +215,7 @@ describe("查找快捷键所有权单一出处（轮39 R39-3）", () => {
   it("组合态（IME）先让位：每条监听都在所有权判定之前挡掉输入法候选", () => {
     for (const file of LISTENERS) {
       const block = findKeyEffect(readScannedSource(file));
-      const ime = block.search(/if \(isImeComposing\(e\)\) return/);
+      const ime = block.search(/if \(isImeComposing\((?:e|event)\)\) return/);
       const take = block.indexOf("takesFindKeyOwnership(");
       expect(ime, `${file} 不再先挡输入法组合态`).toBeGreaterThan(-1);
       expect(take).toBeGreaterThan(-1);
@@ -241,9 +249,10 @@ describe("守卫自身不空转：三种退回必须判红", () => {
 
   it("自检二：把 .code-view 存在性猜测加回来必须判红", () => {
     const block = findKeyEffect(readScannedSource(CODE_EDITOR));
+    // 编辑态的 handler 参数名是 event（CodeMirror 重写后的形状），锚点跟着实参走
     const regressed = block.replace(
-      "if (!takesFindKeyOwnership({ target: e.target, root: rootRef.current })) return;",
-      'if (document.querySelector(".code-view")) return;\n      if (!takesFindKeyOwnership({ target: e.target, root: rootRef.current })) return;'
+      "if (!takesFindKeyOwnership({ target: event.target, root: rootRef.current })) return;",
+      'if (document.querySelector(".code-view")) return;\n      if (!takesFindKeyOwnership({ target: event.target, root: rootRef.current })) return;'
     );
     expect(regressed, "变异没落到接管点上，这条自检是空转").not.toBe(block);
     const legacy = LEGACY_TESTS.find(([, re]) => re.test(regressed));

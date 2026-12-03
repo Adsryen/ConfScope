@@ -18,6 +18,8 @@ import { getTaskManager } from "../lib/taskmanager";
 import { __clearWheelSurfacesForTest } from "../lib/wheelScroll";
 import { publishConfigChange, type ConfigChangeNotice } from "../lib/configChangeBus";
 
+import { editorContent, editorView, focusEditor, getEditorText, pressInEditor, setEditorText } from "./codeEditorTestSupport";
+
 const apiMocks = vi.hoisted(() => ({
   listConfigs: vi.fn(),
   getConfig: vi.fn(),
@@ -553,7 +555,7 @@ describe("ConfigBrowser", () => {
     await expectCodeContains('"server"', '"port"', "8080");
 
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    fireEvent.change(document.querySelector("textarea")!, { target: { value: '{"server":' } });
+    setEditorText('{"server":');
     fireEvent.click(screen.getByRole("button", { name: "生成变更计划" }));
 
     expect(await screen.findByText("格式校验未通过")).toBeInTheDocument();
@@ -571,7 +573,7 @@ describe("ConfigBrowser", () => {
     await expectCodeContains('"server"', '"port"', "8080");
 
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    fireEvent.change(document.querySelector("textarea")!, { target: { value: '{"server":{"port":9090}}' } });
+    setEditorText('{"server":{"port":9090}}');
     fireEvent.click(screen.getByRole("button", { name: "生成变更计划" }));
 
     await waitFor(() => expect(onStartApply).toHaveBeenCalledTimes(1));
@@ -587,7 +589,7 @@ describe("ConfigBrowser", () => {
     expect(loadOperationHistory()).toEqual([]);
     expect(latestError()).toBeUndefined();
     // 编辑态不丢：从计划页返回时草稿还在原地
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
   });
 
   it("正文与线上一致时不给一个空跑的计划，并如实说明原因", async () => {
@@ -922,8 +924,8 @@ describe("ConfigBrowser", () => {
     fireEvent.click(await screen.findByText("app.json"));
     await expectCodeContains('"server"', '"port"', "8080");
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    await waitFor(() => expect(document.querySelector("textarea")).toBeInTheDocument());
-    if (editedValue) fireEvent.change(document.querySelector("textarea")!, { target: { value: editedValue } });
+    await waitFor(() => expect(editorContent()).toBeInTheDocument());
+    if (editedValue) setEditorText(editedValue);
   }
 
   async function openReplaceFlow() {
@@ -971,12 +973,12 @@ describe("ConfigBrowser", () => {
     // 继续编辑 → 仍是编辑态，草稿不丢
     fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
     await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
 
     // 放弃修改 → 退出编辑态
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.click(await screen.findByRole("button", { name: "放弃修改" }));
-    await waitFor(() => expect(document.querySelector("textarea")).not.toBeInTheDocument());
+    await waitFor(() => expect(editorContent()).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument();
   });
 
@@ -986,11 +988,11 @@ describe("ConfigBrowser", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
     expect(document.querySelector(".modal")?.textContent).toContain("放弃后这些改动会丢失");
 
     fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
-    await waitFor(() => expect(document.querySelector("textarea")).not.toBeInTheDocument());
+    await waitFor(() => expect(editorContent()).not.toBeInTheDocument());
   });
 
   it("放弃确认的文案跟着动作走：切换配置才说「切换并留在当前」", async () => {
@@ -1012,12 +1014,12 @@ describe("ConfigBrowser", () => {
     // 留在当前 ⇒ 不动选中项，草稿与编辑态原样
     fireEvent.click(screen.getByRole("button", { name: "留在当前" }));
     await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
 
     // 放弃并切换 ⇒ 真的换到另一份配置，草稿丢弃
     fireEvent.click(screen.getByText("other.json"));
     fireEvent.click(await screen.findByRole("button", { name: "放弃并切换" }));
-    await waitFor(() => expect(document.querySelector("textarea")).not.toBeInTheDocument());
+    await waitFor(() => expect(editorContent()).not.toBeInTheDocument());
     await waitFor(() => expect(apiMocks.getConfigDocument).toHaveBeenLastCalledWith(conn, "public", "other.json", "DEFAULT_GROUP"));
   });
 
@@ -1026,7 +1028,7 @@ describe("ConfigBrowser", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
 
-    await waitFor(() => expect(document.querySelector("textarea")).not.toBeInTheDocument());
+    await waitFor(() => expect(editorContent()).not.toBeInTheDocument());
     expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument();
   });
@@ -1039,7 +1041,7 @@ describe("ConfigBrowser", () => {
     // 校验提示打开时 Esc 只关提示，不应连带退出编辑态
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("格式校验未通过")).not.toBeInTheDocument());
-    expect(document.querySelector("textarea")).toHaveValue('{"server":');
+    expect(getEditorText()).toBe('{"server":');
 
     // 提示关闭后 Esc 才回到编辑守卫
     fireEvent.keyDown(window, { key: "Escape" });
@@ -1055,14 +1057,15 @@ describe("ConfigBrowser", () => {
     fireEvent.click(jump);
 
     await waitFor(() => expect(screen.queryByText("格式校验未通过")).not.toBeInTheDocument());
-    const ta = document.querySelector("textarea") as HTMLTextAreaElement;
+    const view = editorView();
     // 跳转只动选区与滚动，草稿内容一个字符都不能变
-    expect(ta.value).toBe(broken);
+    expect(view.state.doc.toString()).toBe(broken);
     const line = Number.parseInt(/跳到第 (\d+) 行/.exec(jump.textContent ?? "")?.[1] ?? "", 10);
     const rows = broken.split("\n");
     const start = rows.slice(0, line - 1).reduce((acc, row) => acc + row.length + 1, 0);
-    expect(ta.selectionStart).toBe(start);
-    expect(ta.value.slice(ta.selectionStart, ta.selectionEnd)).toBe(rows[line - 1]);
+    const selection = view.state.selection.main;
+    expect(selection.from).toBe(start);
+    expect(view.state.doc.sliceString(selection.from, selection.to)).toBe(rows[line - 1]);
   });
 
   // ── 轮40 R40-1 / R40-5：页面级正文搜索词要跟随到「历史变更」的原文视图 ──
@@ -1187,8 +1190,8 @@ describe("ConfigBrowser", () => {
       setActive: (active: boolean) => view.rerender(tree(active)),
       openEditorWithDraft: async (draft = '{"server":{"port":9090}}') => {
         fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-        await waitFor(() => expect(document.querySelector("textarea")).toBeInTheDocument());
-        fireEvent.change(document.querySelector("textarea")!, { target: { value: draft } });
+        await waitFor(() => expect(editorContent()).toBeInTheDocument());
+        setEditorText(draft);
       },
     };
   }
@@ -1204,10 +1207,10 @@ describe("ConfigBrowser", () => {
     // 已交还键盘职责：既不弹「放弃未保存的修改？」，也不退出编辑态
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
 
     shell.setActive(true);
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
   });
 
   it("隐藏时收起待确认的跳转，切回来不补执行也不重弹", async () => {
@@ -1225,7 +1228,7 @@ describe("ConfigBrowser", () => {
     // pending 是一次性闭包：切回来编辑态与草稿还在，但那次「取消」不会被补执行
     shell.setActive(true);
     expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
   });
 
   it("隐藏时收起删除确认框，切回来不复活", async () => {
@@ -1291,7 +1294,7 @@ describe("ConfigBrowser", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(otherModeClose).toHaveBeenCalledTimes(1);
     expect(screen.getByText("格式校验未通过")).toBeInTheDocument();
-    expect(document.querySelector("textarea")).toHaveValue('{"server":');
+    expect(getEditorText()).toBe('{"server":');
 
     // Enter 也交还：弹框不再挂全局 Enter，隐藏时焦点陷阱同样撤销，看不见的那层不会被一键关掉
     fireEvent.keyDown(window, { key: "Enter" });
@@ -1306,7 +1309,7 @@ describe("ConfigBrowser", () => {
     fireEvent.click(screen.getByRole("button", { name: "新建配置" }));
     const dataIdInput = screen.getByText("Data ID").closest("label")!.querySelector("input")!;
     fireEvent.change(dataIdInput, { target: { value: "app.yaml" } });
-    fireEvent.change(document.querySelector(".modal textarea")!, { target: { value: "server:\n  port: 8080\n" } });
+    setEditorText("server:\n  port: 8080\n", document.querySelector(".modal")!);
 
     shell.setActive(false);
 
@@ -1417,20 +1420,20 @@ describe("ConfigBrowser", () => {
     // 危险动作的默认焦点落在非执行侧（Esc 那条路径上是「继续编辑」）
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "继续编辑" }));
 
-    const textarea = document.querySelector("textarea") as HTMLTextAreaElement;
-    textarea.focus();
-    fireEvent.keyDown(textarea, { key: "Enter" });
+    const editorBody = focusEditor();
+    fireEvent.keyDown(editorBody, { key: "Enter" });
 
-    // 弹框不再挂 window 级 Enter：回车归聚焦的那个元素，确认框与草稿都原样留着
+    // 弹框不再挂 window 级 Enter：回车归聚焦的那个元素。焦点在编辑器里时，
+    // Enter 只是编辑器自己插一个换行，确认框与草稿原样留着。
     expect(screen.getByText("放弃未保存的修改？")).toBeInTheDocument();
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText().replace(/\n/g, "")).toBe('{"server":{"port":9090}}');
 
     // 焦点回到弹框后 Tab 成环，不会跑到被遮住的编辑器上
     const confirm = screen.getByRole("button", { name: "放弃修改" });
     confirm.focus();
     fireEvent.keyDown(confirm, { key: "Tab" });
     expect(document.activeElement?.closest(".modal")).not.toBeNull();
-    expect(document.activeElement).not.toBe(textarea);
+    expect(document.activeElement).not.toBe(editorBody);
   });
 
   it("搜索无命中时说清是「没搜到」而非「没有配置」，并可一键回到全量列表", async () => {
@@ -1931,14 +1934,14 @@ describe("ConfigBrowser 写后失效", () => {
     fireEvent.click(await screen.findByText("app.json"));
     await expectCodeContains("8080");
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    fireEvent.change(document.querySelector("textarea")!, { target: { value: "draft-here" } });
+    setEditorText("draft-here");
     apiMocks.getConfigDocument.mockClear();
 
     await act(async () => {
       publishConfigChange(change({ refs: [{ dataId: "other.yaml", group: "DEFAULT_GROUP" }] }));
     });
 
-    await waitFor(() => expect(document.querySelector("textarea")).toHaveValue("draft-here"));
+    await waitFor(() => expect(getEditorText()).toBe("draft-here"));
     expect(apiMocks.getConfigDocument).not.toHaveBeenCalled();
   });
 
@@ -2080,8 +2083,8 @@ describe("ConfigBrowser 延迟重试与基线交换", () => {
 
   async function openEditorWithDraft(draft: string) {
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    await waitFor(() => expect(document.querySelector("textarea")).toBeInTheDocument());
-    fireEvent.change(document.querySelector("textarea")!, { target: { value: draft } });
+    await waitFor(() => expect(editorContent()).toBeInTheDocument());
+    setEditorText(draft);
   }
 
   it("重取把基线换掉时草稿原样留着，并给出两个去向", async () => {
@@ -2108,14 +2111,14 @@ describe("ConfigBrowser 延迟重试与基线交换", () => {
     });
 
     // 草稿不被顶掉，编辑态不退
-    await waitFor(() => expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}'));
+    await waitFor(() => expect(getEditorText()).toBe('{"server":{"port":9090}}'));
     const banner = document.querySelector<HTMLElement>(".browser-remote-moved");
     expect(banner?.textContent).toContain("服务端已把 app.json");
 
     // 选「继续用我的改动」：只收起提示，草稿原样
     fireEvent.click(within(banner!).getByRole("button", { name: "继续用我的改动" }));
     await waitFor(() => expect(document.querySelector(".browser-remote-moved")).not.toBeInTheDocument());
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
 
     // 服务端又改了一次，这次选「改用服务端最新内容」
     apiMocks.getConfigDocument.mockResolvedValue({
@@ -2138,7 +2141,7 @@ describe("ConfigBrowser 延迟重试与基线交换", () => {
       return el!;
     });
     fireEvent.click(within(banner2).getByRole("button", { name: "改用服务端最新内容" }));
-    await waitFor(() => expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":6060}}'));
+    await waitFor(() => expect(getEditorText()).toBe('{"server":{"port":6060}}'));
     expect(document.querySelector(".browser-remote-moved")).not.toBeInTheDocument();
 
     // 落到真值后未保存态就该清掉：再切配置不该弹「切换后将丢失」，直接跳过去
@@ -2276,13 +2279,13 @@ describe("ConfigBrowser 延迟重试与基线交换", () => {
 
     // 这是一次跨配置跳转：有草稿必须先确认，不能直接把草稿连带视图一起换掉
     expect(await screen.findByText("当前配置有未保存的编辑，切换后将丢失这些改动。")).toBeInTheDocument();
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
     apiMocks.getConfigDocument.mockClear();
 
     fireEvent.click(screen.getByRole("button", { name: "留在当前" }));
     await waitFor(() => expect(screen.queryByText("当前配置有未保存的编辑，切换后将丢失这些改动。")).not.toBeInTheDocument());
     expect(apiMocks.getConfigDocument, "取消跳转就不该去读另一份配置").not.toHaveBeenCalled();
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
   });
 });
 
@@ -2328,8 +2331,8 @@ describe("ConfigBrowser 正文重取失败时的编辑出口", () => {
 
   async function editDraft(draft: string) {
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    await waitFor(() => expect(document.querySelector("textarea")).toBeInTheDocument());
-    fireEvent.change(document.querySelector("textarea")!, { target: { value: draft } });
+    await waitFor(() => expect(editorContent()).toBeInTheDocument());
+    setEditorText(draft);
   }
 
   it("编辑中重取失败：草稿还在、还能接着改，琥珀条把「基线未知」说清", async () => {
@@ -2345,9 +2348,9 @@ describe("ConfigBrowser 正文重取失败时的编辑出口", () => {
     expect(banner.textContent).toContain("还没保存的草稿");
     expect(banner.textContent).toContain("整份文件");
     // 草稿一字没丢，而且还在可编辑的那块里（不是只读回显）
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
-    fireEvent.change(document.querySelector("textarea")!, { target: { value: '{"server":{"port":9191}}' } });
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9191}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
+    setEditorText('{"server":{"port":9191}}');
+    expect(getEditorText()).toBe('{"server":{"port":9191}}');
     // 两条出口同时在场：错误卡管重试，琥珀条管把草稿抄走
     expect(document.querySelector(".inline-error")).toBeInTheDocument();
     expect(within(banner).getByRole("button", { name: "复制草稿" })).toBeInTheDocument();
@@ -2364,7 +2367,7 @@ describe("ConfigBrowser 正文重取失败时的编辑出口", () => {
 
     expect(screen.getByRole("button", { name: "生成变更计划" })).toBeDisabled();
     // 按钮点不动之外，快捷键那条路径也必须自己拦下来（disabled 不拦键盘）
-    fireEvent.keyDown(document.querySelector("textarea")!, { key: "s", ctrlKey: true });
+    pressInEditor({ key: "s", ctrlKey: true });
     expect(await screen.findByText("服务端正文还没取到，现在生成计划会把整份文件覆盖上去：请先重试载入。")).toBeInTheDocument();
     expect(onStartApply).not.toHaveBeenCalled();
     expect(apiMocks.publishConfig).not.toHaveBeenCalled();
@@ -2390,7 +2393,7 @@ describe("ConfigBrowser 正文重取失败时的编辑出口", () => {
     expect(moved.textContent).toContain("服务端已把 app.json");
     const plan = screen.getByRole("button", { name: "生成变更计划" });
     await waitFor(() => expect(plan).toBeEnabled());
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
 
     fireEvent.click(plan);
     await waitFor(() => expect(onStartApply).toHaveBeenCalledTimes(1));
@@ -2412,7 +2415,7 @@ describe("ConfigBrowser 正文重取失败时的编辑出口", () => {
 
     // 「改用服务端内容」做的是 setDraft(content)，而此刻 content 是空串：留着它等于留一颗清空草稿的按钮
     expect(document.querySelector(".browser-remote-moved")).not.toBeInTheDocument();
-    expect(document.querySelector("textarea")).toHaveValue('{"server":{"port":9090}}');
+    expect(getEditorText()).toBe('{"server":{"port":9090}}');
   });
 
   it("失败态的「复制草稿」抄走的就是编辑器里那份，不另造第二份真相", async () => {
@@ -2427,7 +2430,7 @@ describe("ConfigBrowser 正文重取失败时的编辑出口", () => {
     const banner = await waitForBanner(".browser-baseline-unknown");
 
     // 抄的是「屏幕上这一份」：改了草稿再点，拿到的就是改完的那份
-    fireEvent.change(document.querySelector("textarea")!, { target: { value: '{"server":{"port":9191}}' } });
+    setEditorText('{"server":{"port":9191}}');
     fireEvent.click(within(banner).getByRole("button", { name: "复制草稿" }));
 
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
