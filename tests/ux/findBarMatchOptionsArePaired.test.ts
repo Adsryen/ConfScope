@@ -16,7 +16,10 @@
  * 2) 状态出处（两个未迁宿主 + 共享层）都走同一对记忆键，翻转口径一致；
  * 3) 渲染条子的四个宿主都要把两颗状态与两颗翻转接进条子，缺一颗就是装饰品；
  * 4) 选项一律被门在 findOpen 之后——外部内容搜索词必须继续「大小写不敏感子串」，
- *    这条同时被 src/lib/configContentSearch.test.ts 的跨模块不变式钉着；
+ *    这条同时被 src/lib/configContentSearch.test.ts 的跨模块不变式钉着。
+ *    CodeMirror 版编辑态（CodeEditor）不再单独 memo 一份 matchOptions，而是把同一个三元
+ *    直接写进命中调用（`findCodeHits(value, term, findOpen ? { caseSensitive, wholeWord } : {})`）：
+ *    门控意图不变，形状变成「只在命中调用处受门控」；
  * 5) 记忆键同名且只有状态出处那三处在用（不落 localStorage，见 viewStateSingleStore）；
  * 6) 开关文案里不许出现键名，title 也不能和 aria-keyshortcuts 打架（findBarShortcutHints）。
  */
@@ -54,6 +57,19 @@ const OPTIONS: Array<{ key: string; localeKey: string; state: string; setter: st
   },
 ];
 
+/**
+ * 选项落进一份 memo 的两处：未迁的浏览态 + 共享层（关栏时共用同一个中性常量引用）。
+ * CodeMirror 版编辑态不在这组里：它的选项直接写在命中调用里，见 INLINE_GATE。
+ */
+const MEMO_OPTION_SITES = [CODE_VIEW, LAYER];
+/** 编辑态的受门控形状：选项只出现在命中调用里，关栏时退回 `{}`（外部词保持大小写不敏感）。 */
+const INLINE_GATE = /findCodeHits\(\s*value,\s*term,\s*findOpen \? \{ caseSensitive, wholeWord \} : \{\}\s*\)/;
+
+/** 布尔翻转的等价写法：`(v) => !v` 与 `(prev) => !prev`（参数名必须前后一致）。 */
+function toggleRegex(toggleProp: string, setter: string): RegExp {
+  return new RegExp(String.raw`onToggle${toggleProp}=\{\(\) => ${setter}\(\((v|prev)\) => !\1\)\}`);
+}
+
 function toggleSites(source: string): string[] {
   return Array.from(source.matchAll(/className=\{`code-find-toggle/g), (m) => m[0]);
 }
@@ -83,7 +99,7 @@ describe("查找栏匹配口径开关两态成对（R75）", () => {
     for (const file of [CODE_VIEW, CODE_EDITOR]) {
       const source = readScannedSource(file);
       for (const { setter, toggleProp } of OPTIONS) {
-        expect(source, `${file} 的 ${setter} 不是布尔翻转`).toContain(`onToggle${toggleProp}={() => ${setter}((v) => !v)}`);
+        expect(source, `${file} 的 ${setter} 不是布尔翻转`).toMatch(toggleRegex(toggleProp, setter));
       }
     }
     // 共享层的翻转必须留在层里：宿主里出现 setCaseSensitive 就是抄了一份 state
@@ -102,9 +118,11 @@ describe("查找栏匹配口径开关两态成对（R75）", () => {
   it("四个宿主都把两颗状态与两颗翻转成对接进条子", () => {
     for (const file of JSX_HOSTS) {
       const source = readScannedSource(file);
-      for (const { state, toggle, toggleProp, setter } of OPTIONS) {
+      for (const { state, toggle, toggleProp } of OPTIONS) {
         expect(source, `${file} 没把 ${state} 递进条子`).toContain(`${state}={${state}}`);
-        const wired = new RegExp(String.raw`onToggle${toggleProp}=\{(?:\(\) => ${setter}\(\(v\) => !v\)|${toggle})\}`);
+        // 两条合法接法：宿主自己翻转（`(v) => !v` / `(prev) => !prev`），或接共享层给的 toggle
+        const flipped = toggleRegex(toggleProp, `set${toggleProp}`).source;
+        const wired = new RegExp(String.raw`(?:${flipped}|onToggle${toggleProp}=\{${toggle}\})`);
         expect(source, `${file} 的 ${state} 开关没接到条子的 onToggle${toggleProp}`).toMatch(wired);
       }
     }
@@ -112,21 +130,24 @@ describe("查找栏匹配口径开关两态成对（R75）", () => {
 
   it("选项一律被门在 findOpen 之后：外部搜索词继续大小写不敏感子串", () => {
     const gated = /\(\s*\)\s*=>\s*\(findOpen \? \{ caseSensitive, wholeWord \} : NEUTRAL_MATCH_OPTIONS\)/;
-    for (const file of STATE_SITES) {
+    for (const file of MEMO_OPTION_SITES) {
       const source = readScannedSource(file);
       expect(source, `${file} 的查找选项没被 findOpen 门住（会污染外部内容搜索词）`).toMatch(gated);
       // 记忆层常量必须是同一份引用：写成对象字面量会让命中表每渲染重算一次
       expect(source, `${file} 缺 NEUTRAL_MATCH_OPTIONS 常量`).toMatch(/(?:export )?const NEUTRAL_MATCH_OPTIONS: MatchOptions = \{\};/);
     }
+    // CodeMirror 版编辑态：同一个门控直接写在命中调用里，关栏时退回 `{}`；
+    // 外部 searchTerm 仍是大小写不敏感子串，口径与浏览态一致。
+    const editor = readScannedSource(CODE_EDITOR);
+    expect(editor, `${CODE_EDITOR} 的查找选项没被 findOpen 门住（会污染外部内容搜索词）`).toMatch(INLINE_GATE);
+    expect(editor, `${CODE_EDITOR} 的命中层不再只认这一份 term`).toMatch(/const effectiveTerm = findOpen \? findTerm : searchTerm;/);
     // 关栏时那个常量必须是**同一个引用**，否则每次渲染都重算命中表
     expect(readScannedSource(LAYER), "共享层的中性口径不再是模块级同一份引用").toMatch(
       /^export const NEUTRAL_MATCH_OPTIONS: MatchOptions = \{\};$/m
     );
-    for (const file of [CODE_VIEW, CODE_EDITOR]) {
-      expect(readScannedSource(file), `${file} 的命中计算没把选项传下去`).toMatch(
-        /findCodeHits\(\s*\w+,\s*effectiveTerm\.trim\(\),\s*matchOptions\s*\)/
-      );
-    }
+    expect(readScannedSource(CODE_VIEW), `${CODE_VIEW} 的命中计算没把选项传下去`).toMatch(
+      /findCodeHits\(\s*\w+,\s*effectiveTerm\.trim\(\),\s*matchOptions\s*\)/
+    );
     // 差异两派走共享层的命中枚举（一行两格），但同一把尺子：options 原样透传
     expect(readScannedSource(LAYER), "共享层的命中计算没把选项传下去").toMatch(
       /findDiffHits\(\s*rows,\s*effectiveTerm\.trim\(\),\s*matchOptions\s*\)/
@@ -175,10 +196,21 @@ describe("查找栏匹配口径开关两态成对（R75）", () => {
     expect(textMatch, "又用回正则 \\b 了：中文词开全词会变成死条件").not.toMatch(/\\bb/);
     expect(readScannedSource("src/lib/codeLines.ts")).toMatch(/export function findCodeHits\([^)]*options: MatchOptions = \{\}/);
     expect(readScannedSource("src/lib/diffFind.ts")).toMatch(/export function findDiffHits\([\s\S]*?options: MatchOptions/);
-    // 三处状态出处的命中计算都真的接了第三个参数（只有一份在用 = 另一份的开关是装饰品）
-    for (const file of STATE_SITES) {
+    // 三处状态出处的命中计算都真的接了第三个参数（只有一份在用 = 另一份的开关是装饰品）：
+    // 浏览态与共享层传 memo 出来的 matchOptions，编辑态把受门控的三元直接传进调用。
+    for (const file of MEMO_OPTION_SITES) {
       expect(readScannedSource(file), `${file} 的查找选项没进命中计算`).toMatch(/(findCodeHits|findDiffHits)\([\s\S]{0,80}matchOptions\)/);
     }
+    expect(readScannedSource(CODE_EDITOR), `${CODE_EDITOR} 的查找选项没进命中计算`).toMatch(INLINE_GATE);
+  });
+
+  it("自检：编辑态把选项改成恒传必须判红（CodeMirror 版）", () => {
+    const editor = readScannedSource(CODE_EDITOR);
+    const honest = INLINE_GATE.exec(editor)?.[0] ?? "";
+    expect(honest, "取样点漂了：编辑态的命中调用不再是受门控的三元").toBeTruthy();
+    const regressed = editor.replace(honest, "findCodeHits(value, term, { caseSensitive, wholeWord })");
+    expect(regressed, "变异没落进被测文本").not.toBe(editor);
+    expect(regressed, "编辑态恒传选项这一步没有被挡住").not.toMatch(INLINE_GATE);
   });
 
   it("自检：宿主退回「把 state 抄回本地」必须判红（轮49）", () => {

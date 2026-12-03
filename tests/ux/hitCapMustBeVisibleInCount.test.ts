@@ -62,7 +62,10 @@ describe("查找命中上限要可见（轮28 F-10）", () => {
     expect(source).toMatch(/return hits\.length >= limit/);
     for (const file of CODE_VIEWS) {
       const view = readScannedSource(file);
-      expect(view, `${file} 没走 isHitScanCapped`).toMatch(/const hitsCapped = isHitScanCapped\(hits\);/);
+      // 触顶位必须来自 lib 判定，并且把同一颗结果原样递给条子——变量名按各视图自己的叫法读，不写死。
+      const judged = /const\s+([A-Za-z_$][\w$]*)\s*=\s*isHitScanCapped\(hits\);/.exec(view);
+      expect(judged, `${file} 没走 isHitScanCapped`).not.toBeNull();
+      expect(view, `${file} 没把触顶位递给条子`).toContain(`capped={${judged![1]}}`);
       expect(view, `${file} 自己写了命中数字`).not.toMatch(/hits\.length\s*>=\s*\d{3,}/);
     }
     // 并排差异的命中表在 lib/diffFind 里自己判触顶（单位是标红单元，不是 CodeHit 数组），

@@ -61,7 +61,9 @@ describe("查找栏按钮的焦点策略（轮32 F-29）", () => {
     expect(view, "CodeView 的 closeFind 不再把焦点还给 .code-area：方向键 / PageUp / PageDown 当场失效").toMatch(
       /areaRef\.current\?\.focus\(\{ preventScroll: true \}\);/
     );
-    expect(editor, "CodeEditor 的 closeFind 不再把焦点还给 textarea：用户得重新点一下才能打字").toMatch(/taRef\.current\?\.focus\(\);/);
+    expect(editor, "CodeEditor 的 closeFind 不再把焦点还给编辑区（CodeMirror 的 view）：用户得重新点一下才能打字").toMatch(
+      /viewRef\.current\?\.focus\(\);/
+    );
     // 轮48/49：量 DOM 那一派（`.diff-body` / `.udiff`）共用共享层那一句归还——都是 tabIndex=0 +
     // role="region" 的正文层，少这一句就是同一个 R62（关栏后方向键 / PageUp 一动不动）。
     const layer = readScannedSource("src/lib/useFindLayer.ts");

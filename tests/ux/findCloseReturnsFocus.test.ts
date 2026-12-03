@@ -4,11 +4,11 @@
  * 缺陷长什么样：`CodeView.closeFind` 只 `setFindOpen(false)`，查找输入框随卸载一起消失，
  * activeElement 掉回 `document.body`。搜完按 Esc 或点 ✕，接着按方向键 / PageUp / PageDown
  * **代码一动不动**，必须先拿鼠标点一下正文。同族的 `CodeEditor.closeFind` 早就写了
- * `taRef.current?.focus()`——两条出口口径不一致，说明这是漏接而不是设计。
+ * `viewRef.current?.focus()`——两条出口口径不一致，说明这是漏接而不是设计。
  *
  * 口径（一句话）：**查找结束，焦点回到被查找的那一层**。
  * 1. 每个查找宿主都要能识别「被查找的那一层」：挂着 ref 的只读正文（`.code-area` / `.diff-body` /
- *    `.udiff`）或编辑区（`textarea`）；
+ *    `.udiff`）或编辑区（CodeMirror 的 `EditorView`，由 `viewRef` 持有）；
  * 2. 凡收起查找栏的出口（`setFindOpen(false)`，且不属于「换内容重置」），所属语句里必须把焦点还给那一层，
  *    按 **ref 名** 校验（含 `const ta = taRef.current` 这种别名）——换成 `tabIndex={-1}` 的根节点等于没还；
  * 3. 「换内容重置」（切文件 / 切草稿那条 useEffect）**不许**移焦：那是用户在左侧列表里点出来的，
@@ -44,9 +44,19 @@ const CLOSE_FILES = [...CODE_VIEWS, LAYER];
 /** 共享层里「被查找的那一层」就是入参 `bodyRef`：没有 JSX，按 ref 名校验。 */
 const LAYER_REF = "bodyRef";
 const ALL_FILES = [...new Set([...JSX_HOSTS, ...CLOSE_FILES])];
-/** 被查找的那一层：只读正文层按 className 片段识别（三处），编辑区按标签识别。 */
+/** 被查找的那一层：只读正文层按 className 片段识别（三处），编辑区按 CodeMirror 的 view 识别。 */
 const READONLY_LAYERS = ['className="code-area', 'className="diff-body', 'className="udiff'];
-const EDITOR_LAYER = "<textarea";
+/**
+ * 编辑态的「被查找的那一层」：CodeMirror 的 EditorView。它没有 JSX 开标签，
+ * 用「类型为 EditorView | null 的 useRef」识别——归还目标就是这个 ref（挂载点是 hostRef，
+ * 键盘层是 CM 的 contentDOM），不把 ref 名写死成某个旧别名。
+ */
+const CM_VIEW_LAYER = /const\s+([A-Za-z_$][\w$]*)\s*=\s*useRef<EditorView\s*\|\s*null>\s*\(\s*null\s*\)/;
+const CM_TAG = "cm-view";
+/** 编辑态的键盘层与只读正文层在「是否带 preventScroll」上口径相反。 */
+function isEditorLayer(layer: Layer): boolean {
+  return layer.tag === "textarea" || layer.tag === CM_TAG;
+}
 /** 「换内容重置」出口的依赖键：出现这些才算内容切换，而非查找结束。 */
 const CONTENT_SWITCH_KEYS = ["code", "contentKey", "doc", "format", "value", "leftText", "rightText"];
 /** 焦点调用：允许 `x.current?.focus(` / `x.focus(` / `const ta = taRef.current; ta.focus()` 三种写法。 */
@@ -117,11 +127,11 @@ interface Layer {
   at: number;
 }
 
-/** 被查找的那一层：开标签里必须挂着 ref。 */
+/** 被查找的那一层：只读正文层看 JSX 开标签挂着 ref；编辑态看 CM 的 view ref。 */
 function searchedLayers(file: string): Layer[] {
   const source = readScannedSource(file);
   const found: Layer[] = [];
-  for (const marker of [...READONLY_LAYERS, EDITOR_LAYER]) {
+  for (const marker of READONLY_LAYERS) {
     let at = source.indexOf(marker);
     while (at !== -1) {
       const head = tagHeadAt(source, at);
@@ -131,6 +141,8 @@ function searchedLayers(file: string): Layer[] {
       at = source.indexOf(marker, at + marker.length);
     }
   }
+  const cm = CM_VIEW_LAYER.exec(source);
+  if (cm) found.push({ ref: cm[1], tag: CM_TAG, head: normalize(cm[0]), at: cm.index ?? 0 });
   return found;
 }
 
@@ -235,7 +247,7 @@ describe("收起查找栏把焦点还给被查找的那一层", () => {
     const offenders: string[] = [];
     for (const file of JSX_HOSTS) {
       for (const layer of LAYERS.get(file) ?? []) {
-        if (layer.tag === "textarea") continue; // 编辑区天然可聚焦
+        if (isEditorLayer(layer)) continue; // 编辑区（textarea / CM contenteditable）天然可聚焦
         if (!/tabIndex=\{0\}/.test(layer.head) || !/role="region"/.test(layer.head)) {
           offenders.push(described(file, layer.at, `归还目标丢了键盘可达性：${layer.head}`));
         }
@@ -263,8 +275,8 @@ describe("收起查找栏把焦点还给被查找的那一层", () => {
     expect(offenders, "焦点掉回 body 后方向键 / PageDown 失效：\n" + offenders.join("\n")).toEqual([]);
     expect(
       closers.length,
-      "「收起查找栏」出口下限 4 处：两个代码视图的 closeFind + CodeEditor 的 revealLine + 共享层的 closeFind"
-    ).toBeGreaterThanOrEqual(4);
+      "「收起查找栏」出口下限 3 处：两个代码视图的 closeFind + 共享层的 closeFind（revealLine 只跳行，不再收栏）"
+    ).toBeGreaterThanOrEqual(3);
     // 编排只许有一份：量 DOM 那一派的宿主里不该再出现收栏语句本身
     for (const file of ["src/components/DiffPanel.tsx", "src/components/UnifiedDiff.tsx"]) {
       expect(readScannedSource(file), `${file} 自己写了一份 setFindOpen(false)（第二套关栏出口）`).not.toMatch(/setFindOpen\(/);
@@ -284,8 +296,8 @@ describe("收起查找栏把焦点还给被查找的那一层", () => {
     const offenders: string[] = [];
     for (const file of ALL_FILES) {
       const layers = LAYERS.get(file) ?? [];
-      const readonlyRefs = new Set(layers.filter((l) => l.tag !== "textarea").map((l) => l.ref));
-      const editorRefs = new Set(layers.filter((l) => l.tag === "textarea").map((l) => l.ref));
+      const readonlyRefs = new Set(layers.filter((l) => !isEditorLayer(l)).map((l) => l.ref));
+      const editorRefs = new Set(layers.filter(isEditorLayer).map((l) => l.ref));
       for (const call of focusCallsIn(readScannedSource(file), ALIASES.get(file) ?? new Map())) {
         if (readonlyRefs.has(call.ref) && !/preventScroll:\s*true/.test(call.options)) {
           offenders.push(described(file, call.at, `只读正文层 ${call.ref}.focus() 没带 preventScroll：聚焦会把整页滚动条拽走`));

@@ -43,7 +43,7 @@ function failureExplainsItself(source: string): boolean {
 
 /** 生成计划的闸：在取草稿之前拒绝，且拒绝时留下看得见的理由（顺序才是重点）。 */
 function planEntryRefusesUnknownBaseline(source: string): boolean {
-  const at = source.indexOf("const saveAsPlan = () => {");
+  const at = source.indexOf("const saveAsPlan = (");
   const buildAt = source.indexOf("buildDirectWriteExitEntry(", at);
   if (at === -1 || buildAt === -1) return false;
   const before = source.slice(at, buildAt);
@@ -52,14 +52,10 @@ function planEntryRefusesUnknownBaseline(source: string): boolean {
 
 /** 按钮那条路也禁用（原生 disabled + aria-disabled 一起挂，title 只在包裹层上）。 */
 function planButtonIsDisabled(source: string): boolean {
-  const at = source.indexOf("{t(\"config.saveAsPlan\")}");
+  const at = source.indexOf('{t("config.saveAsPlan")}');
   if (at === -1) return false;
   const header = source.slice(source.lastIndexOf("<button", at), at);
-  return (
-    header.includes("disabled={!!contentError}") &&
-    header.includes("aria-disabled={!!contentError}") &&
-    !header.includes("title=")
-  );
+  return header.includes("disabled={!!contentError}") && header.includes("aria-disabled={!!contentError}") && !header.includes("title=");
 }
 
 /** 失败清基线时，那颗会把草稿换成空正文的按钮跟着收掉。 */
@@ -105,12 +101,12 @@ describe("正文重取失败时编辑出口必须在场", () => {
     const before = [
       "{contentError && selected && <InlineError message={contentError} onRetry={() => openConfig(selected)} />}",
       "{!contentLoading && !contentError && editing && (",
-      "  <div className=\"fmt-bar\"><CopyButton text={content} /></div>",
+      '  <div className="fmt-bar"><CopyButton text={content} /></div>',
       ")}",
       "{!contentLoading && !contentError && !editing && (",
-      "  <div className=\"fmt-bar\">",
-      "    <button className=\"btn btn-primary btn-sm\" onClick={saveAsPlan} title={t(\"config.saveShortcutHint\")}>",
-      "      {t(\"config.saveAsPlan\")}",
+      '  <div className="fmt-bar">',
+      '    <button className="btn btn-primary btn-sm" onClick={saveAsPlan} title={t("config.saveShortcutHint")}>',
+      '      {t("config.saveAsPlan")}',
       "    </button>",
       "  </div>",
       ")}",
@@ -121,7 +117,7 @@ describe("正文重取失败时编辑出口必须在场", () => {
       "};",
       "const openConfig = async () => {",
       "  setContentError(message);",
-      "  setContent(\"\");",
+      '  setContent("");',
       "};",
     ].join("\n");
     expect(editBranchIsOpenOnFailure(before), "修前编辑分支被失败态关掉，必须判红").toBe(false);
@@ -136,7 +132,7 @@ describe("正文重取失败时编辑出口必须在场", () => {
       "  if (!selected) return;",
       "  const entry = buildDirectWriteExitEntry({ desiredContent: draft });",
       "  if (contentError) {",
-      "    setSaveError(t(\"config.planBlockedNoBaseline\"));",
+      '    setSaveError(t("config.planBlockedNoBaseline"));',
       "    return;",
       "  }",
       "  onStartApply(entry);",
@@ -145,18 +141,18 @@ describe("正文重取失败时编辑出口必须在场", () => {
     expect(planEntryRefusesUnknownBaseline(tooLate), "闸门口令写在 build 之后：等于先生成再拒绝").toBe(false);
     const fixed = [
       "{!contentLoading && editing && (",
-      "  <div className=\"browser-baseline-unknown\">",
-      "    {t(\"config.baselineUnknownNotice\")}",
-      "    <CopyButton text={draft} label={t(\"config.copyDraft\")} />",
+      '  <div className="browser-baseline-unknown">',
+      '    {t("config.baselineUnknownNotice")}',
+      '    <CopyButton text={draft} label={t("config.copyDraft")} />',
       "  </div>",
       ")}",
-      "<button className=\"btn btn-primary btn-sm\" onClick={saveAsPlan} disabled={!!contentError} aria-disabled={!!contentError}>",
-      "  {t(\"config.saveAsPlan\")}",
+      '<button className="btn btn-primary btn-sm" onClick={saveAsPlan} disabled={!!contentError} aria-disabled={!!contentError}>',
+      '  {t("config.saveAsPlan")}',
       "</button>",
       "const saveAsPlan = () => {",
       "  if (!selected) return;",
       "  if (contentError) {",
-      "    setSaveError(t(\"config.planBlockedNoBaseline\"));",
+      '    setSaveError(t("config.planBlockedNoBaseline"));',
       "    return;",
       "  }",
       "  const entry = buildDirectWriteExitEntry({ desiredContent: draft });",

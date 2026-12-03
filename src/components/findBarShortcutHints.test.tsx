@@ -57,8 +57,9 @@ const views: View[] = [
           <CodeEditor value={MULTI} onChange={() => {}} format="Properties" />
         </I18nProvider>
       ),
-    openFind: (container) => {
-      fireEvent.keyDown(container.querySelector("textarea") as HTMLTextAreaElement, { key: "f", ctrlKey: true });
+    openFind: () => {
+      // 编辑态与浏览态同一条 window 级入口（findKeyOwnership 的所有权判定在监听里）。
+      fireEvent.keyDown(window, { key: "f", ctrlKey: true });
     },
   },
 ];

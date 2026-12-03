@@ -43,12 +43,7 @@ import ConfigHistoryPanel from "./ConfigHistoryPanel";
 import Pager from "./Pager";
 import Select from "./Select";
 import { errorText } from "../lib/errorText";
-import {
-  changeTouchesConfig,
-  changeTouchesNamespace,
-  subscribeConfigChanges,
-  type ConfigChangeNotice,
-} from "../lib/configChangeBus";
+import { changeTouchesConfig, changeTouchesNamespace, subscribeConfigChanges, type ConfigChangeNotice } from "../lib/configChangeBus";
 import { statusMessageProps } from "../lib/statusSemantics";
 
 interface Props {
@@ -271,10 +266,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
   const targetConnections = useMemo(
     () =>
       connections
-        .filter(
-          (candidate) =>
-            connectionProjectName(candidate) === connectionProjectName(conn) && isWritableConfigTarget(candidate)
-        )
+        .filter((candidate) => connectionProjectName(candidate) === connectionProjectName(conn) && isWritableConfigTarget(candidate))
         .sort(
           (left, right) =>
             Number(isSandboxEnvironment(right)) - Number(isSandboxEnvironment(left)) ||
@@ -366,8 +358,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
   const retryContentLoad = (item: ConfigItem, reported: { connId: string; tenant: string; scopeLabel: string }) =>
     lateAction(reported, () => {
       const mirror = renderMirrorRef.current;
-      const sameConfig =
-        !!mirror.selected && mirror.selected.dataId === item.dataId && mirror.selected.group === item.group;
+      const sameConfig = !!mirror.selected && mirror.selected.dataId === item.dataId && mirror.selected.group === item.group;
       if (sameConfig) {
         void openConfig(item);
         return;
@@ -725,8 +716,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
       // 与旧正文不同，且真值仍与草稿不同 —— 五条同时成立才报。最后那条别省：就地编辑生成计划执行
       // 回来后，服务端真值就是用户自己写的那份（轮43 ST-01），此时草稿并不落后，报出来是假警报。
       const mirror = renderMirrorRef.current;
-      const sameConfig =
-        !!mirror.selected && mirror.selected.dataId === item.dataId && mirror.selected.group === item.group;
+      const sameConfig = !!mirror.selected && mirror.selected.dataId === item.dataId && mirror.selected.group === item.group;
       setRemoteMoved(
         mirror.editing &&
           mirror.draft !== mirror.content &&
@@ -734,7 +724,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
           document.content !== mirror.content &&
           document.content !== mirror.draft
           ? { dataId: item.dataId, group: item.group }
-          : null,
+          : null
       );
       setContent(document.content);
       setMetadata({ version: document.version, source: document.source, updateTime: document.updateTime });
@@ -888,7 +878,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
    * 现在按钮说的就是它做的事，走的也是全站唯一那条 sanctioned 写入链路：
    * dry-run → 确认 → 执行（执行器自己记操作历史，所以这里一条都不记）。
    */
-  const saveAsPlan = () => {
+  const saveAsPlan = (skipValidation = false) => {
     if (!selected) return;
     if (contentError) {
       // 基线未知就不许生成计划：content 已被清成空串，buildDirectWriteExitEntry 拿草稿对上这份空基线，
@@ -896,10 +886,12 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
       setSaveError(t("config.planBlockedNoBaseline"));
       return;
     }
-    const problems = validateConfigIssues(draft, fmt);
-    if (problems.length) {
-      setValidateErrs(problems.map((p) => ({ text: p.message, line: p.line }))); // 弹框提示并禁止生成计划
-      return;
+    if (!skipValidation) {
+      const problems = validateConfigIssues(draft, fmt);
+      if (problems.length) {
+        setValidateErrs(problems.map((p) => ({ text: p.message, line: p.line }))); // 弹框提示并禁止生成计划
+        return;
+      }
     }
     setSaveError(null);
     if (draft === content) {
@@ -923,6 +915,16 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
     }
     onStartApply(entry);
     toast(t("config.planCreated"));
+  };
+
+  /**
+   * 校验没通过但用户明确要继续：关掉提示，走同一条生成计划的入口。
+   * 用户拍板优先于本地解析器的口径（Nacos 发布不解析正文，真正解析发生在应用启动时），
+   * 但仍保留基线未知这条硬阻断——那一条会写出「整文件覆盖」，与校验无关。
+   */
+  const forcePlan = () => {
+    setValidateErrs([]);
+    saveAsPlan(true);
   };
 
   /**
@@ -1285,13 +1287,13 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
               }}
             />
             {/*
-              * 刷新按钮不做 disabled。轮43 起它同时是「写后失效」的重取出口，
-              * 取数层自己已经会抢占：fetchList / searchAllContent 各自记 req-id，
-              * 旧请求回来发现编号不是自己的就丢弃，连点不会把旧数据盖到新数据上。
-              * 而 disabled 的原生按钮上 Blink 连 title 都不弹（轮26 F-1 实测取证），
-              * 这颗图标按钮的名字只有 title / aria-label 一条渠道，
-              * 挂 disabled 换来的只是「忙时悬停没提示」，等于把提示写成了哑巴。
-              */}
+             * 刷新按钮不做 disabled。轮43 起它同时是「写后失效」的重取出口，
+             * 取数层自己已经会抢占：fetchList / searchAllContent 各自记 req-id，
+             * 旧请求回来发现编号不是自己的就丢弃，连点不会把旧数据盖到新数据上。
+             * 而 disabled 的原生按钮上 Blink 连 title 都不弹（轮26 F-1 实测取证），
+             * 这颗图标按钮的名字只有 title / aria-label 一条渠道，
+             * 挂 disabled 换来的只是「忙时悬停没提示」，等于把提示写成了哑巴。
+             */}
             <button
               className="btn btn-ghost btn-sm browser-icon-btn"
               onClick={() => {
@@ -1316,26 +1318,13 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
           <div className="browser-action-row">
             <div className="browse-scope-field" title={t("config.groupFilter")}>
               <span>{t("config.groupFilter")}</span>
-              <Select
-                className="browser-group-select"
-                value={selectedGroup}
-                options={groupOptions}
-                onChange={onGroupChange}
-              />
+              <Select className="browser-group-select" value={selectedGroup} options={groupOptions} onChange={onGroupChange} />
             </div>
             {items.length > 0 && (
               <button
                 className="btn btn-ghost btn-sm browser-icon-btn"
-                title={
-                  sourceExporting
-                    ? t("config.exportInFlight")
-                    : t("config.exportCurrentList")
-                }
-                aria-label={
-                  sourceExporting
-                    ? t("config.exportInFlight")
-                    : t("config.exportCurrentList")
-                }
+                title={sourceExporting ? t("config.exportInFlight") : t("config.exportCurrentList")}
+                aria-label={sourceExporting ? t("config.exportInFlight") : t("config.exportCurrentList")}
                 disabled={sourceExporting}
                 onClick={exportCurrentList}
               >
@@ -1345,16 +1334,8 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
             {items.length > 0 && (
               <button
                 className="btn btn-ghost btn-sm browser-icon-btn"
-                title={
-                  sourceExporting
-                    ? t("config.exportInFlight")
-                    : t("config.exportSourceFilesToDirectory")
-                }
-                aria-label={
-                  sourceExporting
-                    ? t("config.exportInFlight")
-                    : t("config.exportSourceFilesToDirectory")
-                }
+                title={sourceExporting ? t("config.exportInFlight") : t("config.exportSourceFilesToDirectory")}
+                aria-label={sourceExporting ? t("config.exportInFlight") : t("config.exportSourceFilesToDirectory")}
                 disabled={sourceExporting}
                 onClick={exportSourceFilesToDirectory}
               >
@@ -1544,9 +1525,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
                     )}
                     {remoteMoved && (
                       <div className="browser-remote-moved" {...statusMessageProps("info")}>
-                        <span className="browser-remote-moved-text">
-                          {t("config.remoteMovedNotice", { dataId: remoteMoved.dataId })}
-                        </span>
+                        <span className="browser-remote-moved-text">{t("config.remoteMovedNotice", { dataId: remoteMoved.dataId })}</span>
                         <span className="browser-remote-moved-actions">
                           <button
                             className="btn btn-ghost btn-sm"
@@ -1587,7 +1566,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
                       <span className="btn-guard" title={t("config.saveShortcutHint")}>
                         <button
                           className="btn btn-primary btn-sm"
-                          onClick={saveAsPlan}
+                          onClick={() => saveAsPlan()}
                           disabled={!!contentError}
                           aria-disabled={!!contentError}
                         >
@@ -1604,7 +1583,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
                         ariaLabel={t("config.contentLabel")}
                         active={active}
                         searchTerm={isContentSearchActive ? contentTerm : undefined}
-                        onSave={saveAsPlan}
+                        onSave={() => saveAsPlan()}
                       />
                     </div>
                   </>
@@ -1675,13 +1654,7 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
       </div>
 
       {showNew && (
-        <ConfigEditor
-          conn={conn}
-          namespace={tenant}
-          active={active}
-          onStartApply={onStartApply}
-          onClose={() => setShowNew(false)}
-        />
+        <ConfigEditor conn={conn} namespace={tenant} active={active} onStartApply={onStartApply} onClose={() => setShowNew(false)} />
       )}
 
       {showDelete && selected && (
@@ -1885,6 +1858,11 @@ export default function ConfigBrowser({ conn, tenant, connections = [], onStartA
             // 先关弹框再跳：弹框还开着就把焦点抢回编辑器，用户看不到落点
             setValidateErrs([]);
             editorRef.current?.revealLine(line);
+          }}
+          extraAction={{
+            label: t("config.forcePlan"),
+            hint: t("config.forcePlanHint"),
+            onClick: forcePlan,
           }}
         />
       )}

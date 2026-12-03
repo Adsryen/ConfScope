@@ -25,6 +25,7 @@ import { FIND_KEY_OWNER_ATTR, takesFindKeyOwnership } from "../lib/findKeyOwners
 import { useDebouncedFindTerm } from "../lib/findInput";
 import { measureFindBarHeight, padTopForFindBar, revealMarkHorizontally } from "../lib/codeScroll";
 import type { MatchOptions } from "../lib/textMatch";
+import { computeFoldRanges, enclosingFolds, foldRows, isFoldableFormat, MAX_FOLD_LINES, wrapCodeRows } from "../lib/codeFold";
 
 interface Props {
   code: string;
@@ -117,6 +118,40 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
   const totalLines = lines.length;
 
   /**
+   * 层级折叠（只读浏览态）。
+   *
+   * 默认全展开：`folded.rows` 是恒等映射，行号 / 命中底色 / 缩略图的几何与以前逐像素一致。
+   * 只有用户点了行号槽的三角，正文才切换成「一行一个 .code-row span」并给被收起的行
+   * `display:none` —— 换行符在 span 内部，所以 textContent 仍与原文逐字相等。
+   *
+   * 超过 MAX_FOLD_LINES 的大文件不提供折叠（折叠态要重建整篇 HTML，成本与行数线性相关），
+   * 浏览、查找、复制一切照旧。
+   */
+  const foldable = isFoldableFormat(format) && totalLines > 0 && totalLines <= MAX_FOLD_LINES;
+  const foldRanges = useMemo(() => (foldable ? computeFoldRanges(lines, format) : []), [foldable, lines, format]);
+  const [collapsed, setCollapsedState] = useState<ReadonlySet<number>>(() => new Set<number>());
+  // 换正文（含同一文件的另一版本）时收起状态归零：行号已经对不上，留着只会折叠错块。
+  useEffect(() => {
+    setCollapsedState((prev) => (prev.size ? new Set<number>() : prev));
+  }, [code]);
+  const folded = useMemo(
+    () => (foldable && foldRanges.length ? foldRows(totalLines, foldRanges, collapsed) : null),
+    [foldable, foldRanges, collapsed, totalLines]
+  );
+  /** 可见行数：折叠后它小于 totalLines，所有几何层都按它排。 */
+  const displayTotal = folded ? folded.rows.length : totalLines;
+  const displayOfLine = useCallback((realLine: number) => (folded ? (folded.displayOf[realLine] ?? -1) : realLine), [folded]);
+  const realLineOfDisplay = useCallback((display: number) => (folded ? (folded.rows[display] ?? display) : display), [folded]);
+  const toggleFold = useCallback((realLine: number) => {
+    setCollapsedState((prev) => {
+      const next = new Set(prev);
+      if (next.has(realLine)) next.delete(realLine);
+      else next.add(realLine);
+      return next;
+    });
+  }, []);
+
+  /**
    * 右侧留白按设置预留（轮28 F-13）。
    *
    * 这个条件**不许**跟着缩略图的显隐变：「隐藏缩略图 ⇒ 正文宽 8px ⇒ 可能不再需要横向滚动条
@@ -154,7 +189,7 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
   // 扫到上限就停 ⇒ 「还有多少处」我们并不真的知道，只能告诉用户「至少 5000 处」（轮28 F-10）。
   const hitsCapped = isHitScanCapped(hits);
 
-  // 命中行表（升序）：二分取可视区窗口用得上这份序，见 hitLinesInRange。
+  // 命中行表（升序）：缩略图的分桶标红直接用这份序。
   const hitLineArray = useMemo(() => Array.from(hitSet), [hitSet]);
 
   const currentLine = findOpen ? activeLineOf(hits, activeIdx) : null;
@@ -192,11 +227,12 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
     setMetrics({ scrollTop: top, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
   }, []);
 
-  const scrollLineIntoView = useCallback(
-    (line: number) => {
+  /** 把某个**可见行**送进视口中线（折叠态下 geometry 只按可见行排）。 */
+  const scrollDisplayIntoView = useCallback(
+    (display: number) => {
       const el = areaRef.current;
       if (!el) return;
-      const y = padTop + line * ROW_H;
+      const y = padTop + display * ROW_H;
       el.scrollTop = clamp(y - el.clientHeight / 2, 0, Math.max(0, el.scrollHeight - el.clientHeight));
       // 程序化滚动当帧补一次同步（与 CodeEditor 同一口径）：真机靠 scroll 事件回来自愈，
       // 但净空随查找栏开合变化时根本没有滚动事件，行号层/命中行层会按旧 scrollTop 排。
@@ -204,6 +240,41 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
     },
     [padTop, syncScroll]
   );
+
+  const pendingRevealRef = useRef<number | null>(null);
+  /**
+   * 按**真实行号**滚动。目标被折叠隐藏时先逐层展开，等重渲染后再落地——
+   * 「跳到第 N 行」与查找导航都可能指向收起块里的行，直接按几何算会落到别的行。
+   */
+  const scrollLineIntoView = useCallback(
+    (realLine: number) => {
+      const display = displayOfLine(realLine);
+      if (display >= 0) {
+        scrollDisplayIntoView(display);
+        return;
+      }
+      pendingRevealRef.current = realLine;
+      const enclosing = enclosingFolds(realLine, foldRanges);
+      if (!enclosing.length) return;
+      setCollapsedState((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const start of enclosing) if (next.delete(start)) changed = true;
+        return changed ? next : prev;
+      });
+    },
+    [displayOfLine, foldRanges, scrollDisplayIntoView]
+  );
+
+  // 展开发生后 display 映射才是新的：在提交后、绘制前落地滚动，用户看不到中间那一帧。
+  useLayoutEffect(() => {
+    const pending = pendingRevealRef.current;
+    if (pending === null) return;
+    const display = displayOfLine(pending);
+    if (display < 0) return;
+    pendingRevealRef.current = null;
+    scrollDisplayIntoView(display);
+  }, [displayOfLine, scrollDisplayIntoView]);
 
   /**
    * 外部内容搜索词（查找栏没开）时的定位：把首个命中拉进视口中间。
@@ -475,11 +546,11 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
 
   const visibleRange = useMemo(() => {
     const { scrollTop, clientHeight } = metrics;
-    if (clientHeight <= 0) return { start: 0, end: Math.min(totalLines, MAX_FALLBACK_ROWS) };
-    const start = clamp(Math.floor((scrollTop - padTop) / ROW_H) - 1, 0, totalLines);
-    const end = clamp(Math.ceil((scrollTop + clientHeight - padTop) / ROW_H) + 1, 0, totalLines);
+    if (clientHeight <= 0) return { start: 0, end: Math.min(displayTotal, MAX_FALLBACK_ROWS) };
+    const start = clamp(Math.floor((scrollTop - padTop) / ROW_H) - 1, 0, displayTotal);
+    const end = clamp(Math.ceil((scrollTop + clientHeight - padTop) / ROW_H) + 1, 0, displayTotal);
     return { start, end };
-  }, [metrics, totalLines, padTop]);
+  }, [metrics, displayTotal, padTop]);
 
   const lineNumbers = useMemo(() => {
     const out: number[] = [];
@@ -493,8 +564,41 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
    * 原先这里是 `for (const hit of hits)`，而这条 memo 挂在 visibleRange 上——每滚一格
    * 都把 5000 处命中从头扫一遍，绝大多数还在窗口外白扫。命中行表天然升序，二分定位起点
    * 之后只走窗口内那几行。
+   *
+   * 这段形状被 tests/ux/currentHitMustNotRehighlightDocument 钉着，不要为了折叠把它合掉。
    */
   const hitRows = useMemo(() => hitLinesInRange(hitLineArray, visibleRange.start, visibleRange.end), [hitLineArray, visibleRange]);
+
+  /**
+   * 折叠态的命中行（display 索引）：display 窗口与真实行窗口不再同构，二分出来的行还得
+   * 再映射一次，按可见行逐行判更直接。窗口只有屏幕那几十行；全展开时直接沿用 hitRows，
+   * 零额外扫描，几何与以前完全一致。
+   */
+  const hitDisplayRows = useMemo(() => {
+    if (!folded || collapsed.size === 0) return hitRows;
+    const out: number[] = [];
+    for (let display = visibleRange.start; display < visibleRange.end; display += 1) {
+      if (hitSet.has(realLineOfDisplay(display))) out.push(display);
+    }
+    return out;
+  }, [folded, collapsed, hitRows, hitSet, realLineOfDisplay, visibleRange]);
+
+  /**
+   * 折叠态正文：一行一个 `.code-row`，被收起的行 display:none。
+   * 全展开时原样交出整篇 HTML——零结构变化，既有测试与 retest 读文本的口径都不受影响。
+   */
+  const renderedHtml = useMemo(() => {
+    if (!folded || collapsed.size === 0) return html;
+    return wrapCodeRows(html, (realLine) => folded.displayOf[realLine] < 0);
+  }, [folded, collapsed, html]);
+
+  /** 缩略图只看「可见行」：折叠后仍按真实行号画，条子会和正文对不上。 */
+  const minimapLines = useMemo(() => (folded ? folded.rows.map((real) => lines[real]) : lines), [folded, lines]);
+  const minimapHitLines = useMemo(() => {
+    if (!folded) return hitLineArray;
+    return hitLineArray.map((real) => folded.displayOf[real]).filter((display) => display >= 0);
+  }, [folded, hitLineArray]);
+  const minimapCurrentLine = currentLine === null ? null : displayOfLine(currentLine);
 
   const padRight = minimapReserved ? MINIMAP_RESERVED_RIGHT : GUTTER_W + 16;
   const padRightVar = {
@@ -507,11 +611,11 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
       <div className="code-body">
         <div className="code-lines" aria-hidden="true">
           <div className="code-lines-layer" ref={linesInnerRef}>
-            {hitRows.map((line) => (
+            {hitDisplayRows.map((display) => (
               <div
-                key={`hit-${line}`}
-                className={`code-line${line === currentLine ? " is-current" : " is-hit"}`}
-                style={{ top: padTop + line * ROW_H }}
+                key={`hit-${display}`}
+                className={`code-line${realLineOfDisplay(display) === currentLine ? " is-current" : " is-hit"}`}
+                style={{ top: padTop + display * ROW_H }}
               />
             ))}
           </div>
@@ -526,20 +630,38 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
           onScroll={syncScroll}
           style={padRightVar}
         >
-          <code dangerouslySetInnerHTML={{ __html: html }} />
+          <code dangerouslySetInnerHTML={{ __html: renderedHtml }} />
         </pre>
 
         <div className="code-gutter" aria-hidden="true">
           <div className="code-gutter-layer" ref={gutterInnerRef}>
-            {lineNumbers.map((i) => (
-              <div
-                key={`ln-${i}`}
-                className={`code-ln${i === currentLine ? " is-current" : hitSet.has(i) ? " is-hit" : ""}`}
-                style={{ top: padTop + i * ROW_H }}
-              >
-                {i + 1}
-              </div>
-            ))}
+            {lineNumbers.map((display) => {
+              const real = realLineOfDisplay(display);
+              const mark = folded?.marks.get(display);
+              return (
+                <div
+                  key={`ln-${display}`}
+                  className={`code-ln${real === currentLine ? " is-current" : hitSet.has(real) ? " is-hit" : ""}`}
+                  style={{ top: padTop + display * ROW_H }}
+                >
+                  {mark && (
+                    <button
+                      type="button"
+                      className={`code-fold-btn${mark.collapsed ? " is-collapsed" : ""}`}
+                      // 行号槽整体是 aria-hidden 的指针控件（与缩略图同一性质）：
+                      // 折叠槽只服务鼠标/触摸，不额外插键盘停靠点，键盘浏览照旧靠方向键与 PageUp/PageDown。
+                      tabIndex={-1}
+                      aria-expanded={!mark.collapsed}
+                      // 三角符号由 CSS ::before 画：按钮里不放文本，.code-ln 的 textContent 才仍然
+                      // 只有行号本身（既有几何断言与读屏口径都按这个文本找行）。
+                      title={mark.collapsed ? t("config.unfoldLines", { count: mark.total }) : t("config.foldLines", { count: mark.total })}
+                      onClick={() => toggleFold(real)}
+                    />
+                  )}
+                  {real + 1}
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -547,9 +669,9 @@ export default function CodeView({ code, format, searchTerm, showMinimap = true,
           <CodeMinimap
             containerRef={areaRef}
             syncScroll={syncScroll}
-            lines={lines}
-            hitLineArray={hitLineArray}
-            currentLine={currentLine}
+            lines={minimapLines}
+            hitLineArray={minimapHitLines}
+            currentLine={minimapCurrentLine}
             metrics={metrics}
             rowHeight={ROW_H}
             padTop={padTop}

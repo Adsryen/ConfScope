@@ -6,6 +6,14 @@
  * CodeEditor.tsx / CodeView.tsx 的常量与 styles.css 的自定义属性。jsdom 没有布局引擎，
  * 数值一旦对不上，单测全绿但真机上行号会逐行错位（正是本仓库历史上反复踩的坑）。
  * 这类「CSS 与 TS 同源」的约束只能用静态读文件守住。
+ *
+ * 轮135 起编辑态换成了 CodeMirror 6（单层渲染）：行号槽由 lineNumbers() 生成
+ * （.cm-gutters / .cm-lineNumbers .cm-gutterElement），不再自绘 .code-gutter / .code-ln。
+ * 几何同源的等价证据因此变成：
+ *   - ROW_H 与 `.code-editor` / `.code-view` 的 --code-row-h 逐值相等；
+ *   - `.cm-scroller` 的 lineHeight 必须用 `${ROW_H}px`，不许写相对倍数；
+ *   - 编辑态行号槽宽度与浏览态 --code-gutter-w 同一数值；
+ *   - 编辑态不再回流旧的两层行号结构（.code-gutter / .code-ln / .code-lines）。
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,28 +41,40 @@ function cssVar(selector: string, name: string): string {
   return decl![1].trim();
 }
 
+/** 取 editorTheme 里 `.cm-lineNumbers .cm-gutterElement` 块声明的 minWidth。 */
+function editorGutterMinWidth(): string {
+  const m = /"\.cm-lineNumbers \.cm-gutterElement": \{[\s\S]*?minWidth: "([^"]+)"/.exec(EDITOR);
+  expect(m, "找不到 CodeMirror 行号槽（.cm-lineNumbers .cm-gutterElement）的 minWidth").not.toBeNull();
+  return m![1];
+}
+
 describe("编辑态与浏览态共用同一套行网格", () => {
-  it("CodeEditor 的 ROW_H / GUTTER_W / PAD_TOP 与 .code-editor 的 CSS 变量逐值相等", () => {
-    expect(cssVar(".code-editor", "--code-row-h")).toBe(`${tsConst(EDITOR, "ROW_H")}px`);
-    expect(cssVar(".code-editor", "--code-gutter-w")).toBe(`${tsConst(EDITOR, "GUTTER_W")}px`);
-    expect(cssVar(".code-editor", "--code-pad-top")).toBe(`${tsConst(EDITOR, "PAD_TOP")}px`);
+  it("CodeEditor 的 ROW_H 与编辑态 / 浏览态的 --code-row-h 逐值相等", () => {
+    const rowH = `${tsConst(EDITOR, "ROW_H")}px`;
+    expect(cssVar(".code-editor", "--code-row-h")).toBe(rowH);
+    expect(cssVar(".code-view", "--code-row-h")).toBe(rowH);
   });
 
   it("两个视图同网格：编辑态与浏览态的行高、槽宽一致", () => {
     expect(tsConst(EDITOR, "ROW_H")).toBe(tsConst(VIEW, "ROW_H"));
-    expect(tsConst(EDITOR, "GUTTER_W")).toBe(tsConst(VIEW, "GUTTER_W"));
+    // 浏览态槽宽常量必须等于它自己的 CSS 变量……
+    expect(`${tsConst(VIEW, "GUTTER_W")}px`).toBe(cssVar(".code-view", "--code-gutter-w"));
+    // ……编辑态行号槽由 lineNumbers() 生成，宽度也必须与浏览态同一数值。
+    expect(editorGutterMinWidth()).toBe(cssVar(".code-view", "--code-gutter-w"));
   });
 
-  it("编辑态文本让出行号槽：padding-left = 槽宽 + 内边距，行高用变量而不是相对倍数", () => {
-    expect(cssVar(".code-editor", "--code-pad-left")).toBe(`calc(var(--code-gutter-w) + ${tsConst(EDITOR, "PAD_LEFT_EXTRA")}px)`);
-    // .code-editor-pre/.code-editor-ta 是合并规则块
-    expect(CSS).toMatch(/\.code-editor-pre,\n\.code-editor-ta \{[\s\S]*?padding: var\(--code-pad-top\)[\s\S]*?var\(--code-pad-left\);/);
-    expect(CSS).toMatch(/\.code-editor-pre,\n\.code-editor-ta \{[\s\S]*?line-height: var\(--code-row-h\);/);
+  it("行高用 ROW_H 常量而不是相对倍数，正文左内边距是固定 px", () => {
+    expect(
+      EDITOR,
+      ".cm-scroller 的 lineHeight 必须用 `${ROW_H}px`：写成 1.5 之类的相对倍数，字号一变网格就和浏览态对不上"
+    ).toMatch(/"\.cm-scroller": \{[\s\S]*?lineHeight: `\$\{ROW_H\}px`/);
+    expect(EDITOR, ".cm-line 的左内边距必须是固定 px，别跟着字号变成相对量").toMatch(/"\.cm-line": \{ paddingLeft: "\d+px" \}/);
   });
 
-  it("行号槽复用浏览态的同一套类名，不再各写一份", () => {
-    expect(EDITOR).toContain('className="code-gutter"');
-    expect(EDITOR).toContain("code-ln");
-    expect(EDITOR).toContain('className="code-lines"');
+  it("行号槽交给 CodeMirror 的 lineNumbers()，编辑态不再自绘旧的两层行号结构", () => {
+    expect(EDITOR).toContain("lineNumbers()");
+    expect(EDITOR).not.toContain('className="code-gutter"');
+    expect(EDITOR).not.toContain('className="code-lines"');
+    expect(EDITOR).not.toContain("code-ln");
   });
 });

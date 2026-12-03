@@ -1,656 +1,627 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { Compartment, EditorState, type Text } from "@codemirror/state";
 import {
-  forwardRef,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
-import { Format } from "../lib/format";
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  drawSelection,
+  dropCursor,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+  placeholder as cmPlaceholder,
+  rectangularSelection,
+  type DecorationSet,
+  type ViewUpdate,
+} from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import {
+  bracketMatching,
+  codeFolding,
+  foldGutter,
+  foldService,
+  HighlightStyle,
+  indentOnInput,
+  StreamLanguage,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { tags as t } from "@lezer/highlight";
+import { highlightSelectionMatches } from "@codemirror/search";
+import { yaml } from "@codemirror/lang-yaml";
+import { json } from "@codemirror/lang-json";
+import { xml } from "@codemirror/lang-xml";
+import { properties as propertiesMode } from "@codemirror/legacy-modes/mode/properties";
+import { toml as tomlMode } from "@codemirror/legacy-modes/mode/toml";
+import { computeFoldRanges, isFoldableFormat, MAX_FOLD_LINES, type FoldRange } from "../lib/codeFold";
+import { findCodeHits, isHitScanCapped, MAX_CODE_HITS, type CodeHit } from "../lib/codeLines";
+import { useRememberedState } from "../lib/viewState";
 import { EscapePriority, isImeComposing, useEscape } from "../lib/useEscape";
-import { isSaveShortcutKey } from "../lib/saveShortcut";
-import { highlightCode } from "../lib/highlight";
-import {
-  activeLineOf,
-  CURRENT_HIT_CLASS,
-  currentHitSelector,
-  findCodeHits,
-  hitLines,
-  hitLinesInRange,
-  isHitScanCapped,
-  MAX_CODE_HITS,
-  lineOffsets,
-  markHighlightedHtml,
-  normalizeLineEndings,
-  splitLines,
-  type CodeHit,
-} from "../lib/codeLines";
+import { FIND_KEY_OWNER_ATTR, takesFindKeyOwnership } from "../lib/findKeyOwnership";
+import { pickFindTermOnOpen } from "../lib/findSelection";
+import type { Format } from "../lib/format";
 import CodeMinimap, { MINIMAP_RESERVED_RIGHT } from "./CodeMinimap";
 import FindBar, { FindOpenButton } from "./FindBar";
-import { useRememberedState } from "../lib/viewState";
-import { pickFindTermOnOpen, textareaSelectionText } from "../lib/findSelection";
-import { FIND_KEY_OWNER_ATTR, takesFindKeyOwnership } from "../lib/findKeyOwnership";
-import { useDebouncedFindTerm } from "../lib/findInput";
-import { measureFindBarHeight, padTopForFindBar, revealMarkHorizontally } from "../lib/codeScroll";
-import { useWheelColumnResolver, useWheelSurface } from "../lib/useWheelColumnResolver";
-import type { MatchOptions } from "../lib/textMatch";
 
 interface Props {
   value: string;
-  onChange: (v: string) => void;
+  onChange: (value: string) => void;
   format: Format;
   placeholder?: string;
-  /** 可访问名兜底：正文编辑器常被单独放置（变更计划的目标内容、配置浏览的编辑抽屉），
-   *  没有包裹式 label 时读屏只能念出「编辑框」。优先取调用方给的名字，退而用 placeholder。 */
   ariaLabel?: string;
-  /** 外部内容搜索词：进入编辑态后仍保持标红，与浏览态一致。 */
+  /** 外部内容搜索词：在编辑器里也标红（与浏览态同一口径）。 */
   searchTerm?: string;
-  /** 是否启用编辑态视图内查找（Ctrl+F / F3）。 */
+  /** 保留旧接口；编辑器的查找始终可用。 */
   enableFind?: boolean;
-  /** 是否显示右侧缩略图。与浏览态同一个默认值、同一份实现（CodeMinimap，轮30 F-24）。 */
   showMinimap?: boolean;
   /**
-   * 宿主页面是否在前台。被保活隐藏的页面里的编辑器不能再挂全局 Ctrl+F 监听，
-   * 否则隐藏的查找栏会抢走前台页面的快捷键。
+   * 宿主页面是否在前台。CodeMirror 的内容区是 contenteditable，隐藏时不会抢全局按键，
+   * 这里只需保留旧的调用契约，不额外挂全局监听。
    */
   active?: boolean;
-  /**
-   * Ctrl/Cmd+S 的出口（R47）。焦点在编辑区内时「保存」指的就是这份内容，不能让按键漏出去。
-   * 不传表示宿主没有保存动作（变更计划的目标内容编辑器）：编辑器不装作拥有这个语义，
-   * 交给 App 的全局兜底把原生「保存网页」对话框吞掉。
-   */
+  /** Ctrl/Cmd+S 的出口；不传则交给全局兜底吞掉原生保存。 */
   onSave?: () => void;
 }
 
 /** 对外暴露的编辑器命令式入口（父组件用它打开查找、跳到指定行）。 */
 export interface CodeEditorHandle {
   openFind: () => void;
-  /** 跳到 1 基行号：选区落到该行并把焦点交回编辑区。校验错误「跳到第 N 行」用它。 */
+  /** 跳到 1 基行号：光标落到该行并把焦点交回编辑区。校验错误「跳到第 N 行」用它。 */
   revealLine: (lineOneBased: number) => void;
 }
 
-// 几何常量：与 styles.css 里 .code-editor 的 CSS 变量严格同源（读磁盘静态守卫盯着）。
-// 行 i 在滚动内容中的 top = PAD_TOP + i * ROW_H 是行号、命中行底色、跳转定位共同的依据。
+/** 行高与字号：与浏览态 `.code-view` 的 CSS 变量严格同值。 */
 const ROW_H = 20;
-const GUTTER_W = 52;
-const PAD_TOP = 12;
-const PAD_LEFT_EXTRA = 14;
-/** 正文右侧的基础留白（px）：不缩进来给缩略图让位时就是它，与 CSS 的 --code-pad-right 同源。 */
-const PAD_RIGHT = 14;
-const MAX_FALLBACK_ROWS = 200; // clientHeight 未知（首帧 / jsdom）时兜底渲染的行数
+const FONT_SIZE = 12.5;
+const FONT_FAMILY = "'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace";
+/** 缩进引导线的单位宽度（2 个空格，YAML/JSON 的常见缩进）。 */
+const INDENT_UNIT_CH = 2;
+/** 正文顶部留白：默认 / 查找栏开着（给它让出位置）。主题与 styles.css 的兜底值必须同值。 */
+const CONTENT_PAD_TOP = 12;
+const CONTENT_PAD_TOP_WITH_FIND = 52;
 
-/**
- * 查找栏选项的模块级常量：与 CodeView 同一口径。
- * 复用同一个引用，非查找态时 hits 的 useMemo 才不会每渲染重算一次。
- */
-const NEUTRAL_MATCH_OPTIONS: MatchOptions = {};
-
-function clamp(value: number, min: number, max: number): number {
-  if (max < min) return min;
-  return Math.min(max, Math.max(min, value));
+function languageOf(format: Format) {
+  switch (format) {
+    case "JSON":
+      return json();
+    case "XML":
+    case "HTML":
+      return xml();
+    case "YAML":
+      return yaml();
+    case "Properties":
+      return StreamLanguage.define(propertiesMode);
+    case "TOML":
+      return StreamLanguage.define(tomlMode);
+    default:
+      return [];
+  }
 }
 
-/** 带语法高亮的可编辑代码框:透明 textarea 叠在高亮 <pre> 之上,
- *  光标/选区来自 textarea,着色来自下层 pre,滚动同步。配色与 CodeView 一致。
+/** 折叠区间按文档对象缓存：Text 不可变，光标移动时不会重算。 */
+const foldCache = new WeakMap<Text, FoldRange[]>();
+
+function foldRangesOf(state: EditorState, format: Format): FoldRange[] {
+  const doc = state.doc;
+  let ranges = foldCache.get(doc);
+  if (!ranges) {
+    ranges = isFoldableFormat(format) && doc.lines <= MAX_FOLD_LINES ? computeFoldRanges(doc.toString().split("\n"), format) : [];
+    foldCache.set(doc, ranges);
+  }
+  return ranges;
+}
+
+/**
+ * 用项目自己的折叠规则（与浏览态同一份 `computeFoldRanges`）喂给 CodeMirror。
+ * 比起语言包自带的 foldNodeProp，这份规则覆盖了 YAML 顶格续行标量与 Properties 的 section。
+ */
+function makeFoldService(formatRef: { current: Format }) {
+  return foldService.of((state, lineStart) => {
+    const ranges = foldRangesOf(state, formatRef.current);
+    if (!ranges.length) return null;
+    const lineNo = state.doc.lineAt(lineStart).number;
+    const range = ranges.find((item) => item.start === lineNo - 1);
+    if (!range) return null;
+    const from = state.doc.line(lineNo).to;
+    const to = state.doc.line(Math.min(range.end + 1, state.doc.lines)).to;
+    return to > from ? { from, to } : null;
+  });
+}
+
+/** 计算一行前面的空格数；tab 按 1 个缩进单位的一半处理，不参与精确排版。 */
+function leadingSpaces(text: string): number {
+  let n = 0;
+  while (n < text.length && text[n] === " ") n += 1;
+  return n;
+}
+
+function buildIndentDecorations(view: EditorView): DecorationSet {
+  const ranges: ReturnType<Decoration["range"]>[] = [];
+  for (const { from, to } of view.visibleRanges) {
+    let pos = from;
+    while (pos <= to) {
+      const line = view.state.doc.lineAt(pos);
+      const depth = Math.floor(leadingSpaces(line.text) / INDENT_UNIT_CH);
+      if (depth > 0) {
+        ranges.push(
+          Decoration.line({
+            class: "cm-indent-line",
+            attributes: { style: `--cm-indent-depth:${depth}` },
+          }).range(line.from)
+        );
+      }
+      pos = line.to + 1;
+    }
+  }
+  return Decoration.set(ranges, true);
+}
+
+/** 缩进引导线：每行按缩进深度铺若干条竖线（全部层级，Nacos/IDEA 口径）。 */
+function makeIndentGuides() {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = buildIndentDecorations(view);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.viewportChanged) this.decorations = buildIndentDecorations(update.view);
+      }
+    },
+    { decorations: (plugin) => plugin.decorations }
+  );
+}
+
+/** 命中标红：所有命中都标，当前那处更亮（与浏览态同一套口径）。 */
+function makeHitHighlighter(hits: CodeHit[], currentHit: number, showCurrent: boolean) {
+  const build = (view: EditorView): DecorationSet => {
+    const docLength = view.state.doc.length;
+    const ranges: ReturnType<Decoration["range"]>[] = [];
+    hits.forEach((hit, index) => {
+      const from = Math.min(hit.offset, docLength);
+      const to = Math.min(hit.offset + hit.length, docLength);
+      if (to <= from) return;
+      const isCurrent = showCurrent && index === currentHit;
+      ranges.push(
+        Decoration.mark({ class: isCurrent ? "cm-search-hit cm-search-hit-current" : "cm-search-hit" }).range(from, to)
+      );
+    });
+    return Decoration.set(ranges, true);
+  };
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = build(view);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.viewportChanged) this.decorations = build(update.view);
+      }
+    },
+    { decorations: (plugin) => plugin.decorations }
+  );
+}
+
+/**
+ * 语法配色：与浏览态 `styles.css` 里的 hljs 色板逐色对齐（VSCode Dark+）。
+ * 换掉 CodeMirror 的 oneDark 是因为它的字符串偏红、括号偏白，和站点其它视图对不上。
+ * 色值来源：styles.css「语法高亮配色」段，改动时两边要一起改。
+ */
+const configHighlightStyle = HighlightStyle.define([
+  { tag: [t.propertyName, t.attributeName, t.variableName, t.definition(t.variableName)], color: "#9cdcfe" },
+  { tag: [t.string, t.special(t.string)], color: "#e0a173" },
+  { tag: [t.number, t.bool, t.null, t.literal, t.atom], color: "#b5cea8" },
+  { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword], color: "#6cb6ff" },
+  { tag: [t.comment, t.lineComment, t.blockComment], color: "#86b471", fontStyle: "italic" },
+  { tag: [t.tagName], color: "#6cb6ff" },
+  { tag: [t.punctuation, t.bracket, t.angleBracket], color: "var(--text-dim)" },
+  { tag: [t.heading], color: "#4ec9b0" },
+  { tag: [t.processingInstruction, t.meta], color: "var(--text-dim)" },
+  { tag: [t.operator], color: "var(--text)" },
+]);
+
+const editorTheme = EditorView.theme(
+  {
+    "&": {
+      height: "100%",
+      backgroundColor: "transparent",
+      color: "var(--text, #d4d4d4)",
+      fontSize: `${FONT_SIZE}px`,
+      "--cm-indent-guide": "rgba(255, 255, 255, 0.12)",
+    },
+    "&.cm-focused": { outline: "none" },
+    ".cm-scroller": {
+      fontFamily: FONT_FAMILY,
+      lineHeight: `${ROW_H}px`,
+      overflow: "auto",
+    },
+    ".cm-content": {
+      paddingTop: "var(--cm-content-pad-top, 12px)",
+      paddingBottom: "14px",
+      paddingRight: "var(--cm-editor-pad-right, 14px)",
+      caretColor: "var(--text, #d4d4d4)",
+    },
+    ".cm-line": { paddingLeft: "16px" },
+    ".cm-gutters": {
+      backgroundColor: "var(--bg, #1e1e1e)",
+      color: "var(--text-dim, #858585)",
+      border: "none",
+      borderRight: "1px solid var(--border, #333)",
+    },
+    ".cm-lineNumbers .cm-gutterElement": {
+      minWidth: "52px",
+      padding: "0 6px 0 10px",
+      textAlign: "right",
+      fontSize: "11.5px",
+    },
+    ".cm-foldGutter .cm-gutterElement": {
+      padding: "0 2px",
+      fontSize: "11px",
+      color: "var(--text-dim, #858585)",
+    },
+    ".cm-foldGutter .cm-gutterElement:hover": { color: "var(--text, #d4d4d4)" },
+    ".cm-activeLine": { backgroundColor: "rgba(255, 255, 255, 0.03)" },
+    ".cm-activeLineGutter": { backgroundColor: "rgba(255, 255, 255, 0.04)" },
+    "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+      backgroundColor: "rgba(64, 120, 200, 0.35)",
+    },
+    ".cm-searchMatch": { backgroundColor: "rgba(244, 71, 71, 0.28)" },
+    ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "rgba(244, 71, 71, 0.5)" },
+    ".cm-panels": { backgroundColor: "var(--bg, #1e1e1e)", color: "var(--text, #d4d4d4)" },
+    ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border, #333)" },
+    ".cm-textfield": { backgroundColor: "var(--bg2, #252526)", color: "var(--text, #d4d4d4)", border: "1px solid var(--border, #333)" },
+    ".cm-button": { backgroundColor: "var(--bg2, #252526)", backgroundImage: "none", border: "1px solid var(--border, #333)" },
+    ".cm-tooltip": { backgroundColor: "var(--bg2, #252526)", border: "1px solid var(--border, #333)" },
+    ".cm-indent-line": {
+      backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent calc(${INDENT_UNIT_CH}ch - 1px), var(--cm-indent-guide) calc(${INDENT_UNIT_CH}ch - 1px), var(--cm-indent-guide) ${INDENT_UNIT_CH}ch)`,
+      backgroundRepeat: "no-repeat",
+      backgroundSize: `calc(var(--cm-indent-depth) * ${INDENT_UNIT_CH}ch) 100%`,
+    },
+    ".cm-foldPlaceholder": {
+      backgroundColor: "var(--bg2, #252526)",
+      border: "1px solid var(--border, #333)",
+      borderRadius: "3px",
+      color: "var(--text-dim, #858585)",
+      margin: "0 2px",
+      padding: "0 4px",
+    },
+    ".cm-search-hit": { backgroundColor: "rgba(244, 71, 71, 0.28)" },
+  },
+  { dark: true }
+);
+
+/**
+ * 带语法高亮的可编辑代码框（CodeMirror 6）。
  *
- *  与浏览态对齐的三件事（R22）：行号槽、搜索词标红与命中行高亮、视图内 Ctrl+F 查找。
- *  另有一条编辑态专属快捷键（R47）：Ctrl/Cmd+S 走宿主的 onSave，保存的是这份内容而不是整个网页。
- *  右侧缩略图与浏览态共用同一份实现（CodeMinimap，轮30 F-24）：这条控件原先只有浏览态有，
- *  同一个详情面板切到「编辑」，红条、视口框、点击跳转整条消失，几万行只能拖滚动条。
- *  「编辑态正文一直在变，重算不划算」是当初不做的理由，现在两阶段拆分（轮28 F-12）把账算清了：
- *  贵的一趟线性扫正文（20 万行实测 21-46ms）只在正文变时跑，而编辑态每敲一个字本来就要重跑
- *  highlightCode（同规模实测 300ms+）——桶表那一趟是它的零头，红条与视口框则完全不重算正文。
- *  不变式：查找定位只改 textarea 的选区与滚动，绝不改 value。 */
+ * 换掉原先 textarea + 高亮层的实现，是为了编辑态真正支持：
+ * - 层级折叠（foldGutter + 项目自己的 computeFoldRanges，与浏览态同一套规则）；
+ * - 缩进引导线（全部层级）；
+ * - 原生光标 / 选区 / 输入法处理。
+ *
+ * 对外契约（value / onChange / onSave / CodeEditorHandle）保持不变，调用方无需改动。
+ */
 const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
   { value, onChange, format, placeholder, ariaLabel, searchTerm = "", enableFind = true, showMinimap = true, active = true, onSave }: Props,
   ref
 ) {
-
+  const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const preRef = useRef<HTMLPreElement>(null);
-  const taRef = useRef<HTMLTextAreaElement>(null);
-  const gutterInnerRef = useRef<HTMLDivElement>(null);
-  const linesInnerRef = useRef<HTMLDivElement>(null);
-  const findInputRef = useRef<HTMLInputElement>(null);
-  const findBarRef = useRef<HTMLDivElement | null>(null);
-  /** 关栏状态下的 ⌕ 入口浮标：和查找条同一块死区（轮32 F-33），也要接滚轮。 */
-  const findOpenBtnRef = useRef<HTMLButtonElement | null>(null);
+  const scrollRef = useRef<HTMLElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+  const formatRef = useRef(format);
+  formatRef.current = format;
+  /** 正文控件的可访问名：没传 ariaLabel 时退回 placeholder（不留无名控件）。 */
+  const contentAriaLabel = ariaLabel ?? placeholder;
 
+  const formatCompartment = useMemo(() => new Compartment(), []);
+  const hitCompartment = useMemo(() => new Compartment(), []);
+  const indentCompartment = useMemo(() => new Compartment(), []);
+
+  const [lines, setLines] = useState<string[]>(() => value.split("\n"));
+  const [metrics, setMetrics] = useState({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
+
+  // 查找：状态与浏览态同口径（命中表、当前序号、两个匹配开关都记忆）。
   const [findOpen, setFindOpen] = useState(false);
-  // 查找栏打开期间实测的条高（px）：与浏览态同一口径，量不到退到兜底常量。
-  const [findBarHeight, setFindBarHeight] = useState(0);
+  const findOpenRef = useRef(false);
+  findOpenRef.current = findOpen;
   const [findTerm, setFindTerm] = useState("");
-  /**
-   * 「当前在第几处」连着它所属的查找口径存（轮30 F-22）。
-   *
-   * 缺陷长什么样：归零原先挂在一条 useEffect 上，跑在落地**之后**。跳完第六处再勾「区分大小写」，
-   * 同一次提交里落地读到的还是旧序号 → 视图跳到新表的第六处，计数与当前命中类却已经写到第一处；
-   * 紧跟着的第二次重渲染只换类 + 水平定位，垂直不再补——用户读到"红字在第一处，屏幕停在别处"。
-   * 渲染期就把"不属于当前口径的序号"读成 0：口径变化的那一次提交里落地、换类、计数用的是同一份，
-   * 那条归零 effect 也就不需要了。
-   */
-  const [idxScope, setIdxScope] = useState<{ open: boolean; term: string; opts: MatchOptions; doc: string; idx: number } | null>(null);
-  // 查找栏的两个匹配开关：与浏览态（CodeView）共用同一对记忆键，
-  // 浏览态勾了「区分大小写」再进编辑态不必重勾一遍。
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [navTick, setNavTick] = useState(0);
   const [caseSensitive, setCaseSensitive] = useRememberedState<boolean>("codeFind.caseSensitive", false);
   const [wholeWord, setWholeWord] = useRememberedState<boolean>("codeFind.wholeWord", false);
+  const barRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const openBtnRef = useRef<HTMLButtonElement>(null);
 
-  const [metrics, setMetrics] = useState({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
-  /** 带着「当前命中」类的那批 <mark>：html 不变时 React 不重建它们，类只能由这里显式收回。 */
-  const currentHitMarksRef = useRef<HTMLElement[]>([]);
-  // 「跳到第 N 行」落点：不在查找态时也要能高亮那一行
-  const [pinnedLine, setPinnedLine] = useState<number | null>(null);
+  const effectiveTerm = findOpen ? findTerm : searchTerm;
+  const hits = useMemo(() => {
+    const term = effectiveTerm.trim();
+    if (!term) return [];
+    // 查找栏打开时用自己的两个开关；关着时沿用外部内容搜索词的中性口径（大小写不敏感）。
+    return findCodeHits(value, term, findOpen ? { caseSensitive, wholeWord } : {});
+  }, [value, effectiveTerm, findOpen, caseSensitive, wholeWord]);
+  const capped = isHitScanCapped(hits);
+  const currentHit = hits.length ? Math.min(Math.max(activeIdx, 0), hits.length - 1) : 0;
 
-  // 归一到 DOM 真正承载的文本（textarea.value 会吃掉 \r），后续所有偏移、行数组、高亮层都用它，
-  // 保证选区、Tab 缩进、高亮标记落在同一套坐标上（R28 修正）。
-  const doc = useMemo(() => normalizeLineEndings(value), [value]);
-  const lines = useMemo(() => splitLines(doc), [doc]);
-  const totalLines = lines.length;
-
-  /**
-   * 查找词输入的延迟（轮29 F-16，与浏览态同一份策略）：编辑态的正文同样能到几万行，
-   * 阈值以下这个 hook 直接透传、不建定时器，小文件保持逐字实时。
-   * `term` 必须就是 `effectiveTerm`：标红、命中行、计数、跳下一处全靠这一份，分叉就看得见摸得着。
-   */
-  const { term: committedFindTerm, isPending: findTermPending, flush: flushFindTerm } = useDebouncedFindTerm(findTerm, totalLines);
-  // 查找栏打开时以查找词为准；否则沿用外部内容搜索词（只标红，不区分当前命中）。
-  const effectiveTerm = findOpen ? committedFindTerm : searchTerm;
-  // 开关只作用于查找栏自己输入的词。栏一关就退回中性口径：外部内容搜索词必须继续
-  // 「大小写不敏感子串」，否则编辑态的标红会和左侧列表的命中数分叉。
-  const matchOptions = useMemo<MatchOptions>(
-    () => (findOpen ? { caseSensitive, wholeWord } : NEUTRAL_MATCH_OPTIONS),
-    [findOpen, caseSensitive, wholeWord]
-  );
-  const hits = useMemo(() => findCodeHits(doc, effectiveTerm.trim(), matchOptions), [doc, effectiveTerm, matchOptions]);
-  const hitSet = useMemo(() => hitLines(hits), [hits]);
-  // 扫到上限就停 ⇒ 「还有多少处」我们并不真的知道，只能告诉用户「至少 5000 处」（轮28 F-10）。
-  const hitsCapped = isHitScanCapped(hits);
-
-  // 命中行表（升序）：二分取可视区窗口用得上这份序，见 hitLinesInRange。
-  const hitLineArray = useMemo(() => Array.from(hitSet), [hitSet]);
-
-  // 口径（开栏状态 / 查找词 / 匹配开关 / 正文）逐位对得上才认这个序号，否则按第一处读。
-  // 比的是身份而不是拼字符串：正文可能几十万行，每渲染拼一份 `${doc}` 是白扔的钱（轮29 刚为这个打过架）。
-  const inScope =
-    idxScope !== null &&
-    idxScope.open === findOpen &&
-    idxScope.term === effectiveTerm &&
-    idxScope.opts === matchOptions &&
-    idxScope.doc === doc;
-  const activeIdx = inScope ? idxScope.idx : 0;
-  const commitActiveIdx = useCallback(
-    (idx: number) => setIdxScope({ open: findOpen, term: effectiveTerm, opts: matchOptions, doc, idx }),
-    [findOpen, effectiveTerm, matchOptions, doc]
-  );
-
-  const currentLine = findOpen ? activeLineOf(hits, activeIdx) : pinnedLine;
-
-  /**
-   * 右侧留白的依据（与浏览态同一条口径，轮28 F-13）：设置开着且有正文就留位。
-   * **不许**跟着缩略图的实际显隐变——「收起缩略图 ⇒ 正文变宽 ⇒ 可能不再需要滚 ⇒ 又该收起」是自激振荡。
-   * 显隐本身（能不能滚）归 CodeMinimap 自己判。
-   */
-  const minimapReserved = showMinimap && totalLines > 0;
-
-  // 末尾只在原文本身以换行结尾时才补一个换行,保证高亮层与 textarea 行数严格一致
-  // (无条件补 "\n" 会让高亮层多出一行空行,拖拽选区/滚动同步在长文档上发生偏移)
-  // 高亮层用 HTML 表示,而 HTML 解析会把“片段末尾的换行”再补一个换行
-  // (<div>x\n</div> 解析后 textContent 为 x\n\n),导致 pre 比 textarea 多一行、
-  // 拖拽选区/滚动同步偏移。因此末尾换行不用裸 "\n" 表示,而是放在一个空 span 里
-  // (解析后不产生额外文本),保证高亮层文本与 textarea 值严格一致。
-  const baseHtml = useMemo(() => {
-    const base = highlightCode(doc, format);
-    return doc.endsWith("\n") ? base + "<span></span>" : base;
-  }, [doc, format]);
-  /**
-   * 命中层单独一层，且**不跟着「当前在第几处」重算**（轮28 F-14）。
-   *
-   * 原先 html 的依赖里圈着 activeOffset：每按一次 Enter 换一处命中，整篇文档重新
-   * highlightCode + 重新标记 + 重新解析。实测每次 Enter 的代价 2k 行 25-45ms /
-   * 20k 行（约 1MB）235-342ms / 200k 行（约 10MB）1586-3136ms——编辑态里翻页就是等白屏。
-   * 当前命中改由视图在提交后往 <mark> 上切类，这条依赖本来就不该存在。
-   * 标签结构原样保留，高亮层的 textContent 仍与 textarea 的值逐字相等（retest 依赖这条）。
-   */
-  const html = useMemo(() => markHighlightedHtml(baseHtml, hits), [baseHtml, hits]);
-
-  /**
-   * 滚动内容顶部的净空（轮27 F-8）：查找条浮在正文之上，开栏期间把第一行让到条子下面。
-   * 编辑态的 pre / textarea 共用同一条 CSS 变量，改这一处三层（文本 / 行号 / 命中底色）一起走。
-   */
-  const padTop = padTopForFindBar(PAD_TOP, findOpen, findBarHeight);
-
-  const syncScroll = useCallback(() => {
-    const ta = taRef.current;
-    const pre = preRef.current;
-    if (!ta) return;
-    const top = ta.scrollTop;
-    if (pre) {
-      pre.scrollTop = top;
-      pre.scrollLeft = ta.scrollLeft;
-    }
-    // 行号 / 命中行用 transform 直接跟手，不等 React 重渲染。
-    const transform = `translateY(${-top}px)`;
-    if (gutterInnerRef.current) gutterInnerRef.current.style.transform = transform;
-    if (linesInnerRef.current) linesInnerRef.current.style.transform = transform;
-    setMetrics({ scrollTop: top, scrollHeight: ta.scrollHeight, clientHeight: ta.clientHeight });
+  const revealHit = useCallback((hit: CodeHit | undefined) => {
+    const view = viewRef.current;
+    if (!view || !hit) return;
+    const from = Math.min(hit.offset, view.state.doc.length);
+    const to = Math.min(hit.offset + hit.length, view.state.doc.length);
+    view.dispatch({
+      selection: { anchor: from, head: to },
+      effects: EditorView.scrollIntoView(from, { y: "center" }),
+    });
   }, []);
 
-  const scrollLineIntoView = useCallback(
-    (line: number) => {
-      const ta = taRef.current;
-      if (!ta) return;
-      const y = padTop + line * ROW_H;
-      ta.scrollTop = clamp(y - ta.clientHeight / 2, 0, Math.max(0, ta.scrollHeight - ta.clientHeight));
-      // 直接调一次同步：程序化滚动在 jsdom 里不触发 scroll 事件，真机也要保证当帧对齐
-      syncScroll();
+  const navigate = useCallback(
+    (delta: number) => {
+      if (!hits.length) return;
+      setActiveIdx((prev) => (prev + delta + hits.length) % hits.length);
+      setNavTick((tick) => tick + 1);
     },
-    [padTop, syncScroll]
+    [hits.length]
   );
-
-  /** 把选区与滚动落到一次命中上。注意：只动选区，不动 value。 */
-  const revealHit = useCallback(
-    (hit: CodeHit) => {
-      const ta = taRef.current;
-      if (ta) {
-        // 未聚焦时选区不渲染，靠 <mark class="search-hit-current"> 和命中行底色表达当前位置；
-        // 关闭查找栏后用户接着输入/替换时，这个选区已经就位。
-        ta.setSelectionRange(hit.offset, hit.offset + hit.length);
-      }
-      setPinnedLine(hit.line);
-      scrollLineIntoView(hit.line);
-      // 水平定位改在命中提交后按 <mark> 矩形做（轮27 F-7，与浏览态同一份实现）：
-      // 这里同步读 DOM 只能读到上一处命中的矩形。
-    },
-    [scrollLineIntoView]
-  );
-
-  /**
-   * 打开查找栏，初值口径与浏览态 CodeView 完全一致：
-   * **选区 > 栏内旧词 > 外部搜索词**（轮26 F-3，见 ../lib/findSelection）。
-   *
-   * 编辑态的选中内容不走 window.getSelection()，必须读 textarea 的 selectionStart/End；
-   * 同样要在 setState 前同步读，输入框聚焦后 textarea 的选区就没了。
-   * 注意 Enter/F3 导航会经 revealHit 把选区落在当前命中上，所以「栏已开时再按 Ctrl+F」
-   * 读到的是上一处命中——旧词本就与它相同，行为天然延续，不需要额外区分。
-   */
-  const openFind = useCallback(() => {
-    const selectionRaw = textareaSelectionText(taRef.current);
-    setPinnedLine(null);
-    setFindOpen(true);
-    setFindTerm((prev) => pickFindTermOnOpen({ previous: prev, selectionRaw, external: searchTerm }));
-    const focusInput = () => {
-      const input = findInputRef.current;
-      if (input) {
-        input.focus();
-        input.select();
-      }
-    };
-    // 等查找条挂载后再聚焦；rAF 不可用（如 jsdom 首帧）时退到微任务。
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusInput);
-    else setTimeout(focusInput, 0);
-  }, [searchTerm]);
 
   const closeFind = useCallback(() => {
     setFindOpen(false);
     setFindTerm("");
-    // 关栏把「刚看过第几处」一起收回（轮30 F-23）：pinnedLine 是「跳到第 N 行」的落点专用层，
-    // revealHit 每次跳转都往里写，不清就会在 Esc 之后留一整行底色，用户以为那行有什么特殊含义。
-    // 浏览态同样是 findOpen 一关 currentLine 就归 null（currentMustNotPersistAfterClose 钉着）。
-    // 序号不用在这里归零：开栏状态与查找词都变了，派生口径自己读成第一处。
-    setPinnedLine(null);
-    // 查找结束回到编辑：把焦点还给文本区，用户不用重新点一下才能继续打字
-    taRef.current?.focus();
+    setActiveIdx(0);
+    viewRef.current?.focus();
   }, []);
 
-  // 查找栏是弹层内部的瞬时层，必须自己登记：ConfigEditor 以 overlay 优先级注册，
-  // 裸 onKeyDown 的 Esc 在捕获阶段就被吃掉，一次 Esc 会直接关掉整个弹层（R61）。
-  useEscape(active && findOpen, closeFind, EscapePriority.find);
+  const openFind = useCallback(() => {
+    // 开栏即搜：选区 > 栏内旧词 > 外部搜索词（与浏览态共用 pickFindTermOnOpen）。
+    // 必须在 setFindOpen 之前同步读：输入框一拿到焦点，DOM 选区就没了。
+    const view = viewRef.current;
+    const selection = view?.state.selection.main;
+    const selectionRaw = view && selection && !selection.empty ? view.state.doc.sliceString(selection.from, selection.to) : "";
+    setFindOpen(true);
+    setActiveIdx(0);
+    setFindTerm((prev) => pickFindTermOnOpen({ previous: prev, selectionRaw, external: searchTerm }));
+  }, [searchTerm]);
 
-  const navigate = useCallback(
-    (delta: number) => {
-      // 有字符还没落进命中层：这一次只提交，别拿旧词的命中表跳格子（轮29 F-16 AC3）。
-      if (findTermPending) {
-        flushFindTerm();
-        return;
-      }
-      if (!hits.length) return;
-      const next = (activeIdx + delta + hits.length) % hits.length;
-      commitActiveIdx(next);
-      revealHit(hits[next]);
-    },
-    [activeIdx, commitActiveIdx, findTermPending, flushFindTerm, hits, revealHit]
-  );
-
-  const revealLine = useCallback(
-    (lineOneBased: number) => {
-      if (!totalLines) return;
-      const line = clamp(lineOneBased - 1, 0, totalLines - 1);
-      const start = lineOffsets(lines)[line] ?? 0;
-      // doc 已归一，行内不再有 \r，选区长度就是这一行可见文本的长度
-      const textLength = lines[line].length;
-      const ta = taRef.current;
-      if (ta) {
-        ta.focus();
-        ta.setSelectionRange(start, start + textLength);
-      }
-      setFindOpen(false);
-      setFindTerm("");
-      setPinnedLine(line);
-      scrollLineIntoView(line);
-    },
-    [lines, scrollLineIntoView, totalLines]
-  );
-
-  useImperativeHandle(ref, () => ({ openFind, revealLine }), [openFind, revealLine]);
-
-  /**
-   * 开栏 / 改词 / 改口径后，把选区与滚动落到当前命中（前后导航在 navigate 里即时做）。
-   *
-   * 绘制前落地（轮30 F-22，与浏览态同一条口径）：这条原先是 useEffect，先画一帧旧位置再跳，
-   * 用户读到的是"改了词屏幕闪一下才动"；两条出口各写一次滚动还会互相覆盖。
-   *
-   * 依赖里**不许**出现 doc / lines / hits / html：编辑态的字是用户自己敲的，正文一变就落回第一处，
-   * 下一个字符就会被塞进第一条命中那一行——配置直接被改到别的行上去。浏览态的落地依赖里有 html
-   * 没有这个问题（那边正文只读），这条分叉是有意的，由「开着查找栏打字」那条用例钉住。
-   * 旧序号读错的问题也不在这里补，由上面的 idxScope 派生负责。
-   */
-  useLayoutEffect(() => {
-    if (!findOpen || !hits.length) return;
-    revealHit(hits[clamp(activeIdx, 0, hits.length - 1)]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [findOpen, effectiveTerm, matchOptions]);
-
-  /**
-   * 当前命中的落地：先给高亮层里这一处的 <mark> 换上 current 类，再把水平位置带过去
-   * （轮28 F-14 + 轮27 F-7）。长行 JSON 里的命中只滚垂直照样在屏幕外。
-   *
-   * 量的不是「列 × 字宽」而是高亮层里 <mark> 的实际矩形——那一层与 textarea 逐字同格
-   * （透明 textarea 叠在 pre 上，同一套 padding / line-height / tab-size），
-   * Tab 的两列宽与中日韩的两倍字宽浏览器已经算好，不必再近似。
-   *
-   * 换类必须排在量矩形之前：html 不再随当前命中变化（省下来的正是这份重算），
-   * DOM 里的 current 类不会自己挪位置，先量就是量上一处。两步也必须在同一个
-   * useLayoutEffect 里：navigate 在 setState 之后同步滚了垂直，等提交才能读到新的节点。
-   * 依赖里**不许**出现 metrics：用户自己把横向偏移拖走之后，当前命中没变就不许再把他拽回来。
-   */
-  useLayoutEffect(() => {
-    const pre = preRef.current;
-    for (const mark of currentHitMarksRef.current) mark.classList.remove(CURRENT_HIT_CLASS);
-    currentHitMarksRef.current = [];
-    if (!findOpen || !hits.length) return;
-    if (pre) {
-      const marks = pre.querySelectorAll<HTMLElement>(currentHitSelector(clamp(activeIdx, 0, hits.length - 1)));
-      if (marks.length) {
-        for (const mark of marks) mark.classList.add(CURRENT_HIT_CLASS);
-        currentHitMarksRef.current = Array.from(marks);
-      }
-    }
-    // 改了 textarea 的横向偏移必须立刻同步高亮层：程序化赋值在 jsdom 里不触发 scroll 事件，
-    // 真机上晚一帧也让着色层与选区错开一格。
-    if (revealMarkHorizontally(taRef.current, pre)) syncScroll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [html, findOpen, hits, activeIdx]);
-
-  /** 开栏后实测查找条高度（轮27 F-8，与浏览态同一份公式）。 */
-  useLayoutEffect(() => {
-    if (!findOpen) {
-      setFindBarHeight(0);
-      return;
-    }
-    const measure = () => setFindBarHeight(measureFindBarHeight(findBarRef.current));
-    measure();
-    const el = findBarRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [findOpen]);
-
-  // 编辑态同一件事：`.fmt-bar` / `.pager` 这些兄弟 chrome 条上的滚轮要滚 textarea（轮33 F-34）
-  useWheelSurface(taRef, { syncScroll, rowHeight: ROW_H });
-  /**
-   * 组件自带的兜底根，覆盖压在 textarea 上的查找条 / ⌕ 浮标 / 缩略图（轮32 F-33 → 轮33 F-34 收口）。
-   * `.code-editor` 是 overflow:hidden，浮层的祖先链零可滚容器 ⇒ 闸门放行；组件内只登记了 taRef 一块面
-   * ⇒ 按几何必投正文。编辑态里这条更贵：正文是 textarea，指针从条子上挪回来继续滚却不动，
-   * 用户只会觉得「编辑器卡住了」。宿主（配置编辑 / 变更计划）没有页面级根也不会静默失活，原因见 CodeView 同段说明。
-   */
-  useWheelColumnResolver(rootRef, { localPriority: true });
-
-  // 净空变化不触发 scroll 事件，补一次同步让高亮层与行号网格跟上新 padding。
-  useLayoutEffect(() => {
-    syncScroll();
-  }, [padTop, syncScroll]);
-
-  // 内容整体换掉（切文件/切草稿）时收起查找栏，防止旧关键词污染新内容。
-  useEffect(() => {
-    setFindOpen(false);
-    setFindTerm("");
-    setPinnedLine(null);
-  }, [format]);
-
-  useEffect(() => {
-    syncScroll();
-    // 挂载后尺寸才稳定，再测一次，保证首屏行号不是兜底的那几十行
-    const raf = (window as unknown as { requestAnimationFrame?: (cb: () => void) => number }).requestAnimationFrame;
-    if (raf) raf(syncScroll);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  /**
-   * 容器尺寸变化（含首次布局）刷新视口高度（轮30 F-21，与浏览态同一口径）。
-   *
-   * 缺陷长什么样：行号与命中行底色按 `visibleRange = f(clientHeight)` 虚拟化，而 clientHeight 只由
-   * scroll 事件和挂载时那两次同步更新。把详情面板拉高、缩放浏览器、收起左侧列表都**不会**派发 scroll
-   * 事件 ⇒ clientHeight 停在旧值 ⇒ 下半截既没有行号也没有命中行底色，得手动滚一下才补齐。
-   */
-  useEffect(() => {
-    const ta = taRef.current;
-    if (!ta || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => syncScroll());
-    ro.observe(ta);
-    return () => ro.disconnect();
-  }, [syncScroll]);
-
-  const visibleRange = useMemo(() => {
-    const { scrollTop, clientHeight } = metrics;
-    if (clientHeight <= 0) return { start: 0, end: Math.min(totalLines, MAX_FALLBACK_ROWS) };
-    const start = clamp(Math.floor((scrollTop - padTop) / ROW_H) - 1, 0, totalLines);
-    const end = clamp(Math.ceil((scrollTop + clientHeight - padTop) / ROW_H) + 1, 0, totalLines);
-    return { start, end };
-  }, [metrics, totalLines, padTop]);
-
-  const lineNumbers = useMemo(() => {
-    const out: number[] = [];
-    for (let i = visibleRange.start; i < visibleRange.end; i += 1) out.push(i);
-    return out;
-  }, [visibleRange]);
-
-  /**
-   * 可视区内的命中行（轮28 F-15）：二分取窗口，不再线性扫全量命中。
-   * 「跳到第 N 行」的落点单独补进来——它不是命中，但同样要画命中行底色。
-   */
-  const hitRows = useMemo(() => {
-    const { start, end } = visibleRange;
-    const rows = hitLinesInRange(hitLineArray, start, end);
-    if (pinnedLine !== null && pinnedLine >= start && pinnedLine < end && !rows.includes(pinnedLine)) {
-      rows.push(pinnedLine);
-      rows.sort((a, b) => a - b);
-    }
-    return rows;
-  }, [hitLineArray, pinnedLine, visibleRange]);
-
-  // Ctrl+F / Cmd+F / F3：所有权判定与浏览态共用 ../lib/findKeyOwnership（轮39 R39-3）。
-  // 旧写法在这里另起一套 `mine / fallback`，还用「DOM 里有没有 .code-view」猜浏览态会不会抢——
-  // 被保活隐藏的 CodeView 根本不挂监听，却照样被算成会抢，于是编辑态跟着让位，两边都是死键。
+  // Ctrl+F / Cmd+F / F3：所有权判定收在 ../lib/findKeyOwnership，与浏览态同一条口径（轮39 R39-3）。
   useEffect(() => {
     if (!enableFind || !active) return;
     const root = rootRef.current;
-    // 注册表与监听同生同灭（与 CodeView 同一口径）
     root?.setAttribute(FIND_KEY_OWNER_ATTR, "1");
-    const handler = (e: KeyboardEvent) => {
-      // 组合态期间不劫持 Ctrl+F / F3：此刻按键属于输入法候选，不该被查找栏抢走
-      if (isImeComposing(e)) return;
-      const key = e.key;
-      const isFindKey = (e.ctrlKey || e.metaKey) && (key === "f" || key === "F");
-      const isF3 = key === "F3";
+    const handler = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
+      const isFindKey = (event.ctrlKey || event.metaKey) && (event.key === "f" || event.key === "F");
+      const isF3 = event.key === "F3";
       if (!isFindKey && !isF3) return;
-      // F3 只有在查找栏已打开时才导航，否则把系统原生行为留给调用方
-      if (isF3 && !findOpen) return;
-
-      if (!takesFindKeyOwnership({ target: e.target, root: rootRef.current })) return;
-
-      e.preventDefault();
+      // F3 只在查找栏已打开时导航，否则把原生查找留给系统。
+      if (isF3 && !findOpenRef.current) return;
+      if (!takesFindKeyOwnership({ target: event.target, root: rootRef.current })) return;
+      event.preventDefault();
       if (isF3) {
-        navigate(e.shiftKey ? -1 : 1);
+        findApiRef.current.navigate(event.shiftKey ? -1 : 1);
         return;
       }
-      openFind();
+      findApiRef.current.open();
     };
     window.addEventListener("keydown", handler, true);
     return () => {
       root?.removeAttribute(FIND_KEY_OWNER_ATTR);
       window.removeEventListener("keydown", handler, true);
     };
-  }, [active, enableFind, findOpen, navigate, openFind]);
+    // findApiRef / findOpenRef 都是 ref，无需进依赖。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, enableFind]);
 
-  const onFindKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    // 组合态回车是「上屏候选词」，不是「跳到下一个命中」
-    if (isImeComposing(e)) return;
-    if (e.key === "Enter") {
-      e.preventDefault();
-      navigate(e.shiftKey ? -1 : 1);
-    }
-    // Esc 不在这里处理：查找栏已登记为 find 优先级的瞬时层（R61），裸分支跑不到。
-  };
+  // Esc 分层：查找栏开着时只收它自己（find 档，先于宿主弹层的 overlay 档）。
+  // 桌面上焦点在输入框，Esc 走 React 冒泡；window 捕获阶段的派发器会先吃掉事件，
+  // 所以必须自己登记，不能只靠输入框的 onKeyDown。
+  useEscape(active && findOpen, closeFind, EscapePriority.find);
 
-  // Tab 键插入两个空格而不是切换焦点
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // 组合态的 Tab 属于输入法（部分输入法用 Tab 做整句/候选页切换），不能拦成插空格
-    if (isImeComposing(e)) return;
-    // Ctrl/Cmd+S：焦点在编辑区里，保存的就是这份内容（R47）。
-    // 只在 textarea 本地拦——查找栏里的 Ctrl+S 不该被当成保存，浏览态也不归这里管。
-    if (onSave && isSaveShortcutKey(e)) {
-      e.preventDefault();
-      onSave();
-      return;
-    }
-    if (e.key === "Tab") {
-      e.preventDefault();
-      const ta = e.currentTarget;
-      const { selectionStart: s, selectionEnd: end } = ta;
-      const next = doc.slice(0, s) + "  " + doc.slice(end);
-      onChange(next);
-      requestAnimationFrame(() => {
-        ta.selectionStart = ta.selectionEnd = s + 2;
-      });
+  const findApiRef = useRef({ open: openFind, navigate: (_delta: number) => {}, close: closeFind });
+  findApiRef.current = { open: openFind, navigate, close: closeFind };
+
+  const onFindKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // 查找框里不接管 Ctrl/Cmd+S：焦点不在编辑区就不该动宿主的保存（R47 既有口径），
+    // 原生保存对话框由 App 的全局兜底吞掉。
+    if (event.key === "Enter") {
+      event.preventDefault();
+      navigate(event.shiftKey ? -1 : 1);
     }
   };
 
-  const vars = {
-    "--code-row-h": `${ROW_H}px`,
-    "--code-gutter-w": `${GUTTER_W}px`,
-    "--code-pad-top": `${padTop}px`,
-    "--code-pad-left": `${GUTTER_W + PAD_LEFT_EXTRA}px`,
-    // 两条右向留白一起让位：正文不被 66px 的缩略图盖住，查找条也不压在它上面
-    "--code-pad-right": `${minimapReserved ? MINIMAP_RESERVED_RIGHT : PAD_RIGHT}px`,
-    "--code-find-right": `${minimapReserved ? MINIMAP_RESERVED_RIGHT : 16}px`,
-  } as CSSProperties;
+  const syncMetrics = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setMetrics({ scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight });
+  }, []);
+
+  // 初始化一次：语言/搜索高亮这类可替换扩展走 Compartment，不重建整个 EditorView。
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: value,
+        extensions: [
+          history(),
+          drawSelection(),
+          dropCursor(),
+          rectangularSelection(),
+          indentOnInput(),
+          bracketMatching(),
+          highlightActiveLine(),
+          highlightSelectionMatches(),
+          lineNumbers(),
+          foldGutter(),
+          codeFolding(),
+          makeFoldService(formatRef),
+          indentCompartment.of(isFoldableFormat(formatRef.current) ? makeIndentGuides() : []),
+          syntaxHighlighting(configHighlightStyle),
+          keymap.of([
+            {
+              key: "Mod-s",
+              preventDefault: true,
+              run: () => {
+                onSaveRef.current?.();
+                return true;
+              },
+            },
+            ...defaultKeymap,
+            ...historyKeymap,
+            indentWithTab,
+          ]),
+          cmPlaceholder(placeholder ?? ""),
+          // 可访问名兜底：没传 ariaLabel 时退回 placeholder，正文控件不会变成无名控件。
+          EditorView.contentAttributes.of(
+            contentAriaLabel ? { "aria-label": contentAriaLabel } : {}
+          ),
+          formatCompartment.of(languageOf(formatRef.current)),
+          hitCompartment.of(makeHitHighlighter([], 0, false)),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              const text = update.state.doc.toString();
+              setLines(text.split("\n"));
+              onChangeRef.current(text);
+            }
+            if (update.docChanged || update.viewportChanged || update.geometryChanged) syncMetrics();
+          }),
+          editorTheme,
+        ],
+      }),
+    });
+    viewRef.current = view;
+    scrollRef.current = view.scrollDOM as HTMLElement;
+    const onScroll = () => syncMetrics();
+    view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => syncMetrics());
+      ro.observe(view.scrollDOM);
+    }
+    syncMetrics();
+    return () => {
+      view.scrollDOM.removeEventListener("scroll", onScroll);
+      ro?.disconnect();
+      view.destroy();
+      viewRef.current = null;
+      scrollRef.current = null;
+    };
+    // 只在挂载时建视图：value / format / searchTerm 由下面的 effect 增量同步。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 受控值同步：只有外部值与编辑器当前文档不一致时才替换，避免打断用户输入与输入法。
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const current = view.state.doc.toString();
+    if (current !== value) {
+      view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+    }
+  }, [value]);
+
+  // 格式切换：只重配语言，不重建历史/折叠状态。
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({ effects: formatCompartment.reconfigure(languageOf(format)) });
+    view.dispatch({ effects: indentCompartment.reconfigure(isFoldableFormat(format) ? makeIndentGuides() : []) });
+  }, [format, formatCompartment, indentCompartment]);
+
+  // 命中表/当前命中变化：重配标红层。
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({ effects: hitCompartment.reconfigure(makeHitHighlighter(hits, currentHit, findOpen)) });
+  }, [hits, currentHit, findOpen, hitCompartment]);
+
+  // 打开查找栏时把焦点交给输入框；导航（Enter/F3）时把当前命中送进视口。
+  useEffect(() => {
+    if (!findOpen) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [findOpen]);
+
+  useEffect(() => {
+    if (!findOpen || !hits.length) return;
+    revealHit(hits[Math.min(activeIdx, hits.length - 1)]);
+    // 只在导航（navTick）时落地，改词不把视口从正在编辑的行拽走。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navTick]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openFind,
+      revealLine: (lineOneBased: number) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const line = view.state.doc.line(Math.min(Math.max(Math.round(lineOneBased), 1), view.state.doc.lines));
+        // 整行选中：只动选区与滚动，正文一个字符都不改（「跳到第 N 行」的契约）。
+        view.dispatch({
+          selection: { anchor: line.from, head: line.to },
+          effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+        });
+        view.focus();
+      },
+    }),
+    [openFind]
+  );
+
+  const hasMinimap = showMinimap && value.trim().length > 0;
+  const minimapHits = useMemo(() => [...new Set(hits.map((hit) => hit.line))], [hits]);
 
   return (
-    <div className="code-editor" ref={rootRef} style={vars}>
-      {/* 命中行底色层：与文本共享同一 ROW_H 网格，位于文本之下 */}
-      <div className="code-lines" aria-hidden="true">
-        <div className="code-lines-layer" ref={linesInnerRef}>
-          {hitRows.map((line) => (
-            <div
-              key={`line-${line}`}
-              className={`code-line${line === currentLine ? " is-current" : " is-hit"}`}
-              style={{ top: padTop + line * ROW_H }}
-            />
-          ))}
-        </div>
-      </div>
-
-      <pre ref={preRef} className="code-editor-pre mono hljs" aria-hidden="true">
-        <code dangerouslySetInnerHTML={{ __html: html }} />
-      </pre>
-
-      <textarea
-        ref={taRef}
-        className="code-editor-ta mono"
-        value={doc}
-        placeholder={placeholder}
-        aria-label={ariaLabel ?? placeholder}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        wrap="off"
-        onChange={(e) => onChange(e.target.value)}
-        onScroll={syncScroll}
-        onKeyDown={onKeyDown}
-      />
-
-      {/* 右侧缩略图：与浏览态同一份实现（轮30 F-24），递进去的只有数据与几何 */}
-      {minimapReserved && (
+    <div
+      className={`code-editor code-editor-cm${hasMinimap ? " has-minimap" : ""}`}
+      ref={rootRef}
+      style={
+        {
+          "--cm-editor-pad-right": hasMinimap ? `${MINIMAP_RESERVED_RIGHT}px` : "14px",
+          "--cm-content-pad-top": findOpen ? "52px" : "12px",
+          // 查找条/⌕ 的右锚点：缩略图在场时让出同一份留白，否则会压在缩略图上。
+          "--code-find-right": hasMinimap ? `${MINIMAP_RESERVED_RIGHT}px` : "16px",
+        } as React.CSSProperties
+      }
+    >
+      <div className="code-editor-cm-host" ref={hostRef} />
+      {hasMinimap && (
         <CodeMinimap
-          containerRef={taRef}
-          syncScroll={syncScroll}
+          containerRef={scrollRef}
+          syncScroll={syncMetrics}
           lines={lines}
-          hitLineArray={hitLineArray}
-          currentLine={currentLine}
+          hitLineArray={minimapHits}
+          currentLine={findOpen && hits[currentHit] ? hits[currentHit].line : null}
           metrics={metrics}
           rowHeight={ROW_H}
-          padTop={padTop}
+          // 正文顶部留白参与缩略图的纵向定位，必须与 .cm-content 的 paddingTop 同值。
+          padTop={findOpen ? CONTENT_PAD_TOP_WITH_FIND : CONTENT_PAD_TOP}
         />
       )}
-
-      {/* 行号槽：与浏览态复用同一套 .code-gutter/.code-ln 与 CSS 变量 */}
-      {totalLines > 0 && (
-        <div className="code-gutter" aria-hidden="true">
-          <div className="code-gutter-layer" ref={gutterInnerRef}>
-            {lineNumbers.map((i) => (
-              <div
-                key={`ln-${i}`}
-                className={`code-ln${i === currentLine ? " is-current" : hitSet.has(i) ? " is-hit" : ""}`}
-                style={{ top: padTop + i * ROW_H }}
-              >
-                {i + 1}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 条子与浮标不再自带 style：右侧留白的两条变量由根节点 `.code-editor` 下发并继承下来，
-          这里再抄一份就是第二套几何口径（轮48 抽 FindBar 时实测确认过：编辑态的条子右缘本来就
-          让开了缩略图，与浏览态不同——浏览态的条子是 `.code-area` 的兄弟节点，必须自己带变量）。 */}
-      {enableFind && !findOpen && <FindOpenButton onOpen={openFind} btnRef={findOpenBtnRef} />}
-
-      {/* 查找条本体是三个视图共用的一份实现（轮48）：这里只把状态递进去。 */}
+      {enableFind && !findOpen && <FindOpenButton onOpen={openFind} btnRef={openBtnRef} />}
       {enableFind && findOpen && (
         <FindBar
           term={findTerm}
-          hasTerm={Boolean(effectiveTerm)}
+          hasTerm={Boolean(findTerm.trim())}
           hitCount={hits.length}
-          currentHit={activeIdx}
-          capped={hitsCapped}
+          currentHit={currentHit}
+          capped={capped}
           cappedMax={MAX_CODE_HITS}
           caseSensitive={caseSensitive}
           wholeWord={wholeWord}
-          onTermChange={(value) => {
-            setFindTerm(value);
-            commitActiveIdx(0);
+          onTermChange={(next) => {
+            setFindTerm(next);
+            setActiveIdx(0);
           }}
           onInputKeyDown={onFindKeyDown}
-          onToggleCaseSensitive={() => setCaseSensitive((v) => !v)}
-          onToggleWholeWord={() => setWholeWord((v) => !v)}
+          onToggleCaseSensitive={() => setCaseSensitive((prev) => !prev)}
+          onToggleWholeWord={() => setWholeWord((prev) => !prev)}
           onNavigate={navigate}
           onClose={closeFind}
-          barRef={findBarRef}
-          inputRef={findInputRef}
+          barRef={barRef}
+          inputRef={inputRef}
         />
       )}
     </div>

@@ -100,10 +100,8 @@ function labelRefOf(attrs: string): string | null {
   return found ? found[1] : null;
 }
 
-/** 假正文叠层：真正可聚焦的是外层 textarea，pre 本身必须 aria-hidden。 */
-const LAYER_EXCEPTIONS: Record<string, number> = {
-  "src/components/CodeEditor.tsx|code-editor-pre": 1,
-};
+/** 假正文叠层：编辑态换成 CodeMirror 单层渲染后，已经没有 aria-hidden 的假正文层。 */
+const LAYER_EXCEPTIONS: Record<string, number> = {};
 
 /** 非 pre 的滚动区登记表：合规数与总数都钉死（总数里包含故意不可聚焦的那一份）。 */
 const NON_PRE_REGISTRY: Record<string, { accessible: number; total: number }> = {
@@ -144,7 +142,7 @@ const LEGACY_NON_PRE_CLASSES = new Set([
   "batch-diff-failures",
   "batch-diff-nav-scroll",
   "browser-items",
-  "code-editor-ta", // textarea 本身可聚焦
+  "code-editor-cm-host", // 内部 .cm-content 是可聚焦的 contenteditable，Tab 经它到达并滚到底
   "combo-menu",
   "conn-form",
   "conn-list",

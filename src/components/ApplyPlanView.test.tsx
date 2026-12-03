@@ -31,6 +31,8 @@ const executionMocks = vi.hoisted(() => ({
   executeApplyPlan: vi.fn(),
 }));
 
+import { getEditorText, pressInEditor, setEditorText } from "./codeEditorTestSupport";
+
 const apiMocks = vi.hoisted(() => ({
   getConfigDocument: vi.fn(),
   listNamespaces: vi.fn(async () => []),
@@ -1038,11 +1040,8 @@ describe("ApplyPlanView", () => {
     expect(await screen.findByText(/manually adjust/i)).toBeInTheDocument();
 
     // 无效 properties 内容被校验拦截，不保存
-    const ta = document.querySelector(".apply-edit-editor textarea") as HTMLTextAreaElement;
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.bind(ta);
     // 合法内容保存：afterValue 更新，diff 预览展示编辑结果
-    setter?.("server.port=7777");
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    setEditorText("server.port=7777");
     const savesBeforeCommit = storeMocks.saveApplyPlan.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Save & Re-validate" }));
     await waitFor(() => expect(storeMocks.saveApplyPlan.mock.calls.length).toBeGreaterThan(savesBeforeCommit));
@@ -1750,8 +1749,10 @@ describe("ApplyPlanView", () => {
     return Array.from(document.querySelectorAll(".apply-item-row")) as HTMLElement[];
   }
 
-  function editorTextarea(): HTMLTextAreaElement | null {
-    return document.querySelector(".apply-edit-panel .code-editor-ta") as HTMLTextAreaElement | null;
+  function editorScope(): ParentNode {
+    const panel = document.querySelector(".apply-edit-panel");
+    if (!panel) throw new Error("编辑面板不在场");
+    return panel;
   }
 
   /** 页头「返回」：确认框打开时也有个同名样式的按钮，必须锁定在 page-actions 里。 */
@@ -1762,22 +1763,22 @@ describe("ApplyPlanView", () => {
   it("keeps an unsaved target edit attached to the item it was written for", async () => {
     renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=8099" } });
+    setEditorText("server.port=8099", editorScope());
 
     // 切到第二项：面板必须收起。以前它跟着组件活下来，第二项上点「保存」会把第一项的正文写进第二项。
     fireEvent.click(itemRows()[1]);
-    expect(editorTextarea()).not.toBeInTheDocument();
+    expect(document.querySelector(".apply-edit-panel .cm-content")).toBeNull();
     expect(screen.getByRole("button", { name: "Edit Target" })).toBeInTheDocument();
 
     // 切回第一项：草稿还在，不因为换行选中就丢
     fireEvent.click(itemRows()[0]);
-    expect(editorTextarea()!.value).toBe("server.port=8099");
+    expect(getEditorText(editorScope())).toBe("server.port=8099");
   });
 
   it("saves the draft into the item it belongs to, not the newly selected one", async () => {
     renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=8099" } });
+    setEditorText("server.port=8099", editorScope());
     // 切到第二项时不许留着「保存并重新校验」：留着它就等于把第一项的正文写进第二项
     fireEvent.click(itemRows()[1]);
     expect(screen.queryByRole("button", { name: "Save & Re-validate" })).not.toBeInTheDocument();
@@ -1794,7 +1795,7 @@ describe("ApplyPlanView", () => {
   it("asks before going back while a target edit is unsaved", async () => {
     const { onBack } = renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=8099" } });
+    setEditorText("server.port=8099", editorScope());
 
     fireEvent.click(backButton());
     const ask = await screen.findByRole("dialog", { name: "Discard unsaved target content?" });
@@ -1805,7 +1806,7 @@ describe("ApplyPlanView", () => {
     fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Discard unsaved target content?" })).not.toBeInTheDocument();
     expect(onBack).not.toHaveBeenCalled();
-    expect(editorTextarea()!.value).toBe("server.port=8099");
+    expect(getEditorText(editorScope())).toBe("server.port=8099");
 
     // 确认放弃才真的走
     fireEvent.click(backButton());
@@ -1824,9 +1825,9 @@ describe("ApplyPlanView", () => {
     // 第四步贴着真要写进生产的那份内容，这样丢字比第三步更致命 ⇒ 现在「返回」要拦一道，
     // 确认「放弃草稿」才真的走（永久丢弃只剩这一条出口，且带二次确认）。
     fireEvent.click(screen.getByRole("button", { name: "Edit Target" }));
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=8099" } });
+    setEditorText("server.port=8099", editorScope());
     fireEvent.click(screen.getByRole("button", { name: "Cancel" })); // 编辑弹层自己的「取消」
-    expect(editorTextarea()).not.toBeInTheDocument();
+    expect(document.querySelector(".apply-edit-panel .cm-content")).toBeNull();
     fireEvent.click(backButton());
     const ask = await screen.findByRole("dialog", { name: "Discard unsaved target content?" });
     expect(ask).toBeInTheDocument();
@@ -1838,7 +1839,7 @@ describe("ApplyPlanView", () => {
   it("the stepper back route goes through the same guard and keeps its focus step", async () => {
     const { onBack } = renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=8099" } });
+    setEditorText("server.port=8099", editorScope());
 
     const steps = Array.from(document.querySelectorAll(".diff-workflow-step")) as HTMLElement[];
     fireEvent.click(steps[0].querySelector("button")!);
@@ -1856,7 +1857,7 @@ describe("ApplyPlanView", () => {
     const dialog = await screen.findByRole("dialog", { name: /Edit target content:/ });
     // 弹层挡住背后的列表：标题必须自己说清在改哪一份，否则用户只能靠记忆
     expect(dialog.querySelector(".modal-header h3")?.textContent).toContain("app.properties");
-    expect(dialog.querySelector(".code-editor-ta")).toBe(document.activeElement);
+    expect(dialog.querySelector(".cm-content")).toBe(document.activeElement);
   });
 
   it("closes the dialog on save and clears the unsaved-draft badge", async () => {
@@ -1865,7 +1866,7 @@ describe("ApplyPlanView", () => {
     // 只是点开弹层、一个字没改：这一项不算「有没保存的手改」，不该提前亮徽章
     expect(screen.queryByText("Unsaved manual edit")).not.toBeInTheDocument();
 
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=7000" } });
+    setEditorText("server.port=7000", editorScope());
     fireEvent.click(screen.getByRole("button", { name: "Save & Re-validate" }));
     await waitFor(() => expect(document.querySelector(".modal-overlay")).toBeNull());
     expect(document.querySelector(".apply-edit-panel")).toBeNull();
@@ -1878,7 +1879,7 @@ describe("ApplyPlanView", () => {
   it("asks nothing when the editor is opened and closed without a change", async () => {
     const { onBack } = renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
-    fireEvent.keyDown(editorTextarea()!, { key: "Escape" });
+    pressInEditor({ key: "Escape" }, editorScope());
     await waitFor(() => expect(document.querySelector(".modal-overlay")).toBeNull());
 
     // 看了一眼就走：既没有徽章，也不该在返回时冒出「丢弃未保存的目标内容」
@@ -1892,7 +1893,7 @@ describe("ApplyPlanView", () => {
   it("keeps validation errors inside the dialog when a save is refused", async () => {
     renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=8099\nserver.port=9000" } });
+    setEditorText("server.port=8099\nserver.port=9000", editorScope());
     fireEvent.click(screen.getByRole("button", { name: "Save & Re-validate" }));
     await waitFor(() => expect(document.querySelector(".apply-edit-errors")).not.toBeNull());
 
@@ -1904,14 +1905,14 @@ describe("ApplyPlanView", () => {
     renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
     const handwritten = "server.port=8099\n# 手写的第二行";
-    fireEvent.change(editorTextarea()!, { target: { value: handwritten } });
+    setEditorText(handwritten, editorScope());
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(document.querySelector(".modal-overlay")).toBeNull());
 
     // 收起不等于丢弃：列表里要能看出哪一项带着没保存的字迹
     expect(screen.getByText("Unsaved manual edit")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continue editing" }));
-    expect(editorTextarea()!.value).toBe(handwritten);
+    expect(getEditorText(editorScope())).toBe(handwritten);
 
     // 未保存的草稿不该混进别的项：换一行收起，字迹仍只跟着原来那一项
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -1924,9 +1925,9 @@ describe("ApplyPlanView", () => {
   it("treats Ctrl+S inside the dialog as clicking Save & Re-validate", async () => {
     renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=7001" } });
+    setEditorText("server.port=7001", editorScope());
     const savesBefore = storeMocks.saveApplyPlan.mock.calls.length;
-    fireEvent.keyDown(editorTextarea()!, { key: "s", ctrlKey: true });
+    pressInEditor({ key: "s", ctrlKey: true }, editorScope());
     await waitFor(() => expect(storeMocks.saveApplyPlan.mock.calls.length).toBeGreaterThan(savesBefore));
     expect(document.querySelector(".modal-overlay")).toBeNull();
   });
@@ -1935,16 +1936,16 @@ describe("ApplyPlanView", () => {
     renderTwoItems();
     fireEvent.click(await screen.findByRole("button", { name: "Edit Target" }));
     // Properties 重复 key：validateConfig 报错，面板不许被关掉
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=8099\nserver.port=9000" } });
+    setEditorText("server.port=8099\nserver.port=9000", editorScope());
     // 计划加载时已经落过一次盘，这里只关心「校验没过就不许多写一次」
     const savedCalls = storeMocks.saveApplyPlan.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Save & Re-validate" }));
-    expect(editorTextarea()).toBeInTheDocument();
+    expect(document.querySelector(".apply-edit-panel .cm-content")).toBeInTheDocument();
     expect(document.querySelector(".apply-edit-errors")).toHaveTextContent(/server\.port/);
     expect(storeMocks.saveApplyPlan.mock.calls).toHaveLength(savedCalls);
 
     // 改对之后保存：错误提示随草稿一起消失
-    fireEvent.change(editorTextarea()!, { target: { value: "server.port=7000" } });
+    setEditorText("server.port=7000", editorScope());
     fireEvent.click(screen.getByRole("button", { name: "Save & Re-validate" }));
     await waitFor(() => expect(storeMocks.saveApplyPlan).toHaveBeenCalled());
     expect(document.querySelector(".apply-edit-panel")).not.toBeInTheDocument();

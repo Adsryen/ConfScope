@@ -1,4 +1,4 @@
-import { parseDocument } from "yaml";
+import { parseYamlDocumentCompat } from "./yamlCompat";
 import type { Format } from "./format";
 
 export type ParseStatus = "ok" | "fallback" | "error";
@@ -71,12 +71,7 @@ function makeEntry(key: string, value: unknown, parseStatus: ParseStatus): Confi
 }
 
 function flattenValue(value: unknown, prefix = ""): ConfigEntry[] {
-  if (
-    value &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    Object.keys(value as Record<string, unknown>).length > 0
-  ) {
+  if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length > 0) {
     return Object.entries(value as Record<string, unknown>).flatMap(([key, child]) => {
       const path = prefix ? `${prefix}.${key}` : key;
       return flattenValue(child, path);
@@ -172,7 +167,9 @@ export function extractDuplicateKeys(content: string): DuplicateKeyInfo[] {
 }
 
 function normalizeYaml(content: string): NormalizeResult {
-  const doc = parseDocument(content, { uniqueKeys: true });
+  // 与运行端（Spring / SnakeYAML）对齐：多行流标量的续行缩进这类实现差异
+  // 不应阻塞同步，详见 ./yamlCompat 的实测记录。
+  const { doc } = parseYamlDocumentCompat(content);
   if (doc.errors.length) {
     // duplicate key 是真实生产环境最常见的"合法但重复"写法（如多环境合并残留），
     // 降级为 warning 而不是 fatal：toJSON() 仍能产出有效对象（后值覆盖前值，

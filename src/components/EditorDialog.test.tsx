@@ -10,12 +10,14 @@ import { I18nProvider } from "../i18n";
 import EditorDialog from "./EditorDialog";
 import ConfirmModal from "./ConfirmModal";
 
-/** 假正文：外壳只认 `.code-editor-ta` 这个类（真实 CodeEditor 的 textarea 就叫这个）。 */
+/** 假正文：外壳只认 `.cm-content`（CodeMirror 的正文容器，contenteditable）。 */
 function FakeEditor() {
   return (
     <div className="apply-edit-panel diff-tune-panel">
       <div className="apply-edit-editor">
-        <textarea className="code-editor-ta" aria-label="正文" defaultValue={"line1\nline2\n"} />
+        <div className="cm-content" contentEditable tabIndex={0} aria-label="正文">
+          {"line1\nline2\n"}
+        </div>
       </div>
     </div>
   );
@@ -105,13 +107,13 @@ describe("EditorDialog", () => {
 
   it("打开即把焦点交给正文，不是右上角的 ×", () => {
     renderDialog();
-    expect(document.activeElement).toBe(document.querySelector(".code-editor-ta"));
+    expect(document.activeElement).toBe(document.querySelector(".cm-content"));
   });
 
   it("Tab 在弹层内成环，跑不出被遮住的背景", () => {
     render(<button className="bg">背景按钮</button>);
     renderDialog();
-    const items = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="dialog"] textarea')];
+    const items = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="dialog"] .cm-content')];
     const last = items[items.length - 1];
     last.focus();
     fireEvent.keyDown(last, { key: "Tab" });
@@ -154,7 +156,7 @@ describe("EditorDialog", () => {
     document.body.appendChild(opener);
     opener.focus();
     renderDialogWithUnmount();
-    expect(document.activeElement).toBe(document.querySelector(".code-editor-ta"));
+    expect(document.activeElement).toBe(document.querySelector(".cm-content"));
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(document.querySelector('[role="dialog"]')).not.toBeInTheDocument();
     expect(document.activeElement).toBe(opener);

@@ -46,7 +46,7 @@ const SHARED_COMPONENTS = new Set(["Combobox", "NumberField", "CodeEditor"]);
 /** 不指望外部给名字的 input 类型 */
 const EXEMPT_TYPES = new Set(["hidden", "submit", "button", "image", "reset"]);
 /** 兜底写法：先取调用方给的名字，再退到 placeholder */
-const FALLBACK_RE = /aria-label=\{ariaLabel \?\? placeholder\}/;
+const FALLBACK_RE = /aria-label=\{ariaLabel \?\? placeholder\}|"aria-label":\s*(ariaLabel \?\? placeholder|contentAriaLabel)/;
 /** 兜底写法必须存在的文件 */
 const FALLBACK_FILES = ["src/components/Combobox.tsx", "src/components/NumberField.tsx", "src/components/CodeEditor.tsx"];
 

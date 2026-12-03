@@ -58,7 +58,7 @@ describe("滚动面登记递的是 ref（轮33 F-34 要求 1）", () => {
     [DIFF, 3],
     [PANEL, 1],
     [VIEW, 1],
-    [EDITOR, 1],
+    // 编辑态换 CodeMirror 后由 `.cm-scroller` 自身滚动，不再登记兜底面（见下面那条单独用例）。
     // 轮73 R73-I1：设置页的左栏索引不是内容容器的子孙，删掉它自己的 overflow 之后实测仍是死区
     // （afterRail 0 / afterHead 600）——浏览器顺着祖先链找不到可滚容器，这一格滚轮无处可去。
     [SETTINGS, 1],
@@ -73,6 +73,12 @@ describe("滚动面登记递的是 ref（轮33 F-34 要求 1）", () => {
         expect(registersRefItself(call), `${file}：${call} 递的不是 ref 本身`).toBe(true);
       }
     }
+  });
+
+  it("编辑态不再登记滚动面：CodeMirror 的 .cm-scroller 自己滚", () => {
+    const src = readScannedSource(EDITOR);
+    expect(surfaceCalls(src).length, "编辑态换 CodeMirror 后由 .cm-scroller 自身滚动，不再登记兜底面").toBe(0);
+    expect(src, "编辑态不该再挂兜底根：CM 的滚动容器就是它自己").not.toMatch(/useWheelColumnResolver\(/);
   });
 
   it("自检：把登记退回节点快照必须判红", () => {
@@ -170,22 +176,22 @@ describe("旧的 per-surface 接线整体退场（轮33 F-34 要求 2）", () =>
     expect(hit(/reattachKey\s*:/, RESOLVER), "登记递的是引用，重挂依据这套东西已经退场").toEqual([]);
   });
 
-  it("兜底根全站只有这五处：三个页面 + 两个代码视图", () => {
+  it("兜底根全站只有这四处：三个页面 + 浏览态代码视图", () => {
     const roots = sourceFiles()
       .filter((f) => f !== RESOLVER) // 解析器自己那份是定义，不是接线
       .map((f) => ({ f, n: (readScannedSource(f).match(/useWheelColumnResolver\(/g) || []).length }))
       .filter((x) => x.n > 0);
     expect(roots.map((x) => `${x.f}:${x.n}`).sort(), "挂根的位置要多一处，得先说清它的子树里有没有可滚容器、弹框在不在里面").toEqual(
-      [`${BROWSER}:1`, `${DIFF}:1`, `${EDITOR}:1`, `${SETTINGS}:1`, `${VIEW}:1`].sort()
+      [`${BROWSER}:1`, `${DIFF}:1`, `${SETTINGS}:1`, `${VIEW}:1`].sort()
     );
-    // 代码视图挂自己那棵的根：历史版本 / 变更计划 / 应用计划这三个宿主没有页面级根，
+    // 浏览态代码视图挂自己那棵的根：历史版本 / 变更计划 / 应用计划这三个宿主没有页面级根，
     // 靠页面级接线的话，删掉旧监听就等于让它们退回死区（静默回归，页面上不会报错）。
     expect(readScannedSource(VIEW), "浏览态的根要落在 .code-view：正文与三块浮层的公共祖先").toMatch(
       /useWheelColumnResolver\(rootRef,\s*\{\s*localPriority:\s*true\s*\}\)/
     );
-    expect(readScannedSource(EDITOR), "编辑态的根要落在 .code-editor：同上").toMatch(
-      /useWheelColumnResolver\(rootRef,\s*\{\s*localPriority:\s*true\s*\}\)/
-    );
+    // 编辑态换 CodeMirror 后由 `.cm-scroller` 自身滚动，不再登记兜底面，也就没有兜底根；
+    // 这条反向钉住「别为了凑数把 CodeEditor 重新登记进来」。
+    expect(readScannedSource(EDITOR), "编辑态换 CodeMirror 后不该再有兜底根").not.toMatch(/useWheelColumnResolver\(/);
     // 页面级根保持默认（不开 localPriority）：.browser / .diff-workspace 的子树里全是别人的滚动区，
     // 一开就会越过闸门去滚自己登记的正文，等于把「谁的外层面板」抢过来。
     expect(readScannedSource(BROWSER), "配置浏览的页面根不许开 localPriority").not.toMatch(/localPriority/);
@@ -193,12 +199,12 @@ describe("旧的 per-surface 接线整体退场（轮33 F-34 要求 2）", () =>
     expect(readScannedSource(SETTINGS), "设置页的页面根不许开 localPriority：弹框里的确认框与下拉有它自己的滚动语义").not.toMatch(/localPriority/);
   });
 
-  it("localPriority 只许组件级根用：全站就这两个文件", () => {
+  it("localPriority 只许组件级根用：全站就浏览态代码视图这一个文件", () => {
     const hits = sourceFiles()
       .filter((f) => f !== RESOLVER)
       .filter((f) => /localPriority/.test(readScannedSource(f)));
     expect(hits.sort(), "再加一处 localPriority 就得先说清：这块浮层是不是真的为那篇正文存在、宿主可滚容器是不是它自己包的").toEqual(
-      [EDITOR, VIEW].sort()
+      [VIEW].sort()
     );
   });
 });

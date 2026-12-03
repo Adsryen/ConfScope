@@ -79,15 +79,17 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
    * 3. dataId 撞上已存在的配置时，计划页会如实渲染成「覆盖」而不是「新增」，
    *    比直写更诚实——它拿的是执行那一刻的线上现值做基线。
    */
-  const generatePlan = () => {
+  const generatePlan = (skipValidation = false) => {
     if (!dataId.trim()) {
       setError(t("config.dataIdRequired"));
       return;
     }
-    const problems = validateConfigIssues(content, fmt);
-    if (problems.length) {
-      setValidateErrs(problems.map((p) => ({ text: p.message, line: p.line }))); // 弹框提示并禁止生成计划
-      return;
+    if (!skipValidation) {
+      const problems = validateConfigIssues(content, fmt);
+      if (problems.length) {
+        setValidateErrs(problems.map((p) => ({ text: p.message, line: p.line }))); // 弹框提示并禁止生成计划
+        return;
+      }
     }
     setError(null);
     const entry = buildDirectWriteExitEntry({
@@ -106,6 +108,12 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
     }
     onStartApply(entry);
     toast(t("config.planCreated"));
+  };
+
+  /** 校验没通过但用户坚持继续：关提示后走同一条生成计划入口（dataId 仍必填）。 */
+  const forcePlan = () => {
+    setValidateErrs([]);
+    generatePlan(true);
   };
 
   return (
@@ -132,12 +140,12 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
         <div className="modal-body editor-body">
           <div className="field-row">
             <label className="field">
-              <span>{t('config.dataId')}</span>
+              <span>{t("config.dataId")}</span>
               <input
                 type="text"
                 className="search-input wide mono"
                 value={dataId}
-                placeholder={t('config.dataIdPlaceholder')}
+                placeholder={t("config.dataIdPlaceholder")}
                 autoFocus
                 data-dialog-autofocus=""
                 autoCapitalize="off"
@@ -147,7 +155,7 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
               />
             </label>
             <label className="field">
-              <span>{t('config.groupLabel')}</span>
+              <span>{t("config.groupLabel")}</span>
               <input
                 type="text"
                 className="search-input mono"
@@ -159,7 +167,7 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
               />
             </label>
             <label className="field" style={{ flex: "0 0 130px" }}>
-              <span>{t('config.formatLabel')}</span>
+              <span>{t("config.formatLabel")}</span>
               <Select
                 className="wide"
                 value={fmt}
@@ -169,7 +177,7 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
             </label>
           </div>
           <label className="field">
-            <span>{t('config.contentLabel')}</span>
+            <span>{t("config.contentLabel")}</span>
             <div className="editor-host fixed">
               <CodeEditor
                 ref={editorRef}
@@ -177,7 +185,7 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
                 onChange={setContent}
                 format={fmt}
                 placeholder={t("config.contentPlaceholder")}
-                onSave={generatePlan}
+                onSave={() => generatePlan()}
                 ariaLabel={t("config.contentLabel")}
                 active={active}
               />
@@ -194,7 +202,7 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
           <button className="btn btn-ghost" onClick={attemptClose}>
             {t("common.cancel")}
           </button>
-          <button className="btn btn-primary" onClick={generatePlan} title={t("config.saveShortcutHint")}>
+          <button className="btn btn-primary" onClick={() => generatePlan()} title={t("config.saveShortcutHint")}>
             {t("config.saveAsPlan")}
           </button>
         </div>
@@ -221,6 +229,11 @@ export default function ConfigEditor({ conn, namespace, onClose, active = true, 
           onJumpToLine={(line) => {
             setValidateErrs([]);
             editorRef.current?.revealLine(line);
+          }}
+          extraAction={{
+            label: t("config.forcePlan"),
+            hint: t("config.forcePlanHint"),
+            onClick: forcePlan,
           }}
         />
       )}

@@ -66,8 +66,8 @@ const BASELINE: Record<string, string[]> = {
     '<button type="button" className="code-find-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => onNavigate(1)} disabled={hitCount === 0} title=',
   ],
   "src/components/ConfigBrowser.tsx": [
-    '<button className="btn btn-ghost btn-sm browser-icon-btn" title={ sourceExporting ? t("config.exportInFlight") : t("config.exportCurrentList") } aria-',
-    '<button className="btn btn-ghost btn-sm browser-icon-btn" title={ sourceExporting ? t("config.exportInFlight") : t("config.exportSourceFilesToDirector',
+    '<button className="btn btn-ghost btn-sm browser-icon-btn" title={sourceExporting ? t("config.exportInFlight") : t("config.exportCurrentList")} aria-la',
+    '<button className="btn btn-ghost btn-sm browser-icon-btn" title={sourceExporting ? t("config.exportInFlight") : t("config.exportSourceFilesToDirectory',
     '<button className="btn btn-ghost btn-sm snapshot-action-btn" onClick={createSnapshot} disabled={snapshotSaving || listLoading} title={snapshotSaving ?',
     // 轮66：这两颗 ⟳ 只有符号文本，补了 aria-label（键随标签头变化）
     '<button className="btn btn-ghost btn-sm" onClick={() => selected && openConfig(selected)} title={t("config.refreshContent")} aria-label={t("config.ref',

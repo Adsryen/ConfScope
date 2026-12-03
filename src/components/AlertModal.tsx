@@ -25,10 +25,19 @@ interface Props {
    * 等于替其他模式吃掉按键。传 false 交出这两条职责。
    */
   active?: boolean;
+  /**
+   * 次要出口：例如「校验没通过，但我仍要生成变更计划」。
+   *
+   * 校验只拦「本地解析器接受不了」，而 Nacos 发布接口本身不解析正文
+   * （internal/nacos/config.go 的 PublishConfig 只是把 content 当表单字段提交），
+   * 所以这里必须留一条用户自己拍板的出路。渲染在「知道了」左侧的次要位置，
+   * 默认焦点仍落在「知道了」上，避免回车误触。
+   */
+  extraAction?: { label: string; hint?: string; onClick: () => void };
 }
 
 /** 仅提示用的弹框(列出若干问题 + 知道了)。 */
-export default function AlertModal({ title, messages, onClose, active = true, onJumpToLine }: Props) {
+export default function AlertModal({ title, messages, onClose, active = true, onJumpToLine, extraAction }: Props) {
   const { t } = useTranslation();
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -75,6 +84,11 @@ export default function AlertModal({ title, messages, onClose, active = true, on
           </ul>
         </div>
         <div className="modal-footer">
+          {extraAction && (
+            <button type="button" className="btn btn-ghost" onClick={extraAction.onClick} title={extraAction.hint}>
+              {extraAction.label}
+            </button>
+          )}
           <button className="btn btn-primary" onClick={onClose} data-dialog-autofocus="">
             {t("common.confirm")}
           </button>
