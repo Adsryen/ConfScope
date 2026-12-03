@@ -133,10 +133,13 @@ jobs:
           - os: windows-latest
             platform: windows
             goarch: amd64
-          - os: macos-14
+          # macos-14 已于 2026-11 从 GitHub 托管 runner 退役：派发落到已下线的
+          # macos-14-arm64-us-default 配置上，作业秒级 cancelled（v1.12.0 run 47119408545 实测）。
+          # darwin 两档整体迁到 macos-15；产物名按 platform-goarch 生成，不受影响。
+          - os: macos-15
             platform: darwin
             goarch: arm64
-          - os: macos-14
+          - os: macos-15
             platform: darwin
             goarch: amd64
           - os: ubuntu-24.04-arm
