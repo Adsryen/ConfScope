@@ -22,6 +22,36 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-10
+
+### Added
+- **配置浏览多了「服务」页签**：在同一个页面、同一条作用域（项目 / 环境 / 来源 / 命名空间）下，
+  既能看配置项，也能看注册到该命名空间里的服务。整页只读，不会下线、改权重或改元数据
+  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `internal/nacos/service.go`、`src/api/serviceRegistry.ts`）。
+- **服务 → 实例 → 节点 三列联动**：左边选服务，中间看它的实例（健康点、集群、权重），
+  右边是这个节点的详情：地址、集群、权重、是否健康、是否启用、是否临时实例、实例 ID、
+  元数据、心跳间隔与保护阈值。换服务只清空实例的选择，命名空间与来源保持不变
+  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
+- **只有 Nacos 连接才出现这个页签**：Apollo、Consul 与本地快照看不到入口，
+  而不是进去发现是一个永远空的列表
+  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `internal/app/app.go`）。
+
+### Fixed
+- **服务名不再带着分组前缀显示**：注册中心返回的服务名里带 `DEFAULT_GROUP@@`，
+  之前会原样显示在界面上，现在会去掉前缀只留服务名
+  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `internal/nacos/service.go`）。
+- **节点详情里可以看到心跳间隔了**：注册中心会把实例的心跳间隔一起返回，
+  现在显示在节点详情里；「最后一次心跳的时间」与客户端版本拿不到，界面写明了原因而不是留空
+  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
+- **没有权限时不再显示成「没有服务」**：读不到服务列表会明确报错并给出重试，
+  只有确实一个服务都没注册时才显示空状态
+  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
+
+### 致谢
+- 这个需求来自 [@Adsryen](https://github.com/Adsryen) 提的 issue，
+  设计稿与对照注册中心的校验都是在它的推动下补齐的
+  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd)）。
+
 ## [1.12.0] - 2026-12-03
 
 ### Added

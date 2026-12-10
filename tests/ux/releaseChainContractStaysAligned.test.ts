@@ -1047,7 +1047,11 @@ describe("发布说明的仓库指针与致谢（轮150）", () => {
     expect(runSyncScript([`--print-body=${PKG_VERSION}`, `--out=${bodyFile}`]).code).toBe(0);
     const body = readFileSync(bodyFile, "utf8");
     expect(body).toContain(`https://github.com/${REPO}/commit/`);
-    expect(body).toContain(`https://github.com/${REPO}/pull/`);
+    // 出处允许三种形态：PR、issue、compare。不是每个改动都走 PR——
+    // 「服务注册」这一版就是 issue 驱动 + 直提 main，硬要求 /pull/ 会把合法形态判红。
+    expect(
+      [`/pull/`, `/issues/`, `/compare/`].some((kind) => body.includes(`https://github.com/${REPO}${kind}`))
+    ).toBe(true);
     expect(body).toContain("致谢");
     // 归一化之后必须与应用侧逐字对齐——差异只允许是指针与致谢这两类
     const fold = (text: string) =>
