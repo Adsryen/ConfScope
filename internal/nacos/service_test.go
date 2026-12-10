@@ -137,3 +137,47 @@ func TestListInstancesSurfacesHTTPError(t *testing.T) {
 		t.Fatal("403 必须返回错误，不能是空结果")
 	}
 }
+
+// 真实 Nacos 的 instance/list 里 name 与 hosts[].serviceName 都是 "GROUP@@服务名"。
+// 这条用例把它钉住：假响应里也放带前缀的样本，剥前缀的逻辑回退就会红。
+func TestListInstancesStripsGroupPrefix(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"name":"DEFAULT_GROUP@@order-service","groupName":"DEFAULT_GROUP",
+			"hosts":[{"ip":"10.0.0.1","port":8080,"weight":1,"healthy":true,"enabled":true,
+			"ephemeral":true,"serviceName":"DEFAULT_GROUP@@order-service"}]
+		}`))
+	})
+
+	info, err := NewClient().ListInstances(server.URL, "", "v1", "public", "", "order-service", "", false)
+	if err != nil {
+		t.Fatalf("ListInstances: %v", err)
+	}
+	if info.Name != "order-service" {
+		t.Fatalf("info.Name = %q，期望去掉组前缀", info.Name)
+	}
+	if len(info.Hosts) != 1 || info.Hosts[0].ServiceName != "order-service" {
+		t.Fatalf("hosts[].serviceName 未去组前缀: %+v", info.Hosts)
+	}
+}
+
+// 心跳三件套在真实 instance/list 里是有的（曾误判为「接口不给」）。
+// 解析回退就会让界面上那行「心跳间隔 N 秒」消失。
+func TestListInstancesParsesHeartbeatConfig(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"name":"order-service","hosts":[{"ip":"10.0.0.1","port":8080,"weight":1,
+			"healthy":true,"enabled":true,"ephemeral":true,
+			"instanceHeartBeatInterval":5000,"instanceHeartBeatTimeOut":15000,"ipDeleteTimeout":30000}]
+		}`))
+	})
+
+	info, err := NewClient().ListInstances(server.URL, "", "v1", "public", "", "order-service", "", false)
+	if err != nil {
+		t.Fatalf("ListInstances: %v", err)
+	}
+	host := info.Hosts[0]
+	if host.HeartBeatInterval != 5000 || host.HeartBeatTimeout != 15000 || host.IPDeleteTimeout != 30000 {
+		t.Fatalf("心跳配置未解析: %+v", host)
+	}
+}

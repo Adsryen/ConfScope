@@ -357,7 +357,15 @@ func (p *NacosProvider) GetService(profile ConnectionProfile, ref ServiceRef, re
 		ref.ServiceName,
 	); sumErr == nil {
 		detail.ProtectThreshold = summary.ProtectThreshold
-		detail.Ephemeral = summary.Ephemeral
+		// 真实 Nacos 的 /v1/ns/service 回参里没有 ephemeral 字段（实测 v2.3.2），
+		// 用它会把「实例是临时的」判成持久实例。以实例为准：只要有一个实例是临时的，
+		// 这个服务在当前视图里就是临时注册。
+		for _, item := range detail.Instances {
+			if item.Ephemeral {
+				detail.Ephemeral = true
+				break
+			}
+		}
 		if summary.Name != "" {
 			detail.Name = summary.Name
 		}

@@ -119,3 +119,36 @@ func TestGetServiceSurvivesMissingServiceDetail(t *testing.T) {
 		t.Fatalf("unexpected detail: %+v", detail)
 	}
 }
+
+// /v1/ns/service 的真实回参里没有 ephemeral（实测 Nacos 2.3.2）。
+// 早先实现直接取 summary.Ephemeral，于是「临时注册」被永远判成持久实例；
+// 这条用例把「以实例为准」的推导钉住。
+func TestGetServiceDerivesEphemeralFromInstances(t *testing.T) {
+	server := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/ns/service" {
+			// 刻意不给 ephemeral 字段，和真实服务端一致
+			_, _ = w.Write([]byte(`{"namespaceId":"public","groupName":"DEFAULT_GROUP","name":"order-service","protectThreshold":0.3}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"name":"order-service","hosts":[
+			{"ip":"10.0.0.1","port":8080,"weight":1,"healthy":true,"enabled":true,"ephemeral":true},
+			{"ip":"10.0.0.2","port":8080,"weight":1,"healthy":true,"enabled":true,"ephemeral":false}
+		]}`))
+	})
+
+	provider := NewNacosProvider(nacos.NewClient())
+	detail, err := provider.GetService(
+		serviceProfile(server.URL),
+		ServiceRef{Provider: ProviderNacos, Namespace: "public", Group: "DEFAULT_GROUP", ServiceName: "order-service"},
+		ListInstancesRequest{},
+	)
+	if err != nil {
+		t.Fatalf("GetService: %v", err)
+	}
+	if !detail.Ephemeral {
+		t.Fatal("有一个临时实例时，服务层面的 ephemeral 应为 true（不能读 /v1/ns/service 的空字段）")
+	}
+	if detail.ProtectThreshold != 0.3 {
+		t.Fatalf("protectThreshold = %v，期望 0.3", detail.ProtectThreshold)
+	}
+}
