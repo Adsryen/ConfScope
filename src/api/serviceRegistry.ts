@@ -1,0 +1,175 @@
+// 服务发现（只读）的前端入口。
+//
+// 三条约束写在这里，别在组件里重新发明：
+//   1. 只读：不提供下线、改权重、改元数据。写注册中心是另一件事，且没有回退路径。
+//   2. 能力优先：先问 ConfigCenterServiceCapability，false 就不显示「服务」页签，
+//      绝不用空列表代替「这个来源不支持」。
+//   3. 字段以接口为准：实例只有静态注册信息（ip/port/weight/healthy/enabled/
+//      ephemeral/clusterName/metadata/instanceId）。心跳时间、心跳间隔、客户端版本
+//      不在这里，界面也不许补。
+import {
+  ConfigCenterGetService,
+  ConfigCenterListServices,
+  ConfigCenterServiceCapability,
+} from "../../wailsjs/go/app/App";
+import type { ConnectionProfile } from "./configCenter";
+
+export interface ServiceRef {
+  provider: string;
+  connectionId: string;
+  namespace: string;
+  group: string;
+  serviceName: string;
+}
+
+export interface ListServicesRequest {
+  namespace: string;
+  group: string;
+  pageNo: number;
+  pageSize: number;
+}
+
+export interface ServicePage {
+  totalCount: number;
+  names: string[];
+  /** 服务端总数大于本次返回条数：界面要显示「已截断」，不能当完整列表。 */
+  truncated: boolean;
+}
+
+export interface ServiceInstance {
+  instanceId: string;
+  ip: string;
+  port: number;
+  weight: number;
+  healthy: boolean;
+  enabled: boolean;
+  ephemeral: boolean;
+  clusterName: string;
+  metadata: Record<string, string>;
+  /** 心跳配置（毫秒）。真实 Nacos 2.x 的 instance/list 会带；1.x 可能为 0。 */
+  heartbeatIntervalMs: number;
+  heartbeatTimeoutMs: number;
+  ipDeleteTimeoutMs: number;
+}
+
+export interface ServiceDetail {
+  name: string;
+  groupName: string;
+  namespace: string;
+  protectThreshold: number;
+  ephemeral: boolean;
+  reachesProtectionThreshold: boolean;
+  /** 服务快照刷新时间（不是实例心跳时间）。 */
+  snapshotTime: number;
+  instanceCount: number;
+  healthyCount: number;
+  instances: ServiceInstance[];
+}
+
+export interface ListInstancesRequest {
+  clusters: string;
+  healthyOnly: boolean;
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  // Nacos 的 weight 在不同版本里既有数字也有字符串（"2.0"），两种都要吃得下。
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asBool(value: unknown, fallback = false): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+/** 探测这个连接有没有服务发现能力。 */
+export async function serviceCapability(profile: ConnectionProfile): Promise<boolean> {
+  try {
+    return await ConfigCenterServiceCapability(profile);
+  } catch {
+    // 能力探测失败按「没有」处理：宁可少一个页签，也不要进去撞一屏错误。
+    return false;
+  }
+}
+
+/** 读取命名空间下的服务名。 */
+export async function listServices(
+  profile: ConnectionProfile,
+  request: ListServicesRequest
+): Promise<ServicePage> {
+  const raw = await ConfigCenterListServices(profile, request);
+  const names = Array.isArray(raw?.names)
+    ? raw.names.filter((name: unknown): name is string => typeof name === "string" && name !== "")
+    : [];
+  const totalCount = asNumber(raw?.totalCount, names.length);
+  return {
+    totalCount,
+    names,
+    // 后端会给 truncated；老后端没这个字段时按 count 与条数自己判断。
+    truncated: asBool(raw?.truncated, totalCount > names.length),
+  };
+}
+
+/** 读取服务详情（实例 + 保护阈值），并做一次字段归一化。 */
+export async function getService(
+  profile: ConnectionProfile,
+  ref: ServiceRef,
+  request: ListInstancesRequest
+): Promise<ServiceDetail> {
+  const raw = await ConfigCenterGetService(profile, ref, request);
+  const instances: ServiceInstance[] = Array.isArray(raw?.instances)
+    ? raw.instances.map((item: Record<string, unknown>) => ({
+        instanceId: asString(item?.instanceId),
+        ip: asString(item?.ip),
+        port: asNumber(item?.port),
+        weight: asNumber(item?.weight, 1),
+        healthy: asBool(item?.healthy),
+        enabled: asBool(item?.enabled, true),
+        ephemeral: asBool(item?.ephemeral, true),
+        clusterName: asString(item?.clusterName),
+        heartbeatIntervalMs: asNumber(item?.heartbeatIntervalMs),
+        heartbeatTimeoutMs: asNumber(item?.heartbeatTimeoutMs),
+        ipDeleteTimeoutMs: asNumber(item?.ipDeleteTimeoutMs),
+        metadata:
+          item?.metadata && typeof item.metadata === "object"
+            ? Object.fromEntries(
+                Object.entries(item.metadata as Record<string, unknown>).map(([key, value]) => [
+                  key,
+                  String(value),
+                ])
+              )
+            : {},
+      }))
+    : [];
+  const healthyCount = instances.filter((item) => item.healthy).length;
+  return {
+    name: asString(raw?.name, ref.serviceName),
+    groupName: asString(raw?.groupName, ref.group),
+    namespace: asString(raw?.namespace, ref.namespace),
+    protectThreshold: asNumber(raw?.protectThreshold),
+    ephemeral: asBool(raw?.ephemeral, true),
+    reachesProtectionThreshold: asBool(raw?.reachesProtectionThreshold),
+    snapshotTime: asNumber(raw?.snapshotTime),
+    instanceCount: asNumber(raw?.instanceCount, instances.length),
+    healthyCount: asNumber(raw?.healthyCount, healthyCount),
+    instances,
+  };
+}
+
+/** 实例 ID 缺失时按 Nacos 的拼接口径回退（不同版本都可能不给 instanceId）。 */
+export function instanceIdentity(instance: ServiceInstance): string {
+  if (instance.instanceId) return instance.instanceId;
+  return `${instance.ip}#${instance.port}#${instance.clusterName}`;
+}
+
+/** 健康度摘要，供列表行右侧使用。 */
+export function healthLabel(detail: Pick<ServiceDetail, "instanceCount" | "healthyCount">): string {
+  return `${detail.healthyCount}/${detail.instanceCount}`;
+}

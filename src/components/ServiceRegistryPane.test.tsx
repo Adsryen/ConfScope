@@ -1,0 +1,128 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+  listServicesForConnection: vi.fn(),
+  getServiceForConnection: vi.fn(),
+}));
+
+vi.mock("../api/nacos", () => api);
+vi.mock("../lib/errorCenter", () => ({ reportError: vi.fn() }));
+
+import { I18nProvider } from "../i18n";
+import { ServiceRegistryPane } from "./ServiceRegistryPane";
+import type { Connection } from "../store/connections";
+import type { ServiceDetail } from "../api/serviceRegistry";
+
+const conn = {
+  id: "conn-1",
+  name: "nacos-prod-01",
+  provider: "nacos",
+  sourceType: "nacos",
+  baseUrl: "http://127.0.0.1:8848",
+  defaultGroup: "DEFAULT_GROUP",
+} as unknown as Connection;
+
+function detail(overrides: Partial<ServiceDetail> = {}): ServiceDetail {
+  return {
+    name: "order-service",
+    groupName: "DEFAULT_GROUP",
+    namespace: "public",
+    protectThreshold: 0.6,
+    ephemeral: true,
+    reachesProtectionThreshold: false,
+    snapshotTime: 1765286047000,
+    instanceCount: 2,
+    healthyCount: 1,
+    instances: [
+      {
+        instanceId: "i1",
+        ip: "10.12.8.41",
+        port: 8080,
+        weight: 1,
+        healthy: true,
+        enabled: true,
+        ephemeral: true,
+        clusterName: "BJ-1",
+        metadata: { zone: "bj-1a" },
+        heartbeatIntervalMs: 5000,
+        heartbeatTimeoutMs: 15000,
+        ipDeleteTimeoutMs: 30000,
+      },
+      {
+        instanceId: "i2",
+        ip: "10.12.8.42",
+        port: 8080,
+        weight: 2,
+        healthy: false,
+        enabled: true,
+        ephemeral: true,
+        clusterName: "BJ-1",
+        metadata: {},
+        heartbeatIntervalMs: 5000,
+        heartbeatTimeoutMs: 15000,
+        ipDeleteTimeoutMs: 30000,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  api.listServicesForConnection.mockReset();
+  api.getServiceForConnection.mockReset();
+  localStorage.setItem("locale", "zh-CN");
+});
+
+describe("服务注册三列", () => {
+  it("不支持的连接只显示「不支持」，不摆空列表", () => {
+    render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported={false} /></I18nProvider>);
+    expect(screen.getByText("该连接不支持服务发现")).toBeTruthy();
+    expect(screen.queryByText("这个命名空间里还没有注册任何服务")).toBeNull();
+  });
+
+  it("读不到服务列表时显示错误与重试，而不是空态", async () => {
+    api.listServicesForConnection.mockRejectedValue(new Error("no permission for namespace public"));
+    render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported /></I18nProvider>);
+    await waitFor(() => expect(screen.getByText("读取服务列表失败")).toBeTruthy());
+    expect(screen.getByText("重试")).toBeTruthy();
+    expect(screen.queryByText("这个命名空间里还没有注册任何服务")).toBeNull();
+  });
+
+  it("选服务 → 拉实例 → 选实例 → 出节点字段", async () => {
+    api.listServicesForConnection.mockResolvedValue({
+      totalCount: 2,
+      names: ["order-service", "gateway-service"],
+      truncated: false,
+    });
+    api.getServiceForConnection.mockResolvedValue(detail());
+
+    render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported /></I18nProvider>);
+    fireEvent.click(await screen.findByText("order-service"));
+
+    await waitFor(() => expect(api.getServiceForConnection).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByText("10.12.8.41:8080"));
+
+    expect(screen.getByText("i1")).toBeTruthy();
+    expect(screen.getByText("BJ-1")).toBeTruthy();
+    expect(screen.getByText("bj-1a")).toBeTruthy();
+    // 拿不到的字段必须有一句明确说明，而不是留空
+    expect(screen.getByText(/「最后一次心跳时间」与客户端版本不在这两个接口里/)).toBeTruthy();
+    // 真实 Nacos 2.x 会带心跳间隔，界面要把它显示出来
+    expect(screen.getByText("5 秒（客户端上报）")).toBeTruthy();
+    expect(screen.getByText(/只读：本页不提供下线、改权重与改元数据/)).toBeTruthy();
+  });
+
+  it("截断时把总数与已加载条数都写出来", async () => {
+    api.listServicesForConnection.mockResolvedValue({
+      totalCount: 1200,
+      names: ["a-service", "b-service"],
+      truncated: true,
+    });
+    render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported /></I18nProvider>);
+    await waitFor(() => expect(screen.getByText(/本次只取到 2 个/)).toBeTruthy());
+  });
+});

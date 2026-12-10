@@ -75,6 +75,9 @@ type GoApp = {
   ConfigCenterListHistory(profile: any, ref: any, page: any): Promise<any>;
   ConfigCenterGetHistoryDetail(profile: any, ref: any, id: string): Promise<any>;
   ConfigCenterTestConnection(profile: any): Promise<void>;
+  ConfigCenterServiceCapability(profile: any): Promise<boolean>;
+  ConfigCenterListServices(profile: any, request: any): Promise<any>;
+  ConfigCenterGetService(profile: any, ref: any, request: any): Promise<any>;
   NacosDetectVersion(baseUrl: string): Promise<string>;
   NacosLogin(baseUrl: string, username: string, password: string, apiVersion: string): Promise<any>;
   NacosNamespaces(baseUrl: string, accessToken: string, apiVersion: string): Promise<any>;
@@ -558,6 +561,13 @@ export const ConfigCenterListHistory = (profile: any, ref: any, page: any) => ca
 export const ConfigCenterGetHistoryDetail = (profile: any, ref: any, id: string) => call("ConfigCenterGetHistoryDetail", profile, ref, id);
 
 export const ConfigCenterTestConnection = (profile: any) => call("ConfigCenterTestConnection", profile);
+
+// 服务发现（只读）：能力探测 + 服务列表 + 服务详情（实例与保护阈值合并一次返回）。
+export const ConfigCenterServiceCapability = (profile: any) => call("ConfigCenterServiceCapability", profile);
+export const ConfigCenterListServices = (profile: any, request: any) =>
+  call("ConfigCenterListServices", profile, request);
+export const ConfigCenterGetService = (profile: any, ref: any, request: any) =>
+  call("ConfigCenterGetService", profile, ref, request);
 
 export const NacosDetectVersion = (baseUrl: string) => call("NacosDetectVersion", baseUrl);
 

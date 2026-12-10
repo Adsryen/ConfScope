@@ -19,6 +19,13 @@ import {
   type ProviderType,
 } from "./configCenter";
 import { translate } from "../locales";
+import {
+  getService as serviceRegistryGetService,
+  listServices as serviceRegistryListServices,
+  serviceCapability as serviceRegistryCapability,
+  type ServiceDetail,
+  type ServicePage,
+} from "./serviceRegistry";
 import type { Connection } from "../store/connections";
 import { connectionSSHConfig } from "../store/sshProfiles";
 import { nacosAuthUsesAccessKey, nacosRequestSignRequested } from "../lib/nacosSigning";
@@ -791,4 +798,47 @@ export async function getHistoryDetail(
 export function formatTime(raw: string): string {
   if (!raw) return "—";
   return formatDateTime(raw);
+}
+
+// ── 服务发现（只读）────────────────────────────────────────────────
+//
+// 这一层只做「把连接变成可用凭据」这件事：token 缓存、隧道重连、版本探测都在
+// withProfile 里，服务发现不需要另写一套。真正的数据整形在 api/serviceRegistry.ts，
+// 那里是纯函数，便于单测。
+//
+// 只暴露读操作：注册中心是别人在跑的生产组件，这个客户端不下线、不改权重。
+
+/** 这个连接有没有服务发现能力（Apollo / Consul / 本地快照都没有）。 */
+export async function serviceCapabilityForConnection(conn: Connection): Promise<boolean> {
+  if (conn.sourceType === "local-snapshot") return false;
+  if ((conn.provider ?? "nacos") !== "nacos") return false;
+  return withProfile(conn, (profile) => serviceRegistryCapability(profile));
+}
+
+/** 读取命名空间下的服务名列表。 */
+export async function listServicesForConnection(
+  conn: Connection,
+  namespace: string,
+  group: string
+): Promise<ServicePage> {
+  return withProfile(conn, (profile) =>
+    serviceRegistryListServices(profile, { namespace, group, pageNo: 1, pageSize: 500 })
+  );
+}
+
+/** 读取服务详情：实例列表 + 保护阈值。 */
+export async function getServiceForConnection(
+  conn: Connection,
+  namespace: string,
+  group: string,
+  serviceName: string,
+  options: { clusters?: string; healthyOnly?: boolean } = {}
+): Promise<ServiceDetail> {
+  return withProfile(conn, (profile) =>
+    serviceRegistryGetService(
+      profile,
+      { provider: profile.provider, connectionId: profile.id, namespace, group, serviceName },
+      { clusters: options.clusters ?? "", healthyOnly: options.healthyOnly ?? false }
+    )
+  );
 }

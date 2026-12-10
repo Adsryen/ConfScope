@@ -217,3 +217,89 @@ type SnapshotManager interface {
 	DeleteSnapshot(id string) error
 	ValidateSnapshot(path string) error
 }
+
+// ── 服务发现（只读） ────────────────────────────────────────────────
+//
+// 与 ConfigProvider 分开是有意的：服务发现和配置不是同一件事，Apollo / Consul /
+// 本地快照根本没有这项能力。合进 ConfigProvider 就等于逼这三个实现写空壳方法，
+// 而「空实现 + 永远返回空列表」正是最容易被误读成「这个命名空间下没有服务」的形态。
+// 所以单独一个接口，配合 ServiceCapability 让前端决定要不要显示入口。
+
+// ServiceRef 指向一个注册中心里的服务。
+type ServiceRef struct {
+	Provider     ProviderType `json:"provider"`
+	ConnectionID string       `json:"connectionId"`
+	Namespace    string       `json:"namespace"`
+	Group        string       `json:"group"`
+	ServiceName  string       `json:"serviceName"`
+}
+
+// ListServicesRequest 服务列表查询。
+type ListServicesRequest struct {
+	Namespace string `json:"namespace"`
+	Group     string `json:"group"`
+	PageNo    int64  `json:"pageNo"`
+	PageSize  int64  `json:"pageSize"`
+}
+
+// ServicePage 服务列表结果。
+//
+// Truncated 为真表示服务端给出的总数大于本次返回的条数（Nacos 1.x 不分页，
+// 只回一个切片窗口）。上层必须把它显示成「已截断」，不能当完整列表用。
+type ServicePage struct {
+	TotalCount int64    `json:"totalCount"`
+	Names      []string `json:"names"`
+	Truncated  bool     `json:"truncated"`
+}
+
+// ListInstancesRequest 实例列表查询条件。
+type ListInstancesRequest struct {
+	Clusters    string `json:"clusters"`
+	HealthyOnly bool   `json:"healthyOnly"`
+}
+
+// ServiceInstance 单个注册实例。
+//
+// 只保留 Nacos naming API 真会返回的字段：心跳时间、心跳间隔、客户端版本、
+// 连接类型都不在里面（它们在服务端内核或 2.x ClientInfo 里）。上层不要补，
+// 补了就是编数据。
+type ServiceInstance struct {
+	InstanceID  string            `json:"instanceId"`
+	IP          string            `json:"ip"`
+	Port        int64             `json:"port"`
+	Weight      float64           `json:"weight"`
+	Healthy     bool              `json:"healthy"`
+	Enabled     bool              `json:"enabled"`
+	Ephemeral   bool              `json:"ephemeral"`
+	ClusterName string            `json:"clusterName"`
+	Metadata    map[string]string `json:"metadata"`
+	// 心跳配置（毫秒）。Nacos 2.x 的 instance/list 会带这三项；1.x 可能没有，此时为 0，
+	// 界面要按「该连接不提供」处理，而不是显示 0 秒。
+	HeartBeatInterval int64 `json:"heartbeatIntervalMs"`
+	HeartBeatTimeout  int64 `json:"heartbeatTimeoutMs"`
+	IPDeleteTimeout   int64 `json:"ipDeleteTimeoutMs"`
+}
+
+// ServiceDetail 一个服务的概要 + 其实例。
+//
+// ProtectThreshold 来自 /v1/ns/service，ReachesProtectionThreshold 来自
+// /v1/ns/instance/list —— 一个是阈值、一个是「是否已触发」，分属两个接口，
+// 合并在这一次调用里返回，避免前端两条链各自失败一半。
+type ServiceDetail struct {
+	Name                       string            `json:"name"`
+	GroupName                  string            `json:"groupName"`
+	Namespace                  string            `json:"namespace"`
+	ProtectThreshold           float64           `json:"protectThreshold"`
+	Ephemeral                  bool              `json:"ephemeral"`
+	ReachesProtectionThreshold bool              `json:"reachesProtectionThreshold"`
+	SnapshotTime               int64             `json:"snapshotTime"`
+	InstanceCount              int               `json:"instanceCount"`
+	HealthyCount               int               `json:"healthyCount"`
+	Instances                  []ServiceInstance `json:"instances"`
+}
+
+// ServiceRegistry 只读的服务发现能力。
+type ServiceRegistry interface {
+	ListServices(profile ConnectionProfile, req ListServicesRequest) (ServicePage, error)
+	GetService(profile ConnectionProfile, ref ServiceRef, req ListInstancesRequest) (ServiceDetail, error)
+}

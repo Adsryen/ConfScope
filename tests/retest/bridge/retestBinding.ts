@@ -3,6 +3,8 @@
 // 使整条前端 UI 链路（浏览/对比/搜索/编辑/ApplyPlan/历史）真实打到 Docker Nacos。
 import { loadRetestState, type RetestNacosEndpoint } from "../state";
 
+const RETEST_SERVICES = ["retest-order", "retest-gateway"] as const;
+
 interface NacosEndpoint {
   baseUrl: string;
   namespace: string;
@@ -2265,6 +2267,59 @@ export function createRetestInvoke(): RetestInvoke {
       case "RetestRevisionsSnapshot":
         // 只给复测断言用（前端不调它）：读桥内替身攒到的版本条数与各结局计数。
         return retestRevisionsSnapshot();
+      // 服务发现（只读）。复测容器里没有注册中心数据，这里给一组固定替身：
+      // 目的是让「服务」页签在桥环境下能渲染、能点，而不是白屏或永远空列表。
+      // 真实 Nacos 的字段口径由 internal/nacos 的单测覆盖，这里只保证形状一致。
+      case "ConfigCenterServiceCapability": {
+        const profile = args[0] as Record<string, unknown>;
+        return String(profile?.provider ?? "nacos") === "nacos";
+      }
+      case "ConfigCenterListServices": {
+        return {
+          totalCount: RETEST_SERVICES.length,
+          names: [...RETEST_SERVICES],
+          truncated: false,
+        };
+      }
+      case "ConfigCenterGetService": {
+        const ref = args[1] as Record<string, unknown>;
+        const serviceName = String(ref?.serviceName ?? RETEST_SERVICES[0]);
+        return {
+          name: serviceName,
+          groupName: String(ref?.group ?? "DEFAULT_GROUP"),
+          namespace: String(ref?.namespace ?? ""),
+          protectThreshold: 0.6,
+          ephemeral: true,
+          reachesProtectionThreshold: false,
+          snapshotTime: Date.now(),
+          instanceCount: 2,
+          healthyCount: 1,
+          instances: [
+            {
+              instanceId: `10.0.0.1#8080#DEFAULT_GROUP@@${serviceName}`,
+              ip: "10.0.0.1",
+              port: 8080,
+              weight: 1,
+              healthy: true,
+              enabled: true,
+              ephemeral: true,
+              clusterName: "DEFAULT",
+              metadata: { zone: "retest" },
+            },
+            {
+              instanceId: `10.0.0.2#8080#DEFAULT_GROUP@@${serviceName}`,
+              ip: "10.0.0.2",
+              port: 8080,
+              weight: 1,
+              healthy: false,
+              enabled: true,
+              ephemeral: true,
+              clusterName: "DEFAULT",
+              metadata: {},
+            },
+          ],
+        };
+      }
       default:
         throw new Error(`retest bridge: 未实现绑定 ${method}`);
     }

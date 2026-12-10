@@ -10318,6 +10318,11 @@ button.diff-workflow-step-btn:hover {
 .modal-body,
 .about-content,
 
+/* 服务注册三列：服务名与实例摘要都带省略号，必须能选中复制 */
+.svc-row-name,
+.svc-row-meta,
+.svc-field-value,
+
 /* 配置浏览与连接树：条目摘要、目标范围、元数据值、三层节点名 */
 .browser-item-summary,
 .browser-target-scope,
@@ -10523,4 +10528,145 @@ button.diff-workflow-step-btn:hover {
   overscroll-behavior: contain;
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* ── 服务注册（只读）：服务 → 实例 → 节点 三列联动 ─────────────────────
+   列宽按设计稿：服务 300 / 实例 380 / 详情自适应（1280 下约 414）。
+   三列都是同一条浏览路径上的层级，所以不给 gap、只用 1px 竖线分隔——
+   用卡片会把「往下钻」画成三个并列的东西。 */
+.svc-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-top: 1px solid var(--border);
+}
+.svc-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.svc-col-services {
+  width: 300px;
+  flex-shrink: 0;
+  background: var(--bg2);
+  border-right: 1px solid var(--border);
+}
+.svc-col-instances {
+  width: 380px;
+  flex-shrink: 0;
+  background: var(--bg2);
+  border-right: 1px solid var(--border);
+}
+.svc-col-detail { flex: 1; min-width: 0; background: var(--bg); }
+.svc-col-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.svc-count { margin-left: auto; font-weight: 400; font-size: 11px; color: var(--text-dim); }
+.svc-toggle { display: inline-flex; align-items: center; gap: 5px; font-weight: 400; font-size: 11px; }
+.svc-search { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.svc-search .search-input { flex: 1; }
+.svc-list { flex: 1; min-height: 0; overflow-y: auto; }
+.svc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.svc-row:hover { background: var(--bg-hover); }
+.svc-row.active { background: var(--bg-active); color: var(--text-hi); }
+.svc-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.svc-row-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-row-meta { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.svc-dot.ok { background: var(--green); }
+.svc-dot.bad { background: var(--red); }
+.svc-state { font-size: 11px; color: var(--green); flex-shrink: 0; }
+.svc-state.bad { color: var(--red-text); }
+.svc-hint { display: block; margin-top: 6px; font-size: 11px; color: var(--text-dim); }
+.svc-error {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(244, 71, 71, 0.35);
+  border-radius: 6px;
+  background: rgba(244, 71, 71, 0.08);
+  font-size: 12px;
+}
+.svc-error-detail { font-size: 11px; color: var(--red-text); word-break: break-word; }
+.svc-detail { padding: 12px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.svc-detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.svc-detail-title { font-size: 14px; font-weight: 600; color: var(--text-hi); }
+.svc-badge {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.svc-badge.ok { color: var(--green); border-color: rgba(78, 201, 176, 0.45); background: rgba(78, 201, 176, 0.12); }
+.svc-badge.bad { color: var(--red-text); border-color: rgba(244, 71, 71, 0.45); background: rgba(244, 71, 71, 0.12); }
+.svc-badge.warn { color: var(--amber-h); border-color: rgba(215, 186, 125, 0.45); background: rgba(215, 186, 125, 0.12); }
+.svc-fields { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.svc-field { display: flex; gap: 12px; align-items: baseline; }
+.svc-field-label { min-width: 96px; font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
+.svc-field-value { margin: 0; min-width: 0; font-size: 11px; color: var(--text); word-break: break-all; }
+.svc-field-hint { margin-left: 8px; font-size: 11px; color: var(--text-dim); }
+.svc-section { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.svc-section-title { font-size: 11px; font-weight: 600; color: var(--text-hi); }
+.svc-summary { display: flex; flex-direction: row; gap: 24px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--border); }
+.svc-note { margin: 0; font-size: 11px; color: var(--text-dim); }
+.svc-open-config { align-self: flex-start; }
+.svc-pane-unsupported { align-items: center; justify-content: center; }
+
+/* 浏览页顶部的「配置 / 服务」页签：与详情页签同族（.tab-btn），
+   但贴在页头之下、横跨整幅，所以单独给一层 container 放分隔线。 */
+.browse-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 22px 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg2);
+  flex-shrink: 0;
+}
+.browse-tab {
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+.browse-tab:hover { background: var(--bg-hover); color: var(--text); }
+.browse-tab.active {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text-hi);
+}
+
+/* 三列里两个滚动面是纯展示容器：Tab 必须能停进去，方向键/PageDown 才滚得到底。 */
+.svc-list:focus-visible,
+.svc-detail:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: -2px;
 }

@@ -29,6 +29,13 @@ var appVersion = "dev"
 var errUnsupportedProvider = errors.New("unsupported config center provider")
 var errDirectWriteRequiresApplyPlan = errors.New("直接配置写入已禁用，请先生成并执行 ApplyPlan")
 
+// errServiceRegistryUnsupported 表示该连接类型没有服务发现能力。
+//
+// 必须是一条独立的错误，不能退化成「返回空列表」——空列表在界面上等于
+// 「这个命名空间下没有注册任何服务」，与「这个来源根本不提供这项能力」
+// 是两件事，混在一起用户会去查应用为什么没注册。
+var errServiceRegistryUnsupported = errors.New("该连接类型不支持服务发现（仅 Nacos 连接提供）")
+
 type AppInfo struct {
 	Name          string               `json:"name"`
 	Version       string               `json:"version"`
@@ -96,6 +103,45 @@ func (a *App) providerFor(providerType provider.ProviderType) (provider.ConfigPr
 		return nil, fmt.Errorf("%w: %s", errUnsupportedProvider, providerType)
 	}
 	return p, nil
+}
+
+// serviceRegistryFor 取出服务发现实现；不支持时返回明确错误。
+func (a *App) serviceRegistryFor(providerType provider.ProviderType) (provider.ServiceRegistry, error) {
+	p, err := a.providerFor(providerType)
+	if err != nil {
+		return nil, err
+	}
+	registry, ok := p.(provider.ServiceRegistry)
+	if !ok || registry == nil {
+		return nil, errServiceRegistryUnsupported
+	}
+	return registry, nil
+}
+
+// ConfigCenterServiceCapability 告诉前端这个连接有没有「服务」页签。
+//
+// 返回 false 时前端隐藏入口，而不是显示一个永远空的列表。
+func (a *App) ConfigCenterServiceCapability(profile provider.ConnectionProfile) bool {
+	_, err := a.serviceRegistryFor(profile.Provider)
+	return err == nil
+}
+
+// ConfigCenterListServices 读取命名空间下的服务名列表。
+func (a *App) ConfigCenterListServices(profile provider.ConnectionProfile, req provider.ListServicesRequest) (provider.ServicePage, error) {
+	registry, err := a.serviceRegistryFor(profile.Provider)
+	if err != nil {
+		return provider.ServicePage{}, err
+	}
+	return registry.ListServices(profile, req)
+}
+
+// ConfigCenterGetService 读取服务概要 + 实例列表（一次调用合并两个接口）。
+func (a *App) ConfigCenterGetService(profile provider.ConnectionProfile, ref provider.ServiceRef, req provider.ListInstancesRequest) (provider.ServiceDetail, error) {
+	registry, err := a.serviceRegistryFor(profile.Provider)
+	if err != nil {
+		return provider.ServiceDetail{}, err
+	}
+	return registry.GetService(profile, ref, req)
 }
 
 func (a *App) ConfigCenterListNamespaces(profile provider.ConnectionProfile) ([]provider.Namespace, error) {

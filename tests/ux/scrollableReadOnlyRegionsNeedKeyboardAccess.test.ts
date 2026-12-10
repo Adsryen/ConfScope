@@ -109,6 +109,10 @@ const NON_PRE_REGISTRY: Record<string, { accessible: number; total: number }> = 
   "src/components/About.tsx|update-release-notes": { accessible: 1, total: 1 },
   // 左右两栏只有右栏是纯展示（左栏每行带 checkbox，Tab 本来就到得了）
   "src/components/DiffView.tsx|match-side-scroll": { accessible: 1, total: 2 },
+  // 服务注册三列：两个列表（服务 / 实例）与右列详情都是纯展示滚动面，
+  // 每处都挂 tabIndex={0} + role + aria-label，焦点环见 styles.css 的 :focus-visible。
+  "src/components/ServiceRegistryPane.tsx|svc-list": { accessible: 2, total: 2 },
+  "src/components/ServiceRegistryPane.tsx|svc-detail": { accessible: 1, total: 1 },
   // 对比正文：轮48 接查找条时顺手登记（面板唯一滚动容器，Tab 要能停进去滚到底）
   "src/components/DiffPanel.tsx|diff-body": { accessible: 1, total: 1 },
   // 单列差异正文：轮49 接查找条时从遗留名单提上来（关栏要把焦点还给这一层，

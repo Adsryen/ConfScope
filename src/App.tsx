@@ -7,9 +7,11 @@ import {
   loadConnections,
 } from "./store/connections";
 import { listNamespaces, Namespace } from "./api/nacos";
+import { serviceCapabilityForConnection } from "./api/nacos";
 import { useTranslation } from "./i18n";
 import ConnectionManager from "./components/ConnectionManager";
 import ConfigBrowser from "./components/ConfigBrowser";
+import { ServiceRegistryPane } from "./components/ServiceRegistryPane";
 import CopyButton from "./components/CopyButton";
 import DiffView from "./components/DiffView";
 import About from "./components/About";
@@ -206,6 +208,10 @@ export default function App() {
   // 「本会话中途点进对比页」也点亮它，退化成轮45 刚清掉的那种回声室（每次挂载白比一轮）。
   const [autoCompareOnRestore] = useState(() => initialMode === "diff");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(!!ui0.sidebarCollapsed);
+  // 浏览页的内容类型：配置 / 服务。两者共用同一条作用域（项目/环境/来源/命名空间），
+  // 所以放在同一页里切，而不是各开一页各存一份作用域状态。
+  const [browseTab, setBrowseTab] = useState<"configs" | "services">("configs");
+  const [serviceSupported, setServiceSupported] = useState(false);
   // 轮47 R47-01：回落唯一允许的数据源——React 自己记住的「最后一个有效来源」的作用域，
   // 初值取挂载快照。删除当前来源的那一帧 activeConn 已经是 null，下面的刷新 effect 不覆盖它，
   // 于是 ref 里留下的正是刚被删那条的项目/环境 ⇒ 回落在同环境里找兄弟，而不是跳到列表第 0 条。
@@ -294,6 +300,31 @@ export default function App() {
       message: t(restored ? "app.dataFileRestored" : "app.dataFileImported", { count: notice.connections }),
     });
   }, [t]);
+
+  // 能力探测：只有 Nacos 才有「服务」页签。探测失败按没有处理——宁可少一个入口，
+  // 也不要让用户点进去撞一屏「不支持」。
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeConn) {
+      setServiceSupported(false);
+      setBrowseTab("configs");
+      return () => {
+        cancelled = true;
+      };
+    }
+    void serviceCapabilityForConnection(activeConn)
+      .then((supported) => {
+        if (cancelled) return;
+        setServiceSupported(supported);
+        if (!supported) setBrowseTab("configs");
+      })
+      .catch(() => {
+        if (!cancelled) setServiceSupported(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeConn]);
 
   // 记住上次的连接、浏览筛选与模式。
   useEffect(() => {
@@ -649,6 +680,28 @@ export default function App() {
           </div>
         </div>
       </div>
+      {activeConn && serviceSupported ? (
+        <div className="browse-tabs" role="tablist" aria-label={t("serviceRegistry.tabAria")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={browseTab === "configs"}
+            className={`browse-tab${browseTab === "configs" ? " active" : ""}`}
+            onClick={() => setBrowseTab("configs")}
+          >
+            {t("serviceRegistry.tabConfigs")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={browseTab === "services"}
+            className={`browse-tab${browseTab === "services" ? " active" : ""}`}
+            onClick={() => setBrowseTab("services")}
+          >
+            {t("serviceRegistry.tab")}
+          </button>
+        </div>
+      ) : null}
       {!activeConn ? (
         <div className="pad-msg big">{t("app.selectConnection")}</div>
       ) : nsError ? (
@@ -665,6 +718,14 @@ export default function App() {
             <CopyButton text={nsError} label={t("diff.copyError")} />
           </div>
         </div>
+      ) : browseTab === "services" ? (
+        <ServiceRegistryPane
+          key={`${activeConnId}:${tenant}:services`}
+          conn={activeConn}
+          namespace={tenant}
+          group={activeConn.defaultGroup || "DEFAULT_GROUP"}
+          supported={serviceSupported}
+        />
       ) : (
         <ConfigBrowser
           key={`${activeConnId}:${tenant}`}

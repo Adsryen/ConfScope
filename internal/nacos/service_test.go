@@ -1,0 +1,139 @@
+package nacos
+
+import (
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+// newServiceTestServer 起一个只服务 127.0.0.1 的测试服务。
+// 与 client_test.go 的 newIPv4Server 同义，单独一份是为了不动既有文件。
+func newServiceTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	server := httptest.NewUnstartedServer(handler)
+	server.Listener.Close()
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestListServicesParsesDoms(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/ns/service/list" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		q := r.URL.Query()
+		if q.Get("namespaceId") != "public" || q.Get("groupName") != "DEFAULT_GROUP" {
+			t.Fatalf("unexpected query: %s", r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"count":3,"doms":["order-service","gateway-service","billing-service"]}`))
+	})
+
+	page, err := NewClient().ListServices(server.URL, "", "v1", "public", "DEFAULT_GROUP", 1, 200)
+	if err != nil {
+		t.Fatalf("ListServices: %v", err)
+	}
+	if page.Count != 3 || len(page.Names) != 3 {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+	if page.Names[0] != "order-service" {
+		t.Fatalf("unexpected first name: %q", page.Names[0])
+	}
+}
+
+// v2 把内容包进 data 里；同一个解析口径要能吃下。
+func TestListServicesUnwrapsV2Envelope(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"count":1,"services":["only-service"]}}`))
+	})
+
+	page, err := NewClient().ListServices(server.URL, "", "v1", "", "", 1, 200)
+	if err != nil {
+		t.Fatalf("ListServices: %v", err)
+	}
+	if page.Count != 1 || len(page.Names) != 1 || page.Names[0] != "only-service" {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+}
+
+func TestListInstancesParsesHosts(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/ns/instance/list" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		if r.URL.Query().Get("serviceName") != "order-service" {
+			t.Fatalf("unexpected query: %s", r.URL.RawQuery)
+		}
+		// weight 用字符串、port 用数字：真实响应里两种都出现过，解析必须都吃得下。
+		_, _ = w.Write([]byte(`{
+			"name":"order-service","groupName":"DEFAULT_GROUP","clusters":"DEFAULT",
+			"reachProtectionThreshold":true,"lastRefTime":1765286047000,"checksum":"abc",
+			"hosts":[{
+				"instanceId":"10.12.8.41#8080#DEFAULT#DEFAULT_GROUP@@order-service",
+				"ip":"10.12.8.41","port":8080,"weight":"2.0",
+				"healthy":true,"enabled":true,"ephemeral":true,
+				"clusterName":"BJ-1","serviceName":"order-service",
+				"metadata":{"zone":"bj-1a","version":"1.12.0"}
+			}]
+		}`))
+	})
+
+	info, err := NewClient().ListInstances(server.URL, "", "v1", "public", "DEFAULT_GROUP", "order-service", "", false)
+	if err != nil {
+		t.Fatalf("ListInstances: %v", err)
+	}
+	if info.Name != "order-service" || len(info.Hosts) != 1 {
+		t.Fatalf("unexpected info: %+v", info)
+	}
+	if !info.ReachesProtectionThreshold {
+		t.Fatalf("reachProtectionThreshold 丢失")
+	}
+	host := info.Hosts[0]
+	if host.IP != "10.12.8.41" || host.Port != 8080 || host.Weight != 2.0 {
+		t.Fatalf("unexpected host: %+v", host)
+	}
+	if !host.Healthy || !host.Enabled || !host.Ephemeral {
+		t.Fatalf("实例三态丢失: %+v", host)
+	}
+	if host.Metadata["zone"] != "bj-1a" || host.Metadata["version"] != "1.12.0" {
+		t.Fatalf("metadata 丢失: %+v", host.Metadata)
+	}
+}
+
+func TestGetServiceReadsProtectThreshold(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/ns/service" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"namespaceId":"public","groupName":"DEFAULT_GROUP","name":"order-service","ephemeral":true,"protectThreshold":0.6}`))
+	})
+
+	summary, err := NewClient().GetService(server.URL, "", "v1", "public", "DEFAULT_GROUP", "order-service")
+	if err != nil {
+		t.Fatalf("GetService: %v", err)
+	}
+	if summary.Name != "order-service" || !summary.Ephemeral {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+	if summary.ProtectThreshold != 0.6 {
+		t.Fatalf("protectThreshold = %v, want 0.6", summary.ProtectThreshold)
+	}
+}
+
+// 403 要当错误抛出去，不能回落成空列表——那会被界面读成「没有服务」。
+func TestListInstancesSurfacesHTTPError(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"no permission for namespace public"}`))
+	})
+
+	if _, err := NewClient().ListInstances(server.URL, "", "v1", "public", "DEFAULT_GROUP", "order-service", "", false); err == nil {
+		t.Fatal("403 必须返回错误，不能是空结果")
+	}
+}

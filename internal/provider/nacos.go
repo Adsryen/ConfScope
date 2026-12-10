@@ -253,3 +253,117 @@ func normalizeRef(profile ConnectionProfile, ref ConfigRef) ConfigRef {
 	}
 	return ref
 }
+
+// ── 服务发现（只读） ──────────────────────────────────────────────
+
+// ListServices 读取命名空间下的服务名列表。
+func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServicesRequest) (ServicePage, error) {
+	client := p.clientFor(profile)
+	namespace := normalizeMSERequestNamespace(profile, req.Namespace)
+	group := normalizeMSERequestGroup(profile, req.Group)
+	pageNo, pageSize := req.PageNo, req.PageSize
+	if pageNo <= 0 {
+		pageNo = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 200
+	}
+	page, err := client.ListServices(
+		profile.BaseURL,
+		profile.AccessToken,
+		profile.APIVersion,
+		namespace,
+		group,
+		pageNo,
+		pageSize,
+	)
+	if err != nil {
+		return ServicePage{}, err
+	}
+	return ServicePage{
+		TotalCount: page.Count,
+		Names:      page.Names,
+		Truncated:  page.Count > int64(len(page.Names)),
+	}, nil
+}
+
+// GetService 读取服务概要并合并实例列表。
+//
+// 两次请求合并进一个方法：UI 上一屏同时要「保护阈值」和「实例表」，
+// 拆成两个绑定就会各自失败、各自重试，最后拼出一个半真半假的页面。
+// 服务概要拿不到（老版本或权限不足）不致命——实例仍然要显示，只是阈值留空。
+func (p *NacosProvider) GetService(profile ConnectionProfile, ref ServiceRef, req ListInstancesRequest) (ServiceDetail, error) {
+	client := p.clientFor(profile)
+	namespace := normalizeMSERequestNamespace(profile, ref.Namespace)
+	group := normalizeMSERequestGroup(profile, ref.Group)
+
+	info, err := client.ListInstances(
+		profile.BaseURL,
+		profile.AccessToken,
+		profile.APIVersion,
+		namespace,
+		group,
+		ref.ServiceName,
+		req.Clusters,
+		req.HealthyOnly,
+	)
+	if err != nil {
+		return ServiceDetail{}, err
+	}
+
+	detail := ServiceDetail{
+		Name:                       info.Name,
+		GroupName:                  info.GroupName,
+		Namespace:                  namespace,
+		ReachesProtectionThreshold: info.ReachesProtectionThreshold,
+		SnapshotTime:               info.LastRefTime,
+	}
+	if detail.Name == "" {
+		detail.Name = ref.ServiceName
+	}
+	if detail.GroupName == "" {
+		detail.GroupName = group
+	}
+
+	for _, item := range info.Hosts {
+		instance := ServiceInstance{
+			InstanceID:        item.InstanceID,
+			IP:                item.IP,
+			Port:              item.Port,
+			Weight:            item.Weight,
+			Healthy:           item.Healthy,
+			Enabled:           item.Enabled,
+			Ephemeral:         item.Ephemeral,
+			ClusterName:       item.ClusterName,
+			Metadata:          item.Metadata,
+			HeartBeatInterval: item.HeartBeatInterval,
+			HeartBeatTimeout:  item.HeartBeatTimeout,
+			IPDeleteTimeout:   item.IPDeleteTimeout,
+		}
+		detail.Instances = append(detail.Instances, instance)
+		detail.InstanceCount++
+		if item.Healthy {
+			detail.HealthyCount++
+		}
+	}
+
+	// 保护阈值单独取；取不到就当「未知」，不阻断实例展示。
+	if summary, sumErr := client.GetService(
+		profile.BaseURL,
+		profile.AccessToken,
+		profile.APIVersion,
+		namespace,
+		group,
+		ref.ServiceName,
+	); sumErr == nil {
+		detail.ProtectThreshold = summary.ProtectThreshold
+		detail.Ephemeral = summary.Ephemeral
+		if summary.Name != "" {
+			detail.Name = summary.Name
+		}
+		if summary.GroupName != "" {
+			detail.GroupName = summary.GroupName
+		}
+	}
+	return detail, nil
+}
