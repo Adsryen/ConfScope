@@ -98,21 +98,30 @@ func shouldRetryWithNacosContext(baseURL, path string, statusCode int) bool {
 }
 
 func (c *Client) getText(baseURL, path string, query url.Values, accessToken string, version apiVersion) (string, error) {
+	text, err, _ := c.getTextStatus(baseURL, path, query, accessToken, version)
+	return text, err
+}
+
+// getTextStatus 与 getText 相同，但把最后一次 HTTP 状态码也带出来。
+// 服务发现在 Nacos 3 里要按状态码区分「路径不存在」与「没权限」，单靠错误文案判不出来。
+func (c *Client) getTextStatus(baseURL, path string, query url.Values, accessToken string, version apiVersion) (string, error, int) {
 	var lastErr error
+	lastStatus := 0
 	for retry := 0; retry < maxRetries; retry++ {
 		if retry > 0 {
 			time.Sleep(retryBackoff(retry - 1))
 		}
 		text, httpErr, statusCode := c.getTextOnce(baseURL, path, query, accessToken, version)
 		if httpErr == nil {
-			return text, nil
+			return text, nil, statusCode
 		}
+		lastStatus = statusCode
 		if !isRetryable(httpErr, statusCode) {
-			return "", httpErr
+			return "", httpErr, statusCode
 		}
 		lastErr = httpErr
 	}
-	return "", fmt.Errorf("请求失败（已重试 %d 次）: %w", maxRetries, lastErr)
+	return "", fmt.Errorf("请求失败（已重试 %d 次）: %w", maxRetries, lastErr), lastStatus
 }
 
 // getTextOnce 执行单次 GET 请求（含 context-path 404 回退重试）。
@@ -157,28 +166,36 @@ func (c *Client) getTextOnce(baseURL, path string, query url.Values, accessToken
 }
 
 func (c *Client) getJSON(baseURL, path string, query url.Values, accessToken string, version apiVersion) (any, error) {
-	text, err := c.getText(baseURL, path, query, accessToken, version)
+	v, _, err := c.getJSONStatus(baseURL, path, query, accessToken, version)
+	return v, err
+}
+
+// getJSONStatus 与 getJSON 相同，但把 HTTP 状态码一并返回。
+// 服务发现需要它：Nacos 3 里同一能力分散在 admin / client / console 三套路径下，
+// 命中与否只能看状态码（404/501＝这条路径不存在，403＝存在但没权限），不能靠错误文案猜。
+func (c *Client) getJSONStatus(baseURL, path string, query url.Values, accessToken string, version apiVersion) (any, int, error) {
+	text, err, status := c.getTextStatus(baseURL, path, query, accessToken, version)
 	if err != nil {
-		return nil, err
+		return nil, status, err
 	}
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return nil, fmt.Errorf("解析响应 JSON 失败: %w —— %s", err, truncate(text))
+		return nil, 200, fmt.Errorf("解析响应 JSON 失败: %w —— %s", err, truncate(text))
 	}
 	if version == apiV3 {
 		obj := asObject(v)
 		if obj != nil {
 			if _, ok := obj["code"]; ok {
 				if i(obj, "code") != 0 {
-					return nil, fmt.Errorf("Nacos 返回 code=%d: %s", i(obj, "code"), s(obj, "message"))
+					return nil, status, fmt.Errorf("Nacos 返回 code=%d: %s", i(obj, "code"), s(obj, "message"))
 				}
-				return obj["data"], nil
+				return obj["data"], 200, nil
 			}
 		}
 	}
-	return v, nil
+	return v, status, nil
 }
 
 func (c *Client) sendForm(method, baseURL, path string, query url.Values, form url.Values, accessToken string, version apiVersion) (string, error) {

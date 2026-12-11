@@ -21,16 +21,20 @@ import (
 //	CONFSCOPE_NACOS_IT=http://127.0.0.1:18848/nacos go test ./internal/nacos -run Live -v
 //
 // 它只读写自己注册的那两个临时实例（结束即注销），不碰任何既有服务。
-func liveBase(t *testing.T) string {
+func liveBase(t *testing.T) (string, string) {
 	t.Helper()
 	base := os.Getenv("CONFSCOPE_NACOS_IT")
 	if base == "" {
 		t.Skip("未设置 CONFSCOPE_NACOS_IT，跳过真实 Nacos 契约测试")
 	}
-	return base
+	version := os.Getenv("CONFSCOPE_NACOS_IT_VERSION")
+	if version == "" {
+		version = "v1"
+	}
+	return base, version
 }
 
-func registerInstance(t *testing.T, base, service, ip string, port int64, weight string, meta string) {
+func registerInstance(t *testing.T, base, version, service, ip string, port int64, weight string, meta string) {
 	t.Helper()
 	form := url.Values{}
 	form.Set("serviceName", service)
@@ -43,7 +47,12 @@ func registerInstance(t *testing.T, base, service, ip string, port int64, weight
 	if meta != "" {
 		form.Set("metadata", meta)
 	}
-	resp, err := http.PostForm(base+"/v1/ns/instance", form)
+	path := "/v1/ns/instance"
+	if version == "v3" {
+		// Nacos 3 的 v1 naming 已下线，实例注册走 /v3/client/ns/instance（form 编码）
+		path = "/v3/client/ns/instance"
+	}
+	resp, err := http.PostForm(base+path, form)
 	if err != nil {
 		t.Fatalf("注册实例失败: %v", err)
 	}
@@ -62,10 +71,6 @@ func deregisterInstance(t *testing.T, base, service, ip string, port int64) {
 	form.Set("clusterName", "BJ-1")
 	form.Set("namespaceId", "public")
 	form.Set("ephemeral", "true")
-	resp, err := http.PostForm(base+"/v1/ns/instance", form)
-	if err == nil && resp != nil {
-		resp.Body.Close()
-	}
 	if del, err := http.NewRequest(http.MethodDelete, base+"/v1/ns/instance?"+form.Encode(), nil); err == nil {
 		if r, err := http.DefaultClient.Do(del); err == nil && r != nil {
 			r.Body.Close()
@@ -74,18 +79,18 @@ func deregisterInstance(t *testing.T, base, service, ip string, port int64) {
 }
 
 func TestLiveServiceRegistryContract(t *testing.T) {
-	base := liveBase(t)
+	base, version := liveBase(t)
 	client := NewClient()
 	const service = "confscope-it-service"
 
-	registerInstance(t, base, service, "10.99.0.1", 8080, "2", `{"zone":"it-a"}`)
-	registerInstance(t, base, service, "10.99.0.2", 8080, "1", "")
+	registerInstance(t, base, version, service, "10.99.0.1", 8080, "2", `{"zone":"it-a"}`)
+	registerInstance(t, base, version, service, "10.99.0.2", 8080, "1", "")
 	t.Cleanup(func() {
 		deregisterInstance(t, base, service, "10.99.0.1", 8080)
 		deregisterInstance(t, base, service, "10.99.0.2", 8080)
 	})
 
-	page, err := client.ListServices(base, "", "v1", "public", "", 1, 50)
+	page, err := client.ListServices(base, "", version, "public", "", 1, 50)
 	if err != nil {
 		t.Fatalf("ListServices: %v", err)
 	}
@@ -102,7 +107,7 @@ func TestLiveServiceRegistryContract(t *testing.T) {
 		t.Fatalf("服务列表里找不到刚注册的 %s: %v", service, page.Names)
 	}
 
-	info, err := client.ListInstances(base, "", "v1", "public", "", service, "", false)
+	info, err := client.ListInstances(base, "", version, "public", "", service, "", false)
 	if err != nil {
 		t.Fatalf("ListInstances: %v", err)
 	}
@@ -142,7 +147,7 @@ func TestLiveServiceRegistryContract(t *testing.T) {
 		t.Fatalf("hosts[].serviceName 未去组前缀: %q", heavy.ServiceName)
 	}
 
-	summary, err := client.GetService(base, "", "v1", "public", "", service)
+	summary, err := client.GetService(base, "", version, "public", "", service)
 	if err != nil {
 		t.Fatalf("GetService: %v", err)
 	}

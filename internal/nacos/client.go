@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 )
 
@@ -25,6 +26,10 @@ type Client struct {
 	// 签名是强制项，凭据不完整时报错而不是匿名发出。
 	mseAuthRequired bool
 	clock           func() time.Time
+	// servicePaths 缓存「服务发现的哪个候选路径在这个实例上可用」。
+	// Nacos 2.x 与 3.x 把 naming 拆到了不同前缀（3.x 还分 admin/client/console），
+	// 每次请求都试一遍候选会多几次 404；命中一次记住即可。
+	servicePaths sync.Map
 }
 
 // NewClient 创建 Nacos HTTP 客户端。

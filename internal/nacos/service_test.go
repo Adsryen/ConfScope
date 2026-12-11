@@ -181,3 +181,91 @@ func TestListInstancesParsesHeartbeatConfig(t *testing.T) {
 		t.Fatalf("心跳配置未解析: %+v", host)
 	}
 }
+
+// Nacos 3 把 naming 的 v1 接口下线了（实测 3.3.1：/v1/ns/service/list → 501）。
+// 这条用例模拟「v1 返回 501、v3 可用」，钉住按版本换路径 + 命中缓存的行为。
+func TestServicePathsFallBackToV3(t *testing.T) {
+	hits := map[string]int{}
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		switch r.URL.Path {
+		case "/v1/ns/service/list":
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"status":501,"error":"Not Implemented"}`))
+		case "/v3/console/ns/service/list":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"count":1,"services":["order-service"]},"message":"success"}`))
+		default:
+			t.Fatalf("未预期的路径: %s", r.URL.Path)
+		}
+	})
+
+	client := NewClient()
+	page, err := client.ListServices(server.URL, "", "v3", "public", "DEFAULT_GROUP", 1, 50)
+	if err != nil {
+		t.Fatalf("ListServices(v3): %v", err)
+	}
+	if len(page.Names) != 1 || page.Names[0] != "order-service" {
+		t.Fatalf("v3 服务列表解析失败: %+v", page)
+	}
+	// 第二次应走缓存，不再打 v1
+	before := hits["/v1/ns/service/list"]
+	if _, err := client.ListServices(server.URL, "", "v3", "public", "DEFAULT_GROUP", 1, 50); err != nil {
+		t.Fatalf("第二次 ListServices: %v", err)
+	}
+	if hits["/v1/ns/service/list"] != before {
+		t.Fatalf("命中 v3 后仍在重试 v1：hits=%v", hits)
+	}
+}
+
+// v3 的实例列表 data 直接是数组，不是 ServiceInfo 对象。
+func TestListInstancesAcceptsV3ArrayShape(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v3/client/ns/instance/list" {
+			t.Fatalf("未预期路径: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":[
+			{"ip":"10.1.1.1","port":8080,"weight":2.0,"healthy":true,"enabled":true,"ephemeral":true,
+			 "clusterName":"DEFAULT","serviceName":"DEFAULT_GROUP@@it-svc","metadata":{},
+			 "instanceHeartBeatInterval":5000}
+		],"message":"success"}`))
+	})
+
+	info, err := NewClient().ListInstances(server.URL, "", "v3", "public", "DEFAULT_GROUP", "it-svc", "", false)
+	if err != nil {
+		t.Fatalf("ListInstances(v3): %v", err)
+	}
+	if len(info.Hosts) != 1 {
+		t.Fatalf("v3 实例数组未解析: %+v", info)
+	}
+	host := info.Hosts[0]
+	if host.IP != "10.1.1.1" || host.Weight != 2 || !host.Healthy || host.HeartBeatInterval != 5000 {
+		t.Fatalf("v3 实例字段不对: %+v", host)
+	}
+	if info.Name != "it-svc" {
+		t.Fatalf("服务名应从入参回填且不带组前缀: %q", info.Name)
+	}
+}
+
+// 混血部署：配置仍能走 v1，naming 的 v1 已经下线（真实工单：500 "No static resource v1/ns/service/list"）。
+// 这条用例钉住「v1 声明也要能回退到 v3 路径」。
+func TestServicePathsFallBackForV1DeclaredConnection(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/ns/service/list":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"status":500,"error":"Internal Server Error","message":"No static resource v1/ns/service/list.","path":"/v1/ns/service/list"}`))
+		case "/v3/console/ns/service/list":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"count":1,"services":["order-service"]},"message":"success"}`))
+		default:
+			t.Fatalf("未预期路径: %s", r.URL.Path)
+		}
+	})
+
+	page, err := NewClient().ListServices(server.URL, "", "v1", "public", "DEFAULT_GROUP", 1, 50)
+	if err != nil {
+		t.Fatalf("v1 声明连接应回退到 v3：%v", err)
+	}
+	if len(page.Names) != 1 || page.Names[0] != "order-service" {
+		t.Fatalf("回退后的服务列表解析失败: %+v", page)
+	}
+}

@@ -2,6 +2,8 @@ package nacos
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -21,6 +23,128 @@ import (
 //   - 心跳时间、心跳间隔、客户端版本、连接类型都不在这两个接口里，服务端内核才有。
 //     所以上层不能展示这些字段，也不能用 lastRefTime 冒充「最后心跳」——它是
 //     ServiceInfo 快照的刷新时间，粒度是整个服务而不是单个实例。
+
+// 服务发现在不同代 Nacos 上换了路径与回参形状，这里集中处理。
+//
+// 实测（2026-12-11）：
+//   - Nacos 2.3.2：/v1/ns/service/list、/v1/ns/instance/list、/v1/ns/service，回参是 ServiceInfo 对象
+//   - Nacos 3.3.1：naming 的 v1 接口整体下线（/v1/ns/service/list → 501 / “No static resource”），
+//     实例列表改到 /v3/client/ns/instance/list，且 data 直接是**实例数组**而不是 ServiceInfo；
+//     服务枚举只留在 /v3/admin/ns/service/list（需要控制台/管理员身份）
+//
+// 所以按 version 走候选路径，命中的那条按 baseURL+version+能力缓存起来，
+// 404/501 视为「这条路径不存在」继续下一条，403 视为「存在但没权限」——报错要说清是哪一种。
+var servicePathCandidates = map[string][]string{
+	// 顺序很重要：先试「这个连接自称的那一代」，再试另一代。
+	// 混血部署真实存在（阿里云 MSE 对配置仍保留了 v1 别名，naming 的 v1 却已经下线），
+	// 只按声明的版本一条道走到黑，就会在看到 500「No static resource v1/ns/...」时彻底卡住。
+	"serviceList": {
+		"/v1/ns/service/list",
+		"/v3/console/ns/service/list",
+		"/v3/admin/ns/service/list",
+	},
+	"instanceList": {
+		"/v1/ns/instance/list",
+		"/v3/client/ns/instance/list",
+		"/v3/admin/ns/instance/list",
+	},
+	"service": {
+		"/v1/ns/service",
+		"/v3/console/ns/service",
+		"/v3/admin/ns/service",
+	},
+}
+
+// serviceGet 按候选路径取 JSON，命中路径缓存到 client 上（同一实例不必每次都试错）。
+//
+// 候选里既有 v1 也有 v3：命中哪条就用哪条，并记住它。
+// 判断「这条不行」只看状态码与少量标志文案——403 是「存在但没权限」，要继续试下一条；
+// 404/501/500「No static resource」是「这代 Nacos 没有这条路径」，同样继续。
+func (c *Client) serviceGet(baseURL, accessToken string, version apiVersion, kind string, query url.Values) (any, error) {
+	candidates := servicePathCandidates[kind]
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("未知的服务发现能力: %s", kind)
+	}
+	// 把「本代优先」的顺序排到前面：v3 连接先试 v3，v1 连接先试 v1。
+	ordered := make([]string, 0, len(candidates))
+	for _, path := range candidates {
+		if (version == apiV3) == strings.HasPrefix(path, "/v3/") {
+			ordered = append(ordered, path)
+		}
+	}
+	for _, path := range candidates {
+		already := false
+		for _, kept := range ordered {
+			if kept == path {
+				already = true
+				break
+			}
+		}
+		if !already {
+			ordered = append(ordered, path)
+		}
+	}
+
+	cacheKey := baseURL + "|" + kind
+	if cached, ok := c.servicePaths.Load(cacheKey); ok {
+		path := cached.(string)
+		if data, _, err := c.getJSONStatus(baseURL, path, query, accessToken, versionForPath(path, version)); err == nil {
+			return data, nil
+		}
+		c.servicePaths.Delete(cacheKey)
+	}
+
+	var lastErr error
+	permissionDenied := false
+	triedPaths := make([]string, 0, len(ordered))
+	for _, path := range ordered {
+		triedPaths = append(triedPaths, path)
+		data, status, err := c.getJSONStatus(baseURL, path, query, accessToken, versionForPath(path, version))
+		if err == nil {
+			c.servicePaths.Store(cacheKey, path)
+			return data, nil
+		}
+		lastErr = err
+		switch status {
+		case http.StatusForbidden, http.StatusUnauthorized:
+			permissionDenied = true
+		case http.StatusNotFound, http.StatusNotImplemented:
+			// 这代 Nacos 没有这条路径
+		default:
+			if !isMissingEndpoint(err) {
+				return nil, err
+			}
+		}
+	}
+	if permissionDenied {
+		return nil, fmt.Errorf("服务注册查询被拒绝（%s）：需要控制台/管理员权限。已尝试 %s；原始错误: %w",
+			kind, strings.Join(triedPaths, "、"), lastErr)
+	}
+	return nil, fmt.Errorf("服务注册查询失败（%s）：已尝试 %s；原始错误: %w",
+		kind, strings.Join(triedPaths, "、"), lastErr)
+}
+
+// versionForPath 决定用哪一套响应约定去解：/v3 的响应带 code/data 包装，需要按 v3 解包。
+func versionForPath(path string, declared apiVersion) apiVersion {
+	if strings.HasPrefix(path, "/v3/") {
+		return apiV3
+	}
+	return declared
+}
+
+// isMissingEndpoint 认出「路径没映射」这一类 500：Spring 会回 “No static resource …” 或 “Not Implemented”。
+func isMissingEndpoint(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	for _, marker := range []string{"No static resource", "Not Implemented", "Not Found", "no mapping"} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 // ServiceNamePage 服务列表（/v1/ns/service/list）。
 type ServiceNamePage struct {
@@ -80,7 +204,7 @@ func (c *Client) ListServices(baseURL, accessToken, apiVersion, namespace, group
 	setNonEmpty(query, "namespaceId", namespace)
 	setNonEmpty(query, "groupName", group)
 
-	data, err := c.getJSON(baseURL, "/v1/ns/service/list", query, accessToken, version)
+	data, err := c.serviceGet(baseURL, accessToken, version, "serviceList", query)
 	if err != nil {
 		return ServiceNamePage{}, err
 	}
@@ -124,9 +248,14 @@ func (c *Client) ListInstances(baseURL, accessToken, apiVersion, namespace, grou
 		query.Set("healthyOnly", "true")
 	}
 
-	data, err := c.getJSON(baseURL, "/v1/ns/instance/list", query, accessToken, version)
+	data, err := c.serviceGet(baseURL, accessToken, version, "instanceList", query)
 	if err != nil {
 		return ServiceInstanceInfo{}, err
+	}
+	// Nacos 3 的 /v3/client/ns/instance/list 直接回实例数组（data 已被上层拆包），
+	// 与 2.x 的 ServiceInfo 对象不同；这里包一层，后面的字段解析两边共用。
+	if arr := asArray(data); arr != nil {
+		data = map[string]any{"hosts": arr, "name": serviceName}
 	}
 	obj := unwrapV2(data)
 	info := ServiceInstanceInfo{
@@ -172,7 +301,7 @@ func (c *Client) GetService(baseURL, accessToken, apiVersion, namespace, group, 
 	setNonEmpty(query, "namespaceId", namespace)
 	setNonEmpty(query, "groupName", group)
 
-	data, err := c.getJSON(baseURL, "/v1/ns/service", query, accessToken, version)
+	data, err := c.serviceGet(baseURL, accessToken, version, "service", query)
 	if err != nil {
 		return ServiceSummary{}, err
 	}
