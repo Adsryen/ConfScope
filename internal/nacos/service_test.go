@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -328,5 +329,33 @@ func TestListInstancesV2Envelope(t *testing.T) {
 	}
 	if info.LastRefTime != 1796952585164 {
 		t.Fatalf("v2 lastRefTime 未解析: %d", info.LastRefTime)
+	}
+}
+
+// 错误路径：服务端返回半截 JSON（连接被掐、网关截断）时必须报错，不能 panic 也不能当空列表。
+func TestListServicesTruncatedJSONIsError(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{\"count\":3,\"dom"))
+	})
+	_, err := NewClient().ListServices(server.URL, "", "v1", "public", "", 1, 10)
+	if err == nil {
+		t.Fatal("半截 JSON 必须报错")
+	}
+}
+
+// 错误路径：网关回了 HTML（502 页面），错误信息要能看出是「状态码/响应体不是 JSON」，
+// 而不是抛一个看不出所以然的 parse error 给界面。
+func TestListInstancesHTMLResponseIsError(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`<html><body><h1>502 Bad Gateway</h1></body></html>`))
+	})
+	_, err := NewClient().ListInstances(server.URL, "", "v1", "public", "", "svc", "", false)
+	if err == nil {
+		t.Fatal("502 + HTML 必须报错")
+	}
+	if !strings.Contains(err.Error(), "502") {
+		t.Fatalf("错误里应带状态码 502，实际: %v", err)
 	}
 }

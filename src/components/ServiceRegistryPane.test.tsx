@@ -136,4 +136,33 @@ describe("服务注册三列", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "刷新" })[0]);
     await waitFor(() => expect(api.listServicesForConnection.mock.calls.length).toBe(before + 1));
   });
+
+  it("切服务时旧请求晚回来，不能覆盖新选中", async () => {
+    api.listServicesForConnection.mockResolvedValue({
+      totalCount: 2,
+      names: ["slow-service", "fast-service"],
+      truncated: false,
+    });
+    let resolveSlow: (v: unknown) => void = () => {};
+    const slow = new Promise((resolve) => {
+      resolveSlow = resolve;
+    });
+    api.getServiceForConnection.mockImplementation(((_conn: unknown, _ns: unknown, _g: unknown, name: string) => {
+      if (name === "slow-service") return slow;
+      return Promise.resolve(detail());
+    }) as never);
+
+    render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported /></I18nProvider>);
+
+    fireEvent.click(await screen.findByText("slow-service"));
+    fireEvent.click(await screen.findByText("fast-service"));
+    // 等右列渲染出「已到手的那份」
+    await waitFor(() => expect(document.querySelector(".svc-detail")?.textContent ?? "").toContain("10.12.8.41"));
+    const settled = document.querySelector(".svc-detail")?.textContent ?? "";
+
+    // 慢的这时候才回来：它已经过期，右列必须保持原样
+    resolveSlow(detail({ name: "slow-service" }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(document.querySelector(".svc-detail")?.textContent ?? "").toBe(settled);
+  });
 });
