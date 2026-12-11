@@ -286,7 +286,16 @@ func (p *NacosProvider) mseClientFor(profile ConnectionProfile) *mse.Client {
 	return mse.NewClient(profile.AccessKeyID, profile.AccessKeySecret, profile.SecurityToken, profile.MSERegion)
 }
 
+// errMSEInstanceMissing 说明「这条路走不通」的具体原因，而不是让用户看到一串 404。
+//
+// 现实里最常见的两种误配置：选了「阿里云 MSE」却没填实例 ID；或者根本没更新到带
+// MSE OpenAPI 的版本。前者能靠这行字当场纠正。
+var errMSEInstanceMissing = fmt.Errorf("这条连接是阿里云 MSE，但没填「MSE 实例 ID」：MSE 不开放 Nacos 的服务接口，读服务必须走它的 OpenAPI（连接管理 → 高级）")
+
 func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServicesRequest) (ServicePage, error) {
+	if profile.Distribution == DistributionAliyunMSE && strings.TrimSpace(profile.MSEInstanceID) == "" {
+		return ServicePage{}, errMSEInstanceMissing
+	}
 	if mseClient := p.mseClientFor(profile); mseClient != nil {
 		page, err := mseClient.ListServices(profile.MSEInstanceID, req.Namespace, req.Group, 1, 500)
 		if err != nil {
@@ -347,6 +356,9 @@ func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServices
 // 拆成两个绑定就会各自失败、各自重试，最后拼出一个半真半假的页面。
 // 服务概要拿不到（老版本或权限不足）不致命——实例仍然要显示，只是阈值留空。
 func (p *NacosProvider) GetService(profile ConnectionProfile, ref ServiceRef, req ListInstancesRequest) (ServiceDetail, error) {
+	if profile.Distribution == DistributionAliyunMSE && strings.TrimSpace(profile.MSEInstanceID) == "" {
+		return ServiceDetail{}, errMSEInstanceMissing
+	}
 	if mseClient := p.mseClientFor(profile); mseClient != nil {
 		return p.getServiceViaMSE(mseClient, profile, ref, req)
 	}

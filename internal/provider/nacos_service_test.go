@@ -273,3 +273,36 @@ func TestMSEUsesOpenAPIForServiceList(t *testing.T) {
 		t.Fatalf("结果不对: %+v", page)
 	}
 }
+
+// MSE 连接没填实例 ID 时，必须当场说清楚，而不是去撞一串 Nacos 命名接口的 404。
+func TestMSEMissingInstanceIdExplainsItself(t *testing.T) {
+	var hits int
+	server := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"status":404}`))
+	})
+	profile := serviceProfile(server.URL)
+	profile.Distribution = DistributionAliyunMSE
+	profile.AccessKeyID = "ak"
+	profile.AccessKeySecret = "sk"
+
+	_, err := NewNacosProvider(nacos.NewClient()).ListServices(profile, ListServicesRequest{Namespace: "ns-1"})
+	if err == nil {
+		t.Fatal("应报「缺 MSE 实例 ID」")
+	}
+	if !strings.Contains(err.Error(), "MSE 实例 ID") {
+		t.Fatalf("错误信息要指到字段上: %v", err)
+	}
+	if hits != 0 {
+		t.Fatalf("不该发任何 HTTP 请求，实际 %d 次", hits)
+	}
+
+	if _, err := NewNacosProvider(nacos.NewClient()).GetService(
+		profile,
+		ServiceRef{Provider: ProviderNacos, Namespace: "ns-1", Group: "DEFAULT_GROUP", ServiceName: "svc"},
+		ListInstancesRequest{},
+	); err == nil || !strings.Contains(err.Error(), "MSE 实例 ID") {
+		t.Fatalf("GetService 也要报同一条: %v", err)
+	}
+}
