@@ -463,9 +463,17 @@ jobs:
           cp build/appicon.png "${PKG}/usr/share/icons/hicolor/256x256/apps/confscope.png"
           cp build/linux/confscope.desktop "${PKG}/usr/share/applications/"
 
+          # Debian 的版本号允许 `-`，但语义上那是「包修订号」；预发布用 `~` 分隔，
+          # 保证 1.13.1~beta-r1 排在 1.13.1 之前（升级时不会被判成降级）。
+          VERSION_BASE="${VERSION%%-*}"
+          if [[ "$VERSION" == *-* ]]; then
+            DEB_VERSION="${VERSION_BASE}~${VERSION#*-}"
+          else
+            DEB_VERSION="${VERSION}"
+          fi
           printf '%s\n' \
             "Package: confscope" \
-            "Version: ${VERSION}" \
+            "Version: ${DEB_VERSION}" \
             "Section: devel" \
             "Priority: optional" \
             "Architecture: ${{ matrix.goarch }}" \
@@ -489,8 +497,14 @@ jobs:
             VERSION="0.0.0"
           fi
           # rpm Release 带 dev 标识，避免与正式包混淆
+          # rpm 的 Version 字段不接受 `-`（会直接 "Illegal char '-'"），预发布只能放 Release：
+          # 1.13.1-beta-r1 → Version 1.13.1 + Release 0.beta_r1
+          VERSION_BASE="${VERSION%%-*}"
           if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
             RPM_RELEASE="0.dev.${GITHUB_SHA::7}"
+          elif [[ "$VERSION" == *-* ]]; then
+            RPM_RELEASE="0.${VERSION#*-}"
+            RPM_RELEASE="${RPM_RELEASE//-/_}"
           else
             RPM_RELEASE="1"
           fi
@@ -500,7 +514,7 @@ jobs:
           # spec 文件
           cat > "${TOPDIR}/SPECS/confscope.spec" <<EOF
           Name:           confscope
-          Version:        ${VERSION}
+          Version:        ${VERSION_BASE}
           Release:        ${RPM_RELEASE}%{?dist}
           Summary:        配置中心管理工具
 
