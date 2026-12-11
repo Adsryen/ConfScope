@@ -22,6 +22,40 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-11
+
+### Added
+- **连接可以单独指定「服务发现基址」**：自建 Nacos 3 把控制台放在 8080、接口放在 8848，
+  两者不同源时，「服务」页签会读不到东西。现在高级里多了三档选择：与主地址相同、
+  控制台端口 8080（自动按主地址推导）、自定义。留空就是复用主地址，老连接不用改
+  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [e8636ca](https://github.com/Adsryen/ConfScope/commit/e8636ca) · `internal/provider/nacos.go`）。
+- **测试连接把两条链路分开报**：一条是配置中心，一条是服务发现。以前只测配置，
+  于是「配置能读、服务读不到」的情况要点进页签才发现；现在测试连接当场写明白是哪一条不通
+  （[e8636ca](https://github.com/Adsryen/ConfScope/commit/e8636ca) · `internal/app/app.go`）。
+- **服务列表显示「刷新于 时刻」**，刷新按钮在加载中不再可点。注册中心是别人在跑的服务，
+  列表会变，这一屏要知道自己是什么时候取的数据
+  （[9d38e81](https://github.com/Adsryen/ConfScope/commit/9d38e81) · `src/components/ServiceRegistryPane.tsx`）。
+
+### Fixed
+- **服务发现按 v1 / v2 / v3 三代选路**：以前只认 naming 的 v1，遇到 Nacos 3 会直接报
+  500「No static resource」。现在按代际依次尝试，命中哪条记住哪条；错误里会列出试过的地址，
+  403 与「路径不存在」分开说
+  （[939bda6](https://github.com/Adsryen/ConfScope/commit/939bda6) · `internal/nacos/service.go`）。
+- **服务名不再带分组前缀显示**、**节点详情能看到心跳间隔**、**没有权限时不再显示成「没有服务」**
+  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
+
+### 工程
+- 服务发现的错误路径补了回归：半截 JSON、502 加 HTML 页面、请求超时，都不许静默变成空列表；
+  切服务时慢请求晚回来也不许覆盖右列
+  （[6cee1c7](https://github.com/Adsryen/ConfScope/commit/6cee1c7) · [0f08c0e](https://github.com/Adsryen/ConfScope/commit/0f08c0e) · `internal/nacos/service_test.go`）。
+- 新增一个 CI 作业，用真 Nacos 镜像跑两代接口的契约，服务端改字段时能先红
+  （[0f08c0e](https://github.com/Adsryen/ConfScope/commit/0f08c0e) · `.github/workflows/nacos-contract.yml`）。
+
+### 致谢
+- 服务注册这条线来自 [@Adsryen](https://github.com/Adsryen) 提的 issue 与实际环境里撞到的
+  500 报错，两者一起把「配置通、服务不通」这个形态钉了下来
+  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [e8636ca](https://github.com/Adsryen/ConfScope/commit/e8636ca)）。
+
 ## [1.13.0] - 2026-12-10
 
 ### Added
