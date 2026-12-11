@@ -232,7 +232,8 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
-            INSTALLER_VERSION="${VERSION}"
+            # 预发布 tag（1.13.1-beta-r1）不能直接进 VIProductVersion：它只收四段数字。
+            INSTALLER_VERSION="${VERSION%%-*}"
           else
             VERSION="dev-${GITHUB_SHA::7}"
             # 非 tag 构建（workflow_dispatch）也要一个能过 VIProductVersion 的四段式数字，

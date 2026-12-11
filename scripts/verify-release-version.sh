@@ -81,11 +81,13 @@ fi
 # 卸载条目的 DisplayVersion 和 install.json 的 version。过去只有 CI 用 jq 改写工作副本，
 # 发版提交与本地构建脚本都不碰它，于是仓库里躺着 1.9.5、分支/本地自构建的安装包
 # 属性页也永远显示 1.9.5——三处一致的闸门看不见它，因为它压根不在闸门里。
+# 预发布（1.13.1-beta-r1）的安装包版本号只能取数字核：VIProductVersion 不接受 `-beta-r1`。
+VERSION_CORE="${VERSION%%-*}"
 WAILS_PRODUCT_VERSION="$(node -p "require('./wails.json').info.productVersion" 2>/dev/null)" || WAILS_PRODUCT_VERSION=""
-if [ "$WAILS_PRODUCT_VERSION" = "$VERSION" ]; then
-  ok "wails.json info.productVersion = $VERSION（安装包文件属性/卸载条目/install.json 取这里）"
+if [ "$WAILS_PRODUCT_VERSION" = "$VERSION_CORE" ]; then
+  ok "wails.json info.productVersion = $VERSION_CORE（安装包文件属性/卸载条目/install.json 取这里）"
 else
-  bad "wails.json 的 info.productVersion 是 ${WAILS_PRODUCT_VERSION:-读不出来}，本次要发的是 $VERSION：发版提交里一起改，否则自构建的安装包属性还是旧版本号"
+  bad "wails.json 的 info.productVersion 是 ${WAILS_PRODUCT_VERSION:-读不出来}，本次要发的是 $VERSION_CORE：发版提交里一起改，否则自构建的安装包属性还是旧版本号"
 fi
 
 if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
