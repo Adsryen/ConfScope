@@ -22,7 +22,7 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
-## [1.13.0] - 2026-12-11
+## [1.13.1-beta-r1] - 2026-12-12
 
 ### Added
 - **配置浏览新增「服务」页签**：同一页里按同一条作用域（项目 / 环境 / 来源 / 命名空间）看配置项
@@ -53,6 +53,12 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
   （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
 
 ### 工程
+- **检查更新支持「包含预览版」**：默认只跟稳定版；打开开关才会看到 `-beta-r1` 这类轮转版本。
+  GitHub 的 `releases/latest` 永远跳过预发布，所以预览通道单独列一遍 Release 再挑版本最高的那条
+  （[70a3433](https://github.com/Adsryen/ConfScope/commit/70a3433) · `internal/updatecheck/checker.go`）。
+- **发布流程认预发布 tag**：版本号里带 `-` 的自动建成预发布，不占 latest 指针，
+  latest 断言这类发布自动跳过（[70a3433](https://github.com/Adsryen/ConfScope/commit/70a3433) · `.github/workflows/release.yml`）。
+
 - 服务发现的错误路径补了回归：半截 JSON、502 加 HTML 页面、请求超时、切服务时的陈旧响应，
   都不许静默变成空列表或覆盖新选中
   （[6cee1c7](https://github.com/Adsryen/ConfScope/commit/6cee1c7) · [0f08c0e](https://github.com/Adsryen/ConfScope/commit/0f08c0e) · `internal/nacos/service_test.go`）。
