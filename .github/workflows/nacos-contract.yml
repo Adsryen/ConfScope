@@ -1,0 +1,62 @@
+name: Nacos contract
+
+# 真机契约作业：用真镜像起一个 Nacos，跑 internal/nacos 里带 `-run Live` 的用例。
+#
+# 为什么值得 90 秒：其余单测全跑在 httptest 假服务上，"假服务长什么样"是照着记忆写的。
+# 第一次接真机（2026-12-11）就抓出三处错——服务名带 GROUP@@ 前缀、instance/list 其实带
+# 心跳三件套、/v1/ns/service 没有 ephemeral。假服务骗得过眼睛，真镜像骗不过。
+#
+# 覆盖什么：v1 与 v2 两代 naming 接口的读取形状（服务列表 / 实例列表 / 服务概要）、
+# 组前缀剥离、心跳字段解析。
+# 不覆盖：v3（要控制台/管理员身份）与 MSE 的 AK/SK 签名——那两档需要真实凭据。
+#
+# 触发：手动 + 每次 push 到 main 且改动命中 internal/nacos 或 internal/provider。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "internal/nacos/**"
+      - "internal/provider/**"
+      - ".github/workflows/nacos-contract.yml"
+
+jobs:
+  contract:
+    name: Nacos v2.3.2 contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      nacos:
+        image: nacos/nacos-server:v2.3.2
+        env:
+          MODE: standalone
+          NACOS_AUTH_ENABLE: "false"
+        ports:
+          - 8848:8848
+        options: >-
+          --health-cmd "curl -f http://localhost:8848/nacos/v1/console/health/readiness || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 等 Nacos 就绪
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8848/nacos/v1/console/health/readiness >/dev/null; then
+              echo "ready"; exit 0
+            fi
+            sleep 3
+          done
+          echo "nacos 没起来" >&2; exit 1
+      - name: 跑真机契约（v1 + v2）
+        env:
+          CONFSCOPE_NACOS_IT: http://127.0.0.1:8848/nacos
+        run: |
+          go test ./internal/nacos/ -run Live -count=1 -v
+          CONFSCOPE_NACOS_IT_VERSION=v2 go test ./internal/nacos/ -run Live -count=1 -v

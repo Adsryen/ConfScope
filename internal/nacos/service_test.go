@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newServiceTestServer 起一个只服务 127.0.0.1 的测试服务。
@@ -357,5 +358,23 @@ func TestListInstancesHTMLResponseIsError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "502") {
 		t.Fatalf("错误里应带状态码 502，实际: %v", err)
+	}
+}
+
+// 超时路径：服务端迟迟不回，客户端必须报超时而不是一直挂着。
+// 用 newClientWithTimeout 把超时压到 80ms，不依赖真实网络等待。
+func TestListServicesTimeoutIsError(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(400 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"count":0,"domes":[]}`))
+	})
+	client := newClientWithTimeout(80 * time.Millisecond)
+	started := time.Now()
+	_, err := client.ListServices(server.URL, "", "v1", "public", "", 1, 10)
+	if err == nil {
+		t.Fatal("服务端超时必须报错")
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("超时没有生效，耗时 %v", elapsed)
 	}
 }

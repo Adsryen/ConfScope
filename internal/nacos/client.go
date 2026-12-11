@@ -39,6 +39,14 @@ func NewClient() *Client {
 	return newClientWithProxy(false)
 }
 
+// newClientWithTimeout 只在测试里用：把超时压到毫秒级，才能在不等待真实超时的前提下
+// 覆盖「请求超时」这条分支。生产构造器不允许外部改超时——那是全局常量，改了会影响所有人。
+func newClientWithTimeout(d time.Duration) *Client {
+	c := NewClient()
+	c.http.Timeout = d
+	return c
+}
+
 // newClientWithProxy 创建 Nacos HTTP 客户端，可选择是否通过环境变量代理。
 func newClientWithProxy(useProxy bool) *Client {
 	var proxyFunc func(*http.Request) (*url.URL, error)
