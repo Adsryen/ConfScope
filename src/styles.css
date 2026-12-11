@@ -10693,3 +10693,17 @@ button.diff-workflow-step-btn:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* 「包含预览版」开关：贴在检查更新按钮旁边，字号与其它辅助文字一致。 */
+.update-prerelease {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.update-prerelease input {
+  margin: 0;
+}

@@ -21,7 +21,7 @@ class MemoryStorage {
 function settings(startup: Partial<AppSettings["startup"]> = {}): AppSettings {
   return {
     proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
-    update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "" },
+    update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
     compare: { sortConnections: true, sortNamespaces: true },
     startup: {
       lastOpenedVersion: "",

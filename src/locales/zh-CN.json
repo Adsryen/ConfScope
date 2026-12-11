@@ -1705,7 +1705,8 @@
     "feedbackSectionExpected": "期望表现",
     "close": "关闭",
     "madeWithPrefix": "由",
-    "madeWithSuffix": "用心打造"
+    "madeWithSuffix": "用心打造",
+    "includePrerelease": "包含预览版（beta / rc）"
   },
   "logViewer": {
     "timeline": "事件时间轴",

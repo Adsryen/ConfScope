@@ -264,6 +264,7 @@ export default function About({
           currentVersion: appInfo.version,
           sources: appInfo.updateSources,
           proxy: settings.proxy,
+          includePrerelease: settings.update.includePrerelease,
         });
         setUpdateResult(result);
         updateUpdateSettings({
@@ -609,13 +610,35 @@ export default function About({
     );
   };
 
+  // 「包含预览版」开关：预发布通道（1.13.0-beta-r1 这类轮转版本）默认不参与检查，
+  // 用户主动打开才看得到；切换后立刻按新口径重查一次，避免"开了开关但界面没变"。
+  const prereleaseToggle = () => {
+    const include = loadSettings().update.includePrerelease;
+    return (
+      <label className="update-prerelease">
+        <input
+          type="checkbox"
+          checked={include}
+          onChange={(e) => {
+            updateUpdateSettings({ includePrerelease: e.target.checked });
+            void runUpdateCheck({ autoDownload: false });
+          }}
+        />
+        <span>{t("about.includePrerelease")}</span>
+      </label>
+    );
+  };
+
   const renderUpdateSection = () => {
     switch (updatePhase) {
       case "idle":
         return (
-          <button className="btn btn-primary btn-sm" onClick={() => void runUpdateCheck({ autoDownload: true })}>
-            {t("about.checkUpdate")}
-          </button>
+          <>
+            <button className="btn btn-primary btn-sm" onClick={() => void runUpdateCheck({ autoDownload: true })}>
+              {t("about.checkUpdate")}
+            </button>
+            {prereleaseToggle()}
+          </>
         );
 
       case "checking":

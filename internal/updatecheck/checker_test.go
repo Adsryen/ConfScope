@@ -314,3 +314,58 @@ func TestCompareVersionsHandlesVPrefixAndPrerelease(t *testing.T) {
 		}
 	}
 }
+
+// 「包含预览版」打开时，要从 Release 列表里挑版本号最高的那条（含 prerelease），
+// 而不是看 releases/latest —— GitHub 的 latest 永远跳过 prerelease。
+func TestIncludePrereleasePicksHighestRelease(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"tag_name":"v1.13.0","prerelease":true,"assets":[{"name":"update.json","browser_download_url":"` + "" + `"}]},
+			{"tag_name":"v1.13.0-beta-r2","prerelease":true,"assets":[{"name":"update.json","browser_download_url":"PLACEHOLDER"}]},
+			{"tag_name":"v1.12.0","prerelease":false,"assets":[{"name":"update.json","browser_download_url":"STABLE"}]}
+		]`))
+	}))
+	defer api.Close()
+
+	old := prereleaseAPIURL
+	prereleaseAPIURL = api.URL
+	defer func() { prereleaseAPIURL = old }()
+
+	client := api.Client()
+	url, err := prereleaseManifestURL(context.Background(), client)
+	if err != nil {
+		t.Fatalf("prereleaseManifestURL: %v", err)
+	}
+	if url != "PLACEHOLDER" {
+		t.Fatalf("应挑中 1.13.0-beta-r2 的资产，实际 %q", url)
+	}
+}
+
+// 预发布通道不可用时不能把整次检查搞挂：照旧回落到稳定源，并把原因写进说明。
+func TestPrereleaseFailureFallsBackToStable(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer api.Close()
+	oldAPI := prereleaseAPIURL
+	prereleaseAPIURL = api.URL
+	defer func() { prereleaseAPIURL = oldAPI }()
+
+	manifest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"1.13.0","notes":"x","publishedAt":"2026-12-11T00:00:00Z","platforms":{"linux-amd64":{"downloadUrl":"https://example.com/a.deb","sha256":"aa","fileName":"a.deb"}}}`))
+	}))
+	defer manifest.Close()
+
+	result := Check(context.Background(), Request{
+		CurrentVersion:    "1.12.0",
+		Sources:           []Source{{Name: "稳定源", URL: manifest.URL}},
+		IncludePrerelease: true,
+		PackageFormat:     "deb",
+	})
+	if result.LatestVersion != "1.13.0" {
+		t.Fatalf("应回落稳定源，实际 %+v", result)
+	}
+	if !strings.Contains(result.SelectionNote, "预发布通道不可用") {
+		t.Fatalf("说明里要写清回落原因: %q", result.SelectionNote)
+	}
+}

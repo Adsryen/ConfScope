@@ -278,6 +278,8 @@ describe("About", () => {
           { name: "国内加速 1", url: "https://mirror.example/update.json" },
         ],
         proxy: PROXY,
+        // 预发布开关默认关：字段要出现在请求里，值必须是 false
+        includePrerelease: false,
       });
     });
     // 代理必须同时递给下载：检查通了、下载直连的人只会卡在最后一步

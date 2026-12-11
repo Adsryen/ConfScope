@@ -45,6 +45,8 @@ export interface CheckUpdatesRequest {
   currentVersion: string;
   sources: UpdateSource[];
   proxy: ProxySettings;
+  /** 打开后额外检查预发布通道（1.13.0-beta-r1 这类轮转版本）。 */
+  includePrerelease?: boolean;
 }
 
 // 升级出路由 Go 侧选定，前端只认这五个值，不许按文件后缀自己猜形态。

@@ -7,6 +7,7 @@ import {
   updateDuplicateCheckSettings,
   updateProxySettings,
   updateStartupSettings,
+  updateUpdateSettings,
 } from "./settings";
 
 class MemoryStorage {
@@ -37,7 +38,7 @@ describe("settings store", () => {
   it("returns defaults when storage is empty or malformed", () => {
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
-      update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "" },
+      update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
       compare: { sortConnections: true, sortNamespaces: true },
       startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
@@ -47,7 +48,7 @@ describe("settings store", () => {
 
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
-      update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "" },
+      update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
       compare: { sortConnections: true, sortNamespaces: true },
       startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
@@ -71,7 +72,7 @@ describe("settings store", () => {
   it("preserves unrelated settings when saving", () => {
     saveSettings({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
-      update: { skipVersion: "1.2.0", lastCheckAt: "2026-06-28T00:00:00Z", lastSeenVersion: "" },
+      update: { skipVersion: "1.2.0", lastCheckAt: "2026-06-28T00:00:00Z", lastSeenVersion: "", includePrerelease: false },
       compare: { sortConnections: false, sortNamespaces: true },
       startup: { lastOpenedVersion: "1.2.0", lastShownWelcomeVersion: "", lastShownChangelogVersion: "1.2.0" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: ["*.tmp"] },
@@ -81,7 +82,7 @@ describe("settings store", () => {
 
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "http://proxy.local:8080", httpsProxy: "", noProxy: "" },
-      update: { skipVersion: "1.2.0", lastCheckAt: "2026-06-28T00:00:00Z", lastSeenVersion: "" },
+      update: { skipVersion: "1.2.0", lastCheckAt: "2026-06-28T00:00:00Z", lastSeenVersion: "", includePrerelease: false },
       compare: { sortConnections: false, sortNamespaces: true },
       startup: { lastOpenedVersion: "1.2.0", lastShownWelcomeVersion: "", lastShownChangelogVersion: "1.2.0" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: ["*.tmp"] },
@@ -117,7 +118,7 @@ describe("duplicateCheck settings (r110)", () => {
       "cs.settings",
       JSON.stringify({
         proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
-        update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "" },
+        update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
         compare: { sortConnections: true, sortNamespaces: true },
         startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       })
@@ -170,5 +171,20 @@ describe("duplicateCheck settings (r110)", () => {
       exactBodyEnabled: true,
       ignoredKeyPatterns: ["tmp.*"],
     });
+  });
+});
+
+describe("包含预览版开关", () => {
+  it("默认关；写进去能读回来", () => {
+    localStorage.clear();
+    expect(loadSettings().update.includePrerelease).toBe(false);
+    updateUpdateSettings({ includePrerelease: true });
+    expect(loadSettings().update.includePrerelease).toBe(true);
+  });
+
+  it("老数据没有这个字段时按关处理", () => {
+    localStorage.clear();
+    localStorage.setItem("cs.settings", JSON.stringify({ update: { skipVersion: "1.2.0" } }));
+    expect(loadSettings().update.includePrerelease).toBe(false);
   });
 });

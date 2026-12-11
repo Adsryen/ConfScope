@@ -1705,7 +1705,8 @@
     "feedbackSectionExpected": "Expected behaviour",
     "close": "Close",
     "madeWithPrefix": "Made by",
-    "madeWithSuffix": "with care"
+    "madeWithSuffix": "with care",
+    "includePrerelease": "Include pre-releases (beta / rc)"
   },
   "logViewer": {
     "timeline": "Event timeline",

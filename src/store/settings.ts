@@ -8,6 +8,8 @@ export interface UpdateSettings {
   skipVersion: string;
   lastCheckAt: string;
   lastSeenVersion: string;
+  /** 是否把「预发布」通道也纳入检查（1.13.0-beta-r1 这类轮转版本）。默认关。 */
+  includePrerelease: boolean;
 }
 
 export interface CompareSettings {
@@ -63,7 +65,7 @@ export function notifySettingsChanged(): void {
 
 const defaults: AppSettings = {
   proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
-  update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "" },
+  update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
   compare: { sortConnections: true, sortNamespaces: true },
   startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
   // r110 重复检查：两判据默认开（PRD R1），忽略清单默认空。
@@ -154,6 +156,7 @@ function normalizeSettings(value: unknown): AppSettings {
       skipVersion: stringValue(input?.update?.skipVersion),
       lastCheckAt: stringValue(input?.update?.lastCheckAt),
       lastSeenVersion: stringValue(input?.update?.lastSeenVersion),
+      includePrerelease: boolValue(input?.update?.includePrerelease, false),
     },
     compare: {
       sortConnections: boolValue(input?.compare?.sortConnections, defaults.compare.sortConnections),

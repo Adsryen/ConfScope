@@ -85,6 +85,10 @@ type Request struct {
 	// 两者都由 internal/app 从 portabledata 解析器与系统事实填入，前端传什么都被覆盖。
 	Mode          portabledata.RuntimeMode `json:"mode"`
 	PackageFormat string                   `json:"packageFormat"`
+	// IncludePrerelease 打开时，检查更新会额外看「预发布」通道：
+	// GitHub 的 releases/latest 永远跳过 prerelease，所以要单独问一次 API，
+	// 挑出版本号最高的那条（含 `1.13.0-beta-r1` 这类轮转版本）。
+	IncludePrerelease bool `json:"includePrerelease"`
 }
 
 // PlatformAsset 描述单个平台的下载信息。
@@ -108,17 +112,20 @@ type Manifest struct {
 
 type Result struct {
 	CurrentVersion string `json:"currentVersion"`
-	LatestVersion  string `json:"latestVersion"`
-	HasUpdate      bool   `json:"hasUpdate"`
-	SourceName     string `json:"sourceName"`
-	SourceURL      string `json:"sourceUrl"`
-	DownloadURL    string `json:"downloadUrl"`
-	ReleaseNotes   string `json:"releaseNotes"`
-	PublishedAt    string `json:"publishedAt"`
-	SHA256         string `json:"sha256"`
-	Mandatory      bool   `json:"mandatory"`
-	CheckedAt      string `json:"checkedAt"`
-	Error          string `json:"error"`
+	// SelectionNote 记「选择了哪条通道、为什么」这类不影响结论的说明
+	// （例如打开了预览版但预发布接口不可用，仍按稳定通道回复）。
+	SelectionNote string `json:"selectionNote,omitempty"`
+	LatestVersion string `json:"latestVersion"`
+	HasUpdate     bool   `json:"hasUpdate"`
+	SourceName    string `json:"sourceName"`
+	SourceURL     string `json:"sourceUrl"`
+	DownloadURL   string `json:"downloadUrl"`
+	ReleaseNotes  string `json:"releaseNotes"`
+	PublishedAt   string `json:"publishedAt"`
+	SHA256        string `json:"sha256"`
+	Mandatory     bool   `json:"mandatory"`
+	CheckedAt     string `json:"checkedAt"`
+	Error         string `json:"error"`
 	// 下面三个是"下载完怎么装上去"的依据：条目键、产物文件名、出路类型。
 	// 前端只认 handoff 分流，不许自己按文件后缀猜形态。
 	PlatformKey string `json:"platformKey"`
@@ -142,6 +149,68 @@ type DownloadProgress struct {
 // ProgressCallback 用于报告下载进度。
 type ProgressCallback func(DownloadProgress)
 
+// prereleaseAPIURL 是「列出全部 Release」的接口地址；测试里可以替换成假服务。
+var prereleaseAPIURL = "https://api.github.com/repos/Adsryen/ConfScope/releases?per_page=30"
+
+// prereleaseManifestURL 找出预发布通道里版本号最高的那条 Release，返回它的 update.json 地址。
+//
+// 为什么要走 API：releases/latest 按 GitHub 的定义**永远**跳过 prerelease，
+// 所以打开「包含预览版」时不能复用稳定通道的地址，只能列一遍再挑。
+// 只认带 update.json 资产的条目——没资产的预发布没法自动更新。
+func prereleaseManifestURL(ctx context.Context, client *http.Client) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, prereleaseAPIURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("列出 Release 失败：HTTP %d", resp.StatusCode)
+	}
+	var releases []struct {
+		TagName    string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		Prerelease bool   `json:"prerelease"`
+		Assets     []struct {
+			Name        string `json:"name"`
+			DownloadURL string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+		return "", fmt.Errorf("解析 Release 列表失败: %w", err)
+	}
+
+	best := ""
+	bestVersion := ""
+	for _, item := range releases {
+		if item.Draft {
+			continue
+		}
+		url := ""
+		for _, asset := range item.Assets {
+			if asset.Name == "update.json" {
+				url = asset.DownloadURL
+				break
+			}
+		}
+		if url == "" {
+			continue
+		}
+		version := strings.TrimPrefix(strings.TrimSpace(item.TagName), "v")
+		if best == "" || CompareVersions(version, bestVersion) > 0 {
+			best, bestVersion = url, version
+		}
+	}
+	if best == "" {
+		return "", fmt.Errorf("预发布通道里没有带 update.json 的 Release")
+	}
+	return best, nil
+}
+
 func Check(ctx context.Context, req Request) Result {
 	current := strings.TrimSpace(req.CurrentVersion)
 	if current == "" {
@@ -160,6 +229,16 @@ func Check(ctx context.Context, req Request) Result {
 	client := &http.Client{
 		Timeout:   8 * time.Second,
 		Transport: &http.Transport{Proxy: proxyFunc(req.Proxy)},
+	}
+
+	// 「包含预览版」打开时，先问一次预发布通道；拿到地址就排在稳定源前面，
+	// 拿不到则照旧用稳定源（失败不阻断，记在 Result 的 SelectionNote 里）。
+	if req.IncludePrerelease {
+		if url, err := prereleaseManifestURL(ctx, client); err == nil {
+			sources = append([]Source{{Name: "预发布通道", URL: url}}, sources...)
+		} else {
+			result.SelectionNote = "预发布通道不可用：" + err.Error()
+		}
 	}
 
 	var failures []string
