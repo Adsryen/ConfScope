@@ -10670,3 +10670,10 @@ button.diff-workflow-step-btn:hover {
   outline: 2px solid var(--focus-outline);
   outline-offset: -2px;
 }
+
+/* 服务列表的「刷新于 …」小字：注册中心列表会变，这一屏要有时间戳。 */
+.svc-stamp {
+  padding: 0 12px 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+}

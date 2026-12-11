@@ -1795,6 +1795,8 @@
     "tabConfigs": "Configs",
     "tabAria": "Browse content type",
     "fieldHeartbeat": "Heartbeat interval",
-    "heartbeatValue": "{seconds}s (reported by the client)"
+    "heartbeatValue": "{seconds}s (reported by the client)",
+    "refreshedAt": "Refreshed {time}",
+    "neverRefreshed": "Not refreshed yet"
   }
 }

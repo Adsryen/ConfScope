@@ -125,4 +125,15 @@ describe("服务注册三列", () => {
     render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported /></I18nProvider>);
     await waitFor(() => expect(screen.getByText(/本次只取到 2 个/)).toBeTruthy());
   });
+
+  it("成功加载后显示「刷新于 …」，并可在不切页签的情况下手动刷新", async () => {
+    api.listServicesForConnection.mockResolvedValue({ totalCount: 1, names: ["order-service"], truncated: false });
+    render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported /></I18nProvider>);
+
+    await waitFor(() => expect(screen.getAllByText(/刷新于/).length).toBeGreaterThan(0));
+    const before = api.listServicesForConnection.mock.calls.length;
+    // 侧栏列头与错误态各有一个「刷新」，这里取列头那一个（首个）。
+    fireEvent.click(screen.getAllByRole("button", { name: "刷新" })[0]);
+    await waitFor(() => expect(api.listServicesForConnection.mock.calls.length).toBe(before + 1));
+  });
 });

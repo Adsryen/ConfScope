@@ -1795,6 +1795,8 @@
     "tabConfigs": "配置",
     "tabAria": "浏览内容类型",
     "fieldHeartbeat": "心跳间隔",
-    "heartbeatValue": "{seconds} 秒（客户端上报）"
+    "heartbeatValue": "{seconds} 秒（客户端上报）",
+    "refreshedAt": "刷新于 {time}",
+    "neverRefreshed": "尚未刷新"
   }
 }

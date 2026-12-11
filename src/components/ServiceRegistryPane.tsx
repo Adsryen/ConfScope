@@ -8,7 +8,7 @@ import type { ServiceDetail, ServiceInstance } from "../api/serviceRegistry";
 import type { Connection } from "../store/connections";
 import { reportError } from "../lib/errorCenter";
 import { errorText } from "../lib/errorText";
-import { formatDateTime } from "../lib/formatDateTime";
+import { formatClock, formatDateTime } from "../lib/formatDateTime";
 
 /**
  * 服务注册（只读）三列：服务 → 实例 → 节点详情。
@@ -48,6 +48,9 @@ export function ServiceRegistryPane({
   const [detailError, setDetailError] = useState("");
   const [selectedInstanceId, setSelectedInstanceId] = useState("");
   const [healthyOnly, setHealthyOnly] = useState(false);
+  // 上次成功刷新的时刻：注册中心是别人在跑的服务，列表会变，
+  // 用户需要知道「这一屏是什么时候的快照」，而不是对着可能过期的列表做判断。
+  const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
   const requestSeq = useRef(0);
 
   const loadServices = useCallback(async () => {
@@ -61,6 +64,7 @@ export function ServiceRegistryPane({
       setServices(page.names);
       setServiceTotal(page.totalCount);
       setTruncated(page.truncated);
+      setLastLoadedAt(Date.now());
     } catch (error) {
       if (seq !== requestSeq.current) return;
       const message = errorText(error);
@@ -154,6 +158,11 @@ export function ServiceRegistryPane({
               : t("serviceRegistry.serviceCount", { count: serviceTotal })}
           </span>
         </div>
+        <div className="svc-stamp">
+          {lastLoadedAt
+            ? t("serviceRegistry.refreshedAt", { time: formatClock(new Date(lastLoadedAt)) })
+            : t("serviceRegistry.neverRefreshed")}
+        </div>
         <div className="svc-search">
           <input
             type="search"
@@ -163,7 +172,12 @@ export function ServiceRegistryPane({
             aria-label={t("serviceRegistry.searchPlaceholder")}
             onChange={(event) => setKeyword(event.target.value)}
           />
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadServices()}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={listLoading}
+            onClick={() => void loadServices()}
+          >
             {t("serviceRegistry.refresh")}
           </button>
         </div>
