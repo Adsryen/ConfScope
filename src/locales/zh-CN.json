@@ -902,7 +902,18 @@
     "removeSSH": "移除 SSH 配置",
     "defaultProjectName": "默认项目",
     "defaultEnvironmentName": "未分组",
-    "defaultSourceName": "默认来源"
+    "defaultSourceName": "默认来源",
+    "serviceBase": "服务发现基址",
+    "serviceBaseHelp": "「服务」页签要读注册中心；自建 Nacos 3 的控制台与 API 通常不在同一个地址。",
+    "serviceBaseSame": "与主地址相同（默认）",
+    "serviceBaseConsole": "控制台端口 8080（自建 Nacos 3）",
+    "serviceBaseCustom": "自定义…",
+    "serviceBaseHint": "留空就复用上面的服务地址。填错不影响配置浏览，只会让「服务」页签取不到数据。",
+    "serviceBaseCustomLabel": "自定义服务发现地址",
+    "serviceBaseCustomHelp": "填服务发现（控制台）地址，例如 https://mse-xxx.aliyuncs.com/nacos；带不带 /nacos 都行。",
+    "serviceProbeOk": "服务发现：✓ 正常（读到 {count} 个服务，{ms}ms）",
+    "serviceProbeFailed": "服务发现：✗ {message}",
+    "serviceProbeNoDetail": "该实例没有返回可读的服务列表"
   },
   "config": {
     "total": "共 {count} 项",

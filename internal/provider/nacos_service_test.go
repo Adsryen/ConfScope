@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"confscope/internal/nacos"
@@ -150,5 +151,84 @@ func TestGetServiceDerivesEphemeralFromInstances(t *testing.T) {
 	}
 	if detail.ProtectThreshold != 0.3 {
 		t.Fatalf("protectThreshold = %v，期望 0.3", detail.ProtectThreshold)
+	}
+}
+
+// 「服务发现基址」填了就只影响服务发现，配置链路仍走主地址。
+func TestServiceBaseOverridesOnlyForServiceDiscovery(t *testing.T) {
+	var serviceHits, configHits int
+	main := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/cs/") {
+			configHits++
+			_, _ = w.Write([]byte(`{"totalCount":0,"pageItems":[]}`))
+			return
+		}
+		t.Fatalf("服务请求不该打到主地址: %s", r.URL.Path)
+	})
+	console := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
+		serviceHits++
+		_, _ = w.Write([]byte(`{"code":0,"data":{"count":0,"services":["order-service"]},"message":"success"}`))
+	})
+
+	profile := serviceProfile(main.URL)
+	profile.ServiceBaseURL = console.URL
+
+	provider := NewNacosProvider(nacos.NewClient())
+	if _, err := provider.ListServices(profile, ListServicesRequest{Namespace: "public", Group: "DEFAULT_GROUP"}); err != nil {
+		t.Fatalf("ListServices: %v", err)
+	}
+	if serviceHits != 1 {
+		t.Fatalf("服务请求应打到服务发现基址，实际 %d 次", serviceHits)
+	}
+
+	if _, err := provider.ListConfigs(profile, ListConfigsRequest{Namespace: "public", Group: "DEFAULT_GROUP", PageNo: 1, PageSize: 10}); err != nil {
+		t.Fatalf("ListConfigs: %v", err)
+	}
+	if configHits != 1 {
+		t.Fatalf("配置请求应仍走主地址，实际 %d 次", configHits)
+	}
+}
+
+// 留空时行为不变：服务发现复用主地址。
+func TestServiceBaseFallsBackToMainURL(t *testing.T) {
+	var hits int
+	main := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = w.Write([]byte(`{"code":0,"data":{"count":0,"services":[]},"message":"success"}`))
+	})
+	profile := serviceProfile(main.URL)
+	provider := NewNacosProvider(nacos.NewClient())
+	if _, err := provider.ListServices(profile, ListServicesRequest{Namespace: "public"}); err != nil {
+		t.Fatalf("ListServices: %v", err)
+	}
+	if hits != 1 {
+		t.Fatalf("空值时应打主地址，实际 %d 次", hits)
+	}
+}
+
+// 测试连接的两条链路：配置正常、服务失败时，探针必须如实报失败而不是跟着成功。
+func TestProbeServiceReportsFailureIndependently(t *testing.T) {
+	server := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
+		// 模拟 naming v1 下线：所有服务路径 501
+		w.WriteHeader(http.StatusNotImplemented)
+		_, _ = w.Write([]byte(`{"status":501,"error":"Not Implemented"}`))
+	})
+	profile := serviceProfile(server.URL)
+	probe := NewNacosProvider(nacos.NewClient()).ProbeService(profile)
+	if probe.OK {
+		t.Fatal("服务发现链路全 501 时，探针不该报成功")
+	}
+	if probe.Message == "" {
+		t.Fatal("失败时要留下原因")
+	}
+}
+
+func TestProbeServiceCountsServices(t *testing.T) {
+	server := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"code":0,"data":{"count":3,"services":["a","b","c"]},"message":"success"}`))
+	})
+	probe := NewNacosProvider(nacos.NewClient()).ProbeService(serviceProfile(server.URL))
+	if !probe.OK || probe.ServiceCount != 3 {
+		t.Fatalf("探针结果不对: %+v", probe)
 	}
 }

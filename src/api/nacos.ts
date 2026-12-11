@@ -25,6 +25,7 @@ import {
   serviceCapability as serviceRegistryCapability,
   type ServiceDetail,
   type ServicePage,
+  probeService,
 } from "./serviceRegistry";
 import type { Connection } from "../store/connections";
 import { connectionSSHConfig } from "../store/sshProfiles";
@@ -379,6 +380,7 @@ function toConnectionProfile(conn: Connection, baseUrl: string, accessToken: str
     environment: optional.environment ?? "",
     safetyLevel: optional.safetyLevel ?? "",
     useProxy: !!conn.useProxy,
+    serviceBaseUrl: (conn.serviceBaseUrl ?? "").trim(),
     apolloEnv: isApollo ? (conn.apolloEnv ?? "") : "",
     apolloAppId: isApollo ? (conn.apolloAppId ?? conn.defaultNamespace ?? "") : "",
     apolloCluster: isApollo ? (conn.apolloCluster ?? "") : "",
@@ -841,4 +843,17 @@ export async function getServiceForConnection(
       { clusters: options.clusters ?? "", healthyOnly: options.healthyOnly ?? false }
     )
   );
+}
+
+/**
+ * 测试连接的第二行：单独探一次服务发现链路。
+ * 与配置链路分开调用，是为了让「配置通、服务不通」在测试连接里就暴露出来。
+ */
+export async function probeServiceForConnection(
+  conn: Connection
+): Promise<{ ok: boolean; serviceCount: number; message: string; elapsedMs: number }> {
+  if (conn.sourceType === "local-snapshot" || (conn.provider ?? "nacos") !== "nacos") {
+    return { ok: false, serviceCount: 0, message: "", elapsedMs: 0 };
+  }
+  return withProfile(conn, (profile) => probeService(profile));
 }

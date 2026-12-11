@@ -1,5 +1,7 @@
 package provider
 
+import "strings"
+
 type ProviderType string
 type Distribution string
 type AuthType string
@@ -23,20 +25,24 @@ const (
 )
 
 type ConnectionProfile struct {
-	ID              string       `json:"id"`
-	Name            string       `json:"name"`
-	Provider        ProviderType `json:"provider"`
-	Distribution    Distribution `json:"distribution"`
-	AuthType        AuthType     `json:"authType"`
-	BaseURL         string       `json:"baseUrl"`
-	AccessToken     string       `json:"accessToken"`
-	APIVersion      string       `json:"apiVersion"`
-	AccessKeyID     string       `json:"accessKeyId"`
-	AccessKeySecret string       `json:"accessKeySecret"`
-	SecurityToken   string       `json:"securityToken"`
-	Environment     string       `json:"environment"`
-	SafetyLevel     string       `json:"safetyLevel"`
-	UseProxy        bool         `json:"useProxy"`
+	ID           string       `json:"id"`
+	Name         string       `json:"name"`
+	Provider     ProviderType `json:"provider"`
+	Distribution Distribution `json:"distribution"`
+	AuthType     AuthType     `json:"authType"`
+	BaseURL      string       `json:"baseUrl"`
+	// ServiceBaseURL 是「服务发现（控制台）」地址，留空表示复用 BaseURL。
+	// 自建 Nacos 3 的 console 在 8080、API 在 8848/nacos，两者不同源；
+	// 混血部署（MSE）还可能出现配置能走 v1、naming 只能走 console 的情况。
+	ServiceBaseURL  string `json:"serviceBaseUrl"`
+	AccessToken     string `json:"accessToken"`
+	APIVersion      string `json:"apiVersion"`
+	AccessKeyID     string `json:"accessKeyId"`
+	AccessKeySecret string `json:"accessKeySecret"`
+	SecurityToken   string `json:"securityToken"`
+	Environment     string `json:"environment"`
+	SafetyLevel     string `json:"safetyLevel"`
+	UseProxy        bool   `json:"useProxy"`
 
 	ApolloEnv           string `json:"apolloEnv"`
 	ApolloAppID         string `json:"apolloAppId"`
@@ -45,6 +51,18 @@ type ConnectionProfile struct {
 
 	ConsulDatacenter string `json:"consulDatacenter"`
 	ConsulKeyPrefix  string `json:"consulKeyPrefix"`
+}
+
+// NamespaceForProbe 是「测试连接」时用的命名空间：配置里的默认命名空间优先，
+// 空则用 public（无命名空间）。测试连接不该依赖用户在表单里临时选中的值。
+func (p ConnectionProfile) NamespaceForProbe() string {
+	if strings.TrimSpace(p.ApolloNamespaceName) != "" && p.Provider == ProviderApollo {
+		return p.ApolloNamespaceName
+	}
+	if strings.TrimSpace(p.ConsulKeyPrefix) != "" && p.Provider == ProviderConsul {
+		return p.ConsulKeyPrefix
+	}
+	return ""
 }
 
 type ConfigRef struct {
@@ -299,6 +317,22 @@ type ServiceDetail struct {
 }
 
 // ServiceRegistry 只读的服务发现能力。
+// ServiceProbe 是「服务发现这条链路单独探一次」的结果。
+//
+// 为什么单独探：真实故障形态是「配置能读、服务读不到」（naming 接口被下线、AK 无权限、
+// 控制台地址不同源）。只测配置链路会让「测试连接」显示成功，用户点进「服务」页签才撞墙。
+type ServiceProbe struct {
+	OK           bool   `json:"ok"`
+	ServiceCount int64  `json:"serviceCount"`
+	Message      string `json:"message"`
+	ElapsedMs    int64  `json:"elapsedMs"`
+}
+
+// ServiceProber 由具备服务发现能力的 provider 实现（目前只有 Nacos）。
+type ServiceProber interface {
+	ProbeService(profile ConnectionProfile) ServiceProbe
+}
+
 type ServiceRegistry interface {
 	ListServices(profile ConnectionProfile, req ListServicesRequest) (ServicePage, error)
 	GetService(profile ConnectionProfile, ref ServiceRef, req ListInstancesRequest) (ServiceDetail, error)

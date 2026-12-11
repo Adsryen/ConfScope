@@ -216,6 +216,22 @@ func (a *App) ConfigCenterTestConnection(profile provider.ConnectionProfile) err
 	return p.TestConnection(profile)
 }
 
+// ConfigCenterProbeService 单独探一次服务发现链路（配置链路用 ConfigCenterTestConnection）。
+//
+// 两条链路分开报，是这次线上故障（配置正常、服务 500）最直接的验收方式：
+// 用户在「测试连接」就能看到「服务发现：✗ 需要控制台权限」，而不是点进页签才撞墙。
+func (a *App) ConfigCenterProbeService(profile provider.ConnectionProfile) provider.ServiceProbe {
+	registry, err := a.serviceRegistryFor(profile.Provider)
+	if err != nil {
+		return provider.ServiceProbe{OK: false, Message: err.Error()}
+	}
+	prober, ok := registry.(provider.ServiceProber)
+	if !ok {
+		return provider.ServiceProbe{OK: false, Message: errServiceRegistryUnsupported.Error()}
+	}
+	return prober.ProbeService(profile)
+}
+
 // GetAppInfo 返回应用基础信息和内置更新源。
 func (a *App) GetAppInfo() AppInfo {
 	return AppInfo{

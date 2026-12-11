@@ -902,7 +902,18 @@
     "removeSSH": "Remove SSH Config",
     "defaultProjectName": "Default Project",
     "defaultEnvironmentName": "Ungrouped",
-    "defaultSourceName": "Default Source"
+    "defaultSourceName": "Default Source",
+    "serviceBase": "Service discovery base URL",
+    "serviceBaseHelp": "The Services tab reads from the registry; a self-hosted Nacos 3 usually serves its console on a different address.",
+    "serviceBaseSame": "Same as the main address (default)",
+    "serviceBaseConsole": "Console port 8080 (self-hosted Nacos 3)",
+    "serviceBaseCustom": "Custom…",
+    "serviceBaseHint": "Leave empty to reuse the service address above. A wrong value only affects the Services tab, not config browsing.",
+    "serviceBaseCustomLabel": "Custom service discovery URL",
+    "serviceBaseCustomHelp": "The console/service-discovery address, e.g. https://mse-xxx.aliyuncs.com/nacos; with or without /nacos.",
+    "serviceProbeOk": "Service discovery: OK ({count} services, {ms}ms)",
+    "serviceProbeFailed": "Service discovery: ✗ {message}",
+    "serviceProbeNoDetail": "The instance returned no readable service list"
   },
   "config": {
     "total": "{count} items",

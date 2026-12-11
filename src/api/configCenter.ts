@@ -29,6 +29,8 @@ export interface ConnectionProfile {
   environment: string;
   safetyLevel: string;
   useProxy: boolean;
+  /** 服务发现基址；留空表示复用 baseUrl。 */
+  serviceBaseUrl?: string;
   apolloEnv: string;
   apolloAppId: string;
   apolloCluster: string;

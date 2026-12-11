@@ -76,6 +76,12 @@ type GoApp = {
   ConfigCenterGetHistoryDetail(profile: any, ref: any, id: string): Promise<any>;
   ConfigCenterTestConnection(profile: any): Promise<void>;
   ConfigCenterServiceCapability(profile: any): Promise<boolean>;
+  ConfigCenterProbeService(profile: any): Promise<{
+    ok: boolean;
+    serviceCount: number;
+    message: string;
+    elapsedMs: number;
+  }>;
   ConfigCenterListServices(profile: any, request: any): Promise<any>;
   ConfigCenterGetService(profile: any, ref: any, request: any): Promise<any>;
   NacosDetectVersion(baseUrl: string): Promise<string>;
@@ -563,6 +569,8 @@ export const ConfigCenterGetHistoryDetail = (profile: any, ref: any, id: string)
 export const ConfigCenterTestConnection = (profile: any) => call("ConfigCenterTestConnection", profile);
 
 // 服务发现（只读）：能力探测 + 服务列表 + 服务详情（实例与保护阈值合并一次返回）。
+export const ConfigCenterProbeService = (profile: any) => call("ConfigCenterProbeService", profile);
+
 export const ConfigCenterServiceCapability = (profile: any) => call("ConfigCenterServiceCapability", profile);
 export const ConfigCenterListServices = (profile: any, request: any) =>
   call("ConfigCenterListServices", profile, request);

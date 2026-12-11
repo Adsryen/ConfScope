@@ -7,7 +7,9 @@
 //   3. 字段以接口为准：实例只有静态注册信息（ip/port/weight/healthy/enabled/
 //      ephemeral/clusterName/metadata/instanceId）。心跳时间、心跳间隔、客户端版本
 //      不在这里，界面也不许补。
+import { errorText } from "../lib/errorText";
 import {
+  ConfigCenterProbeService,
   ConfigCenterGetService,
   ConfigCenterListServices,
   ConfigCenterServiceCapability,
@@ -172,4 +174,32 @@ export function instanceIdentity(instance: ServiceInstance): string {
 /** 健康度摘要，供列表行右侧使用。 */
 export function healthLabel(detail: Pick<ServiceDetail, "instanceCount" | "healthyCount">): string {
   return `${detail.healthyCount}/${detail.instanceCount}`;
+}
+
+/**
+ * 单独探一次服务发现链路（测试连接的第二行）。
+ * 配置链路的结果由 configCenter.testConnection 给，两者分开报——
+ * 「配置通、服务不通」是真实故障形态，不能用一个成功掩盖另一个。
+ */
+export interface ServiceProbeResult {
+  ok: boolean;
+  serviceCount: number;
+  message: string;
+  elapsedMs: number;
+}
+
+export async function probeService(profile: ConnectionProfile): Promise<ServiceProbeResult> {
+  try {
+    const raw = (await ConfigCenterProbeService(profile as unknown as Record<string, unknown>)) as
+      | Record<string, unknown>
+      | undefined;
+    return {
+      ok: Boolean(raw?.ok),
+      serviceCount: Number(raw?.serviceCount ?? 0),
+      message: String(raw?.message ?? ""),
+      elapsedMs: Number(raw?.elapsedMs ?? 0),
+    };
+  } catch (error) {
+    return { ok: false, serviceCount: 0, message: errorText(error), elapsedMs: 0 };
+  }
 }

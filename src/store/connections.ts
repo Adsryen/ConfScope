@@ -91,6 +91,11 @@ export interface Connection {
   defaultNamespace: string;
   /** 默认 group。空或 DEFAULT_GROUP 表示默认组；设置后浏览/对比/新建/审计默认使用它。 */
   defaultGroup?: string;
+  /**
+   * 服务发现的基址（控制台地址）。留空 = 复用服务地址。
+   * 自建 Nacos 3 的 console 在 8080、API 在 8848/nacos；MSE 也可能给控制台单独域名。
+   */
+  serviceBaseUrl?: string;
   /** SSH 隧道配置（可选） */
   sshConfig?: SSHConfig;
   /** 全局 SSH 隧道配置档案引用；优先于 sshConfig。 */
@@ -284,6 +289,7 @@ function normalizeStoredConnection(value: unknown): Connection | null {
     "securityToken",
     "defaultNamespace",
     "defaultGroup",
+    "serviceBaseUrl",
     "sshConfig",
     "sshProfileId",
     "useProxy",
@@ -423,6 +429,7 @@ function normalizeConnection(raw: Partial<Connection> & { id?: string }): Connec
     securityToken: raw.securityToken,
     defaultNamespace: raw.defaultNamespace ?? "",
     defaultGroup: raw.defaultGroup,
+    serviceBaseUrl: raw.serviceBaseUrl ?? "",
     sshConfig: raw.sshConfig,
     sshProfileId: raw.sshProfileId ?? "",
     useProxy: raw.useProxy ?? false,

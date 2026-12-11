@@ -257,6 +257,20 @@ func normalizeRef(profile ConnectionProfile, ref ConfigRef) ConfigRef {
 // ── 服务发现（只读） ──────────────────────────────────────────────
 
 // ListServices 读取命名空间下的服务名列表。
+
+// serviceBase 决定服务发现请求打到哪里。
+//
+// 默认与配置链路共用 profile.BaseURL；连接上填了「服务发现基址」时用它。
+// 真实场景：自建 Nacos 3 的 console 在 8080、API 在 8848/nacos；MSE 也可能给控制台单独域名。
+// 末尾斜杠去掉，避免拼出 //v3/console 这种路径。
+func serviceBase(profile ConnectionProfile) string {
+	base := strings.TrimSpace(profile.ServiceBaseURL)
+	if base == "" {
+		return profile.BaseURL
+	}
+	return strings.TrimRight(base, "/")
+}
+
 func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServicesRequest) (ServicePage, error) {
 	client := p.clientFor(profile)
 	namespace := normalizeMSERequestNamespace(profile, req.Namespace)
@@ -269,7 +283,7 @@ func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServices
 		pageSize = 200
 	}
 	page, err := client.ListServices(
-		profile.BaseURL,
+		serviceBase(profile),
 		profile.AccessToken,
 		profile.APIVersion,
 		namespace,
@@ -298,7 +312,7 @@ func (p *NacosProvider) GetService(profile ConnectionProfile, ref ServiceRef, re
 	group := normalizeMSERequestGroup(profile, ref.Group)
 
 	info, err := client.ListInstances(
-		profile.BaseURL,
+		serviceBase(profile),
 		profile.AccessToken,
 		profile.APIVersion,
 		namespace,
@@ -374,4 +388,29 @@ func (p *NacosProvider) GetService(profile ConnectionProfile, ref ServiceRef, re
 		}
 	}
 	return detail, nil
+}
+
+// ProbeService 单独探一次服务发现链路：拉一页服务名即可。
+//
+// 不打全量：pageSize=1 足够证明「接口存在 + 有权限 + 解析得通」，
+// 代价是一次 GET，不会在大命名空间上拖住测试连接的按钮。
+func (p *NacosProvider) ProbeService(profile ConnectionProfile) ServiceProbe {
+	started := time.Now()
+	page, err := p.ListServices(profile, ListServicesRequest{
+		Namespace: profile.NamespaceForProbe(),
+		Group:     "",
+		PageNo:    1,
+		PageSize:  1,
+	})
+	probe := ServiceProbe{ElapsedMs: time.Since(started).Milliseconds()}
+	if err != nil {
+		probe.Message = err.Error()
+		return probe
+	}
+	probe.OK = true
+	probe.ServiceCount = page.TotalCount
+	if probe.ServiceCount == 0 {
+		probe.ServiceCount = int64(len(page.Names))
+	}
+	return probe
 }

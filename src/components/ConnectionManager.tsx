@@ -29,7 +29,7 @@ import {
   type SecretEditNotice,
   type SSHSecretField,
 } from "../lib/credentialSecrets";
-import { clearToken, listNamespaces, testConnection, type Namespace } from "../api/nacos";
+import { clearToken, listNamespaces, probeServiceForConnection, testConnection, type Namespace } from "../api/nacos";
 import { selectLocalSnapshotDirectory, validateLocalSnapshotDirectory, type LocalSnapshotValidation } from "../api/app";
 import { useTranslation } from "../i18n";
 import { localizeDefaultName, sourceLabel } from "../lib/defaultNameCopy";
@@ -94,6 +94,7 @@ const emptyDraft = (environmentName = DEFAULT_ENVIRONMENT_NAME): Draft => ({
   password: "",
   defaultNamespace: "",
   defaultGroup: "",
+  serviceBaseUrl: "",
   sshConfig: undefined,
   sshProfileId: "",
   useProxy: false,
@@ -468,6 +469,8 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
   const [sshProfiles, setSSHProfiles] = useState<SSHProfile[]>(() => loadSSHProfiles());
   const [draft, setDraft] = useState<Draft>(emptyDraft(defaultNewEnvironment));
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // 测试连接的第二行：服务发现链路单独报（「配置通、服务不通」是真实故障形态）
+  const [serviceProbe, setServiceProbe] = useState<{ ok: boolean; text: string } | null>(null);
   const [testTrace, setTestTrace] = useState<TestTrace | null>(null);
   const [testResultKey, setTestResultKey] = useState<string | null>(null);
   const [testingKey, setTestingKey] = useState<string | null>(null);
@@ -488,6 +491,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
   const [renamingProject, setRenamingProject] = useState<{ oldName: string; value: string } | null>(null);
   // 待确认删除的连接 id（点一次 × 进入确认态，再点才删）
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
+  const [serviceBaseModeChoice, setServiceBaseModeChoice] = useState<"" | "same" | "console" | "custom">("");
   const [showSSHConfig, setShowSSHConfig] = useState(false);
   // 读库是异步的：用户在读回来之前切到别的连接/新建表单时，这一份过期结果必须丢掉（轮142 C）。
   const openSeqRef = useRef(0);
@@ -697,6 +701,29 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     )
   );
   const accessMode = showSSHConfig || draft.sshConfig || draft.sshProfileId ? "ssh" : "direct";
+
+  // 「服务发现基址」的三个选项：与主地址相同 / 控制台 8080（自建 Nacos 3 常见形态）/ 自定义。
+  // 控制台地址由主地址推导——把端口换成 8080、丢掉 /nacos 之类前缀；
+  // 推不出来就退化成自定义输入，避免给出一个错的地址。
+  const consoleBaseHint = (() => {
+    const base = (draft.baseUrl ?? "").trim();
+    if (!base) return "";
+    try {
+      const parsed = new URL(base);
+      parsed.port = "8080";
+      parsed.pathname = "";
+      parsed.search = "";
+      return `${parsed.protocol}//${parsed.host}`;
+    } catch {
+      return "";
+    }
+  })();
+  const normalizedServiceBase = (draft.serviceBaseUrl ?? "").trim().replace(/\/+$/, "");
+  const derivedServiceBaseMode =
+    normalizedServiceBase === "" ? "same" : consoleBaseHint && normalizedServiceBase === consoleBaseHint ? "console" : "custom";
+  // 用户手选过的档位优先：选「自定义…」但还没填字时，值仍是空串，
+  // 但界面必须停在自定义（否则输入框会瞬间消失，永远填不进去）。
+  const serviceBaseMode = serviceBaseModeChoice || derivedServiceBaseMode;
   const nacosSourceNamePresets = [
     { label: t("connection.sourcePresetPublic"), mode: "direct" as const },
     { label: t("connection.sourcePresetCloudIntranet"), mode: "direct" as const },
@@ -1165,6 +1192,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
       baseUrl: toSave.sourceType === "local-snapshot" ? toSave.localPath?.trim() || "" : toSave.baseUrl.trim(),
       defaultNamespace: providerDefaultNamespace(toSave),
       defaultGroup: toSave.provider === "nacos" ? (toSave.defaultGroup ?? "").trim() : "",
+      serviceBaseUrl: toSave.provider === "nacos" ? (toSave.serviceBaseUrl ?? "").trim() : "",
       apolloEnv: toSave.apolloEnv?.trim() || "",
       apolloAppId: toSave.apolloAppId?.trim() || "",
       apolloCluster: toSave.apolloCluster?.trim() || "",
@@ -1250,6 +1278,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     const snapshot: Draft = {
       ...draft,
       defaultGroup: draft.provider === "nacos" ? (draft.defaultGroup ?? "").trim() : "",
+      serviceBaseUrl: draft.provider === "nacos" ? (draft.serviceBaseUrl ?? "").trim() : "",
       defaultNamespace: providerDefaultNamespace(draft),
       tags: [...(draft.tags ?? [])],
       sshConfig: draft.sshConfig ? { ...draft.sshConfig } : undefined,
@@ -1257,6 +1286,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     const snapshotKey = connectionTestKey(snapshot);
     setTestTrace(null);
     setTestMsg(null);
+    setServiceProbe(null);
     setTestResultKey(snapshotKey);
 
     if (snapshot.sourceType === "local-snapshot") {
@@ -1282,6 +1312,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
             t
           )
         );
+        void probeServiceLine({ ...(snapshot as Connection), id: snapshot.id ?? "test" }, snapshotKey);
       } else {
         // 无账号：尝试无鉴权访问命名空间接口验证可达性
         if (currentTestKeyRef.current !== snapshotKey) return;
@@ -1290,6 +1321,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
           text: t("connection.testConnectedNoAuth", { latency: latencyText(t, startedAt) }),
         });
         setTestTrace(buildConnectionTrace(snapshot, startedAt, true, t("connection.traceConnectedNoAuth"), t));
+        void probeServiceLine({ ...(snapshot as Connection), id: snapshot.id ?? "test" }, snapshotKey);
       }
     } catch (e) {
       if (currentTestKeyRef.current !== snapshotKey) return;
@@ -1298,6 +1330,24 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
       setTestTrace(buildConnectionTrace(snapshot, startedAt, false, message, t));
     } finally {
       setTestingKey((current) => (current === snapshotKey ? null : current));
+    }
+  };
+
+  // 服务发现链路单独探一次：只对 Nacos 有意义，失败也只影响这一行，不推翻配置链路的成功。
+  const probeServiceLine = async (conn: Connection, snapshotKey: string) => {
+    if ((conn.provider ?? "nacos") !== "nacos" || conn.sourceType === "local-snapshot") return;
+    try {
+      const probe = await probeServiceForConnection(conn);
+      if (currentTestKeyRef.current !== snapshotKey) return;
+      setServiceProbe({
+        ok: probe.ok,
+        text: probe.ok
+          ? t("connection.serviceProbeOk", { count: probe.serviceCount, ms: probe.elapsedMs })
+          : t("connection.serviceProbeFailed", { message: probe.message || t("connection.serviceProbeNoDetail") }),
+      });
+    } catch (e) {
+      if (currentTestKeyRef.current !== snapshotKey) return;
+      setServiceProbe({ ok: false, text: errorText(e) });
     }
   };
 
@@ -2244,6 +2294,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
                 )}
               </label>
               {draft.provider === "nacos" && (
+                <>
                 <label className="field">
                   <FieldLabel {...fieldLabelProps} tip={t("connection.defaultGroupHelp")}>
                     {t("connection.defaultGroup")}
@@ -2259,6 +2310,48 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
                     onChange={(e) => set({ defaultGroup: e.target.value })}
                   />
                 </label>
+                <label className="field">
+                  <FieldLabel {...fieldLabelProps} tip={t("connection.serviceBaseHelp")}>
+                    {t("connection.serviceBase")}
+                  </FieldLabel>
+                  <select
+                    className="search-input wide"
+                    value={serviceBaseMode}
+                    onChange={(e) => {
+                      const mode = e.target.value as "same" | "console" | "custom";
+                      setServiceBaseModeChoice(mode);
+                      if (mode === "console") set({ serviceBaseUrl: consoleBaseHint });
+                      else if (mode === "same") set({ serviceBaseUrl: "" });
+                      else set({ serviceBaseUrl: draft.serviceBaseUrl && draft.serviceBaseUrl !== consoleBaseHint ? draft.serviceBaseUrl : "" });
+                    }}
+                  >
+                    <option value="same">{t("connection.serviceBaseSame")}</option>
+                    <option value="console">{t("connection.serviceBaseConsole")}</option>
+                    <option value="custom">{t("connection.serviceBaseCustom")}</option>
+                  </select>
+                  <div className="field-hint">{t("connection.serviceBaseHint")}</div>
+                </label>
+                {serviceBaseMode === "custom" && (
+                  <label className="field">
+                    <FieldLabel {...fieldLabelProps} tip={t("connection.serviceBaseCustomHelp")}>
+                      {t("connection.serviceBaseCustomLabel")}
+                    </FieldLabel>
+                    <input
+                      type="text"
+                      className="search-input wide mono"
+                      value={draft.serviceBaseUrl ?? ""}
+                      placeholder="https://mse-xxx.aliyuncs.com/nacos"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      onChange={(e) => {
+                        setServiceBaseModeChoice("custom");
+                        set({ serviceBaseUrl: e.target.value });
+                      }}
+                    />
+                  </label>
+                )}
+                </>
               )}
             </section>
           )}
@@ -2457,6 +2550,16 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
                 {!visibleTestMsg.ok && <CopyButton text={visibleTestMsg.text} label={t("common.copyError")} />}
               </div>
             )
+          )}
+          {visibleTestMsg && serviceProbe && (
+            <div
+              className={`test-msg ${serviceProbe.ok ? "ok" : "err"}`}
+              {...statusMessageProps(serviceProbe.ok ? "success" : "error")}
+            >
+              <span className="test-msg-text" title={serviceProbe.text}>
+                {serviceProbe.text}
+              </span>
+            </div>
           )}
 
           <div className="conn-form-actions">

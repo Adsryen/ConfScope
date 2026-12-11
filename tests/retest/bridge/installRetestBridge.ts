@@ -45,6 +45,7 @@ const WAILS_METHODS = [
   "ConfigCenterGetHistoryDetail",
   "ConfigCenterTestConnection",
   "ConfigCenterServiceCapability",
+  "ConfigCenterProbeService",
   "ConfigCenterListServices",
   "ConfigCenterGetService",
   "NacosDetectVersion",

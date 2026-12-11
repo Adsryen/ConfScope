@@ -1406,3 +1406,47 @@ describe("ConnectionManager", () => {
     });
   });
 });
+
+describe("服务发现基址", () => {
+  it("默认与主地址相同：保存时 serviceBaseUrl 为空", async () => {
+    const onChange = vi.fn();
+    renderManager(onChange);
+    await screen.findByText("已保存连接");
+    fireEvent.click(screen.getByText("新增来源"));
+    saveConnection({ name: "svc-base-default", project: "订单系统", environment: "开发", source: "云上公网" });
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const saved = onChange.mock.calls.at(-1)?.[0] as Array<{ serviceBaseUrl?: string; name?: string }>;
+    const conn = saved.find((item) => item.name === "svc-base-default");
+    expect(conn).toBeTruthy();
+    expect(conn?.serviceBaseUrl ?? "").toBe("");
+  });
+
+  it("选控制台 8080 时按主地址推导（丢掉 /nacos）", async () => {
+    const onChange = vi.fn();
+    renderManager(onChange);
+    await screen.findByText("已保存连接");
+    fireEvent.click(screen.getByText("新增来源"));
+    fireEvent.change(fieldByLabel("目标地址"), { target: { value: "http://10.12.8.31:8848/nacos" } });
+    fireEvent.change(controlByLabel("服务发现基址"), { target: { value: "console" } });
+    saveConnection({ name: "svc-base-console", project: "订单系统", environment: "开发", source: "云上公网", baseUrl: "http://10.12.8.31:8848/nacos" });
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const saved = onChange.mock.calls.at(-1)?.[0] as Array<{ serviceBaseUrl?: string; name?: string }>;
+    const conn = saved.find((item) => item.name === "svc-base-console");
+    expect(conn?.serviceBaseUrl).toBe("http://10.12.8.31:8080");
+  });
+
+  it("选自定义时出现输入框，填什么存什么", async () => {
+    const onChange = vi.fn();
+    renderManager(onChange);
+    await screen.findByText("已保存连接");
+    fireEvent.click(screen.getByText("新增来源"));
+    fireEvent.change(controlByLabel("服务发现基址"), { target: { value: "custom" } });
+    const input = screen.getByPlaceholderText("https://mse-xxx.aliyuncs.com/nacos") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "https://mse.example.com/nacos" } });
+    saveConnection({ name: "svc-base-custom", project: "订单系统", environment: "开发", source: "云上公网" });
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const saved = onChange.mock.calls.at(-1)?.[0] as Array<{ serviceBaseUrl?: string; name?: string }>;
+    const conn = saved.find((item) => item.name === "svc-base-custom");
+    expect(conn?.serviceBaseUrl).toBe("https://mse.example.com/nacos");
+  });
+});
