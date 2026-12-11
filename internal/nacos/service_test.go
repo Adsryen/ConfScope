@@ -254,6 +254,10 @@ func TestServicePathsFallBackForV1DeclaredConnection(t *testing.T) {
 		case "/v1/ns/service/list":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"status":500,"error":"Internal Server Error","message":"No static resource v1/ns/service/list.","path":"/v1/ns/service/list"}`))
+		case "/v2/ns/service/list", "/nacos/v2/ns/service/list":
+			// 混血部署里 v2 也可能不存在，继续往下一代找
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"status":404,"error":"Not Found","path":"/v2/ns/service/list"}`))
 		case "/v3/console/ns/service/list":
 			_, _ = w.Write([]byte(`{"code":0,"data":{"count":1,"services":["order-service"]},"message":"success"}`))
 		default:
@@ -267,5 +271,62 @@ func TestServicePathsFallBackForV1DeclaredConnection(t *testing.T) {
 	}
 	if len(page.Names) != 1 || page.Names[0] != "order-service" {
 		t.Fatalf("回退后的服务列表解析失败: %+v", page)
+	}
+}
+
+// Nacos 2 的 naming 有 v2（/v2/ns/*，回参 {code,message,data}）与 v1 两套。
+// v2 声明优先走 v2；v2 不可用时回退 v1。这条用例钉住 v2 的解析与优先级。
+func TestServicePathsPreferV2WhenDeclared(t *testing.T) {
+	hits := []string{}
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		hits = append(hits, r.URL.Path)
+		switch r.URL.Path {
+		case "/v2/ns/service/list":
+			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"count":1,"services":["order-service"]}}`))
+		default:
+			t.Fatalf("v2 可用时不该再打 %s", r.URL.Path)
+		}
+	})
+
+	page, err := NewClient().ListServices(server.URL, "", "v2", "public", "DEFAULT_GROUP", 1, 50)
+	if err != nil {
+		t.Fatalf("ListServices(v2): %v", err)
+	}
+	if len(page.Names) != 1 || page.Names[0] != "order-service" {
+		t.Fatalf("v2 服务列表解析失败: %+v", page)
+	}
+	if hits[0] != "/v2/ns/service/list" {
+		t.Fatalf("v2 声明应先走 v2，实际顺序: %v", hits)
+	}
+}
+
+// v2 的实例列表仍是 ServiceInfo 形状（data 里带 hosts），与 v1 一致但多一层包封。
+func TestListInstancesV2Envelope(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/ns/instance/list" {
+			t.Fatalf("未预期路径: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{
+			"name":"DEFAULT_GROUP@@order-service","groupName":"DEFAULT_GROUP","clusters":"",
+			"reachProtectionThreshold":false,"lastRefTime":1796952585164,
+			"hosts":[{"ip":"10.0.0.1","port":8080,"weight":2.0,"healthy":true,"enabled":true,
+			"ephemeral":true,"clusterName":"BJ-1","serviceName":"DEFAULT_GROUP@@order-service",
+			"metadata":{"zone":"bj-1a"},"instanceHeartBeatInterval":5000}]
+		}}`))
+	})
+
+	info, err := NewClient().ListInstances(server.URL, "", "v2", "public", "DEFAULT_GROUP", "order-service", "", false)
+	if err != nil {
+		t.Fatalf("ListInstances(v2): %v", err)
+	}
+	if info.Name != "order-service" || len(info.Hosts) != 1 {
+		t.Fatalf("v2 实例列表解析失败: %+v", info)
+	}
+	host := info.Hosts[0]
+	if host.Weight != 2 || host.HeartBeatInterval != 5000 || host.Metadata["zone"] != "bj-1a" {
+		t.Fatalf("v2 实例字段不对: %+v", host)
+	}
+	if info.LastRefTime != 1796952585164 {
+		t.Fatalf("v2 lastRefTime 未解析: %d", info.LastRefTime)
 	}
 }

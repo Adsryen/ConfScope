@@ -126,7 +126,7 @@ func (c *Client) getTextStatus(baseURL, path string, query url.Values, accessTok
 
 // getTextOnce 执行单次 GET 请求（含 context-path 404 回退重试）。
 func (c *Client) getTextOnce(baseURL, path string, query url.Values, accessToken string, version apiVersion) (string, error, int) {
-	if version == apiV1 && accessToken != "" {
+	if (version == apiV1 || version == apiV2) && accessToken != "" {
 		query.Set("accessToken", accessToken)
 	}
 
@@ -184,7 +184,7 @@ func (c *Client) getJSONStatus(baseURL, path string, query url.Values, accessTok
 	if err := dec.Decode(&v); err != nil {
 		return nil, 200, fmt.Errorf("解析响应 JSON 失败: %w —— %s", err, truncate(text))
 	}
-	if version == apiV3 {
+	if version == apiV3 || version == apiV2 {
 		obj := asObject(v)
 		if obj != nil {
 			if _, ok := obj["code"]; ok {
@@ -218,7 +218,7 @@ func (c *Client) sendForm(method, baseURL, path string, query url.Values, form u
 
 // sendFormOnce 执行单次 form-encoded 请求（含 context-path 404 回退重试）。
 func (c *Client) sendFormOnce(method, baseURL, path string, query url.Values, form url.Values, accessToken string, version apiVersion) (string, error, int) {
-	if version == apiV1 && accessToken != "" {
+	if (version == apiV1 || version == apiV2) && accessToken != "" {
 		query.Set("accessToken", accessToken)
 	}
 

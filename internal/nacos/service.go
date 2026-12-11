@@ -40,16 +40,19 @@ var servicePathCandidates = map[string][]string{
 	// 只按声明的版本一条道走到黑，就会在看到 500「No static resource v1/ns/...」时彻底卡住。
 	"serviceList": {
 		"/v1/ns/service/list",
+		"/v2/ns/service/list",
 		"/v3/console/ns/service/list",
 		"/v3/admin/ns/service/list",
 	},
 	"instanceList": {
 		"/v1/ns/instance/list",
+		"/v2/ns/instance/list",
 		"/v3/client/ns/instance/list",
 		"/v3/admin/ns/instance/list",
 	},
 	"service": {
 		"/v1/ns/service",
+		"/v2/ns/service",
 		"/v3/console/ns/service",
 		"/v3/admin/ns/service",
 	},
@@ -68,7 +71,7 @@ func (c *Client) serviceGet(baseURL, accessToken string, version apiVersion, kin
 	// 把「本代优先」的顺序排到前面：v3 连接先试 v3，v1 连接先试 v1。
 	ordered := make([]string, 0, len(candidates))
 	for _, path := range candidates {
-		if (version == apiV3) == strings.HasPrefix(path, "/v3/") {
+		if versionForPath(path, version) == version {
 			ordered = append(ordered, path)
 		}
 	}
@@ -124,10 +127,17 @@ func (c *Client) serviceGet(baseURL, accessToken string, version apiVersion, kin
 		kind, strings.Join(triedPaths, "、"), lastErr)
 }
 
-// versionForPath 决定用哪一套响应约定去解：/v3 的响应带 code/data 包装，需要按 v3 解包。
+// versionForPath 决定用哪一套响应约定去解：
+// /v2 与 /v3 的响应都带 {code,message,data} 包装，按各自那一代解包；v1 原样。
 func versionForPath(path string, declared apiVersion) apiVersion {
 	if strings.HasPrefix(path, "/v3/") {
 		return apiV3
+	}
+	if strings.HasPrefix(path, "/v2/") {
+		return apiV2
+	}
+	if strings.HasPrefix(path, "/v1/") {
+		return apiV1
 	}
 	return declared
 }
