@@ -29,7 +29,7 @@ type Client struct {
 	// servicePaths 缓存「服务发现的哪个候选路径在这个实例上可用」。
 	// Nacos 2.x 与 3.x 把 naming 拆到了不同前缀（3.x 还分 admin/client/console），
 	// 每次请求都试一遍候选会多几次 404；命中一次记住即可。
-	servicePaths sync.Map
+	servicePaths *sync.Map
 }
 
 // NewClient 创建 Nacos HTTP 客户端。
@@ -63,7 +63,8 @@ func newClientWithProxy(useProxy bool) *Client {
 				Proxy:               proxyFunc,                             // 仅当 useProxy=true 时启用环境代理。
 			},
 		},
-		clock: time.Now,
+		clock:        time.Now,
+		servicePaths: &sync.Map{},
 	}
 }
 
