@@ -160,6 +160,16 @@ func isMissingEndpoint(err error) bool {
 type ServiceNamePage struct {
 	Count int64
 	Names []string
+	// Entries 带分组 —— /v1/ns/catalog/services 会给出每个服务所属的 group。
+	// 之前的实现只知道服务名，于是「服务在自定义分组里」这一整类环境永远列不出来：
+	// /v1/ns/service/list 的 groupName 是硬过滤，传 DEFAULT_GROUP 就只看得见默认分组。
+	Entries []ServiceEntry
+}
+
+// ServiceEntry 一个服务：名字 + 分组（分组非默认时界面要标出来）。
+type ServiceEntry struct {
+	Name  string
+	Group string
 }
 
 // Instance 单个注册实例。
@@ -213,6 +223,12 @@ func (c *Client) ListServices(baseURL, accessToken, apiVersion, namespace, group
 	query.Set("pageSize", strconv.FormatInt(pageSize, 10))
 	setNonEmpty(query, "namespaceId", namespace)
 	setNonEmpty(query, "groupName", group)
+
+	// 先走 catalog：它是唯一能一次列出「所有分组」的接口（每条带 groupName）。
+	// 失败再回退到 /ns/service/list —— 那条按 groupName 硬过滤，只能拿到一组。
+	if catalog, err := c.listServicesViaCatalog(baseURL, accessToken, version, namespace, pageNo, pageSize); err == nil && len(catalog.Names) > 0 {
+		return catalog, nil
+	}
 
 	data, err := c.serviceGet(baseURL, accessToken, version, "serviceList", query)
 	if err != nil {
@@ -379,4 +395,41 @@ func stringMap(v any) map[string]string {
 		out[key] = stringValue(raw)
 	}
 	return out
+}
+
+// listServicesViaCatalog 用 /v1/ns/catalog/services 列服务：它返回每个服务的 groupName，
+// 因此能一次看到**所有分组**。这是唯一能解决「服务在自定义分组里、列表却永远是 0」的接口：
+// /v1/ns/service/list 的 groupName 是硬过滤，不给就默认 DEFAULT_GROUP。
+//
+// 只走 v1：实测 Nacos 2.3.2 的 /v2/ns/catalog/services 是 404；3.x 的 catalog 在 admin 下且需要权限。
+func (c *Client) listServicesViaCatalog(baseURL, accessToken string, version apiVersion, namespace string, pageNo, pageSize int64) (ServiceNamePage, error) {
+	query := url.Values{}
+	query.Set("pageNo", strconv.FormatInt(pageNo, 10))
+	query.Set("pageSize", strconv.FormatInt(pageSize, 10))
+	setNonEmpty(query, "namespaceId", namespace)
+
+	data, status, err := c.getJSONStatus(baseURL, "/v1/ns/catalog/services", query, accessToken, apiV1)
+	if err != nil {
+		_ = status
+		return ServiceNamePage{}, err
+	}
+	obj := unwrapV2(data)
+	page := ServiceNamePage{Count: i(obj, "count")}
+	for _, item := range asArray(obj["serviceList"]) {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := sAny(entry, "name", "serviceName")
+		if name == "" {
+			continue
+		}
+		group := s(entry, "groupName")
+		if group == "" {
+			group = "DEFAULT_GROUP"
+		}
+		page.Names = append(page.Names, name)
+		page.Entries = append(page.Entries, ServiceEntry{Name: name, Group: group})
+	}
+	return page, nil
 }

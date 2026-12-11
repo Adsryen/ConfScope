@@ -264,9 +264,17 @@ type ListServicesRequest struct {
 //
 // Truncated 为真表示服务端给出的总数大于本次返回的条数（Nacos 1.x 不分页，
 // 只回一个切片窗口）。上层必须把它显示成「已截断」，不能当完整列表用。
+// ServiceEntry 服务名 + 分组：分组非 DEFAULT_GROUP 时界面要标出来，
+// 点进去也要用这个分组查实例（服务身份是 group+name）。
+type ServiceEntry struct {
+	Name  string `json:"name"`
+	Group string `json:"group"`
+}
+
 type ServicePage struct {
 	TotalCount int64    `json:"totalCount"`
-	Names      []string `json:"names"`
+	Names      []string       `json:"names"`
+	Entries    []ServiceEntry `json:"entries"`
 	Truncated  bool     `json:"truncated"`
 }
 

@@ -177,7 +177,7 @@ func TestServiceBaseOverridesOnlyForServiceDiscovery(t *testing.T) {
 	if _, err := provider.ListServices(profile, ListServicesRequest{Namespace: "public", Group: "DEFAULT_GROUP"}); err != nil {
 		t.Fatalf("ListServices: %v", err)
 	}
-	if serviceHits != 1 {
+	if serviceHits < 1 {
 		t.Fatalf("服务请求应打到服务发现基址，实际 %d 次", serviceHits)
 	}
 
@@ -194,14 +194,16 @@ func TestServiceBaseFallsBackToMainURL(t *testing.T) {
 	var hits int
 	main := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
 		hits++
-		_, _ = w.Write([]byte(`{"code":0,"data":{"count":0,"services":[]},"message":"success"}`))
+		// catalog 与 /ns/service/list 都可能被问；只要结果为空就算成功返回。
+		_, _ = w.Write([]byte(`{"code":0,"data":{"count":0,"services":[],"serviceList":[]},"message":"success"}`))
 	})
 	profile := serviceProfile(main.URL)
 	provider := NewNacosProvider(nacos.NewClient())
 	if _, err := provider.ListServices(profile, ListServicesRequest{Namespace: "public"}); err != nil {
 		t.Fatalf("ListServices: %v", err)
 	}
-	if hits != 1 {
+	// 现在会先试 catalog 再回退到按组列，次数不再固定为 1；断言「打到了主地址」即可。
+	if hits < 1 {
 		t.Fatalf("空值时应打主地址，实际 %d 次", hits)
 	}
 }

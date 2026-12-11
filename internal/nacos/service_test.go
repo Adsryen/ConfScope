@@ -27,6 +27,12 @@ func newServiceTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Serv
 
 func TestListServicesParsesDoms(t *testing.T) {
 	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/ns/catalog/services" || r.URL.Path == "/nacos/v1/ns/catalog/services" {
+			// 这条用例验的是「按组列」的解析；catalog 显式当作不可用。
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"status":404}`))
+			return
+		}
 		if r.URL.Path != "/v1/ns/service/list" {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
@@ -191,6 +197,9 @@ func TestServicePathsFallBackToV3(t *testing.T) {
 	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		hits[r.URL.Path]++
 		switch r.URL.Path {
+		case "/v1/ns/catalog/services":
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"status":501,"error":"Not Implemented"}`))
 		case "/v1/ns/service/list":
 			w.WriteHeader(http.StatusNotImplemented)
 			_, _ = w.Write([]byte(`{"status":501,"error":"Not Implemented"}`))
@@ -253,6 +262,10 @@ func TestListInstancesAcceptsV3ArrayShape(t *testing.T) {
 func TestServicePathsFallBackForV1DeclaredConnection(t *testing.T) {
 	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/v1/ns/catalog/services", "/nacos/v1/ns/catalog/services":
+			// catalog 也当作不存在，逼它走「按组列 → 逐代回退」那条路
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"status":404,"error":"Not Found"}`))
 		case "/v1/ns/service/list":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte(`{"status":500,"error":"Internal Server Error","message":"No static resource v1/ns/service/list.","path":"/v1/ns/service/list"}`))
@@ -283,6 +296,9 @@ func TestServicePathsPreferV2WhenDeclared(t *testing.T) {
 	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		hits = append(hits, r.URL.Path)
 		switch r.URL.Path {
+		case "/v1/ns/catalog/services", "/nacos/v1/ns/catalog/services":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"status":404}`))
 		case "/v2/ns/service/list":
 			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"count":1,"services":["order-service"]}}`))
 		default:
@@ -297,8 +313,11 @@ func TestServicePathsPreferV2WhenDeclared(t *testing.T) {
 	if len(page.Names) != 1 || page.Names[0] != "order-service" {
 		t.Fatalf("v2 服务列表解析失败: %+v", page)
 	}
-	if hits[0] != "/v2/ns/service/list" {
-		t.Fatalf("v2 声明应先走 v2，实际顺序: %v", hits)
+	// catalog 只走 v1，这里被显式 404，所以真正取数的那次必须是 v2。
+	for _, path := range hits {
+		if path == "/v1/ns/service/list" {
+			t.Fatalf("v2 声明不该回退到 v1 按组列，实际顺序: %v", hits)
+		}
 	}
 }
 
@@ -374,7 +393,60 @@ func TestListServicesTimeoutIsError(t *testing.T) {
 	if err == nil {
 		t.Fatal("服务端超时必须报错")
 	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
+	// 现在会先试 catalog 再回退，单次超时 80ms × 两次请求 + 退避，放宽到 8s 仍能证明「没有挂死」。
+	if elapsed := time.Since(started); elapsed > 8*time.Second {
 		t.Fatalf("超时没有生效，耗时 %v", elapsed)
+	}
+}
+
+// 自定义分组里的服务必须能列出来。
+//
+// 真实故障：用户的自建 Nacos 有服务，界面却显示「共 0 个服务」。
+// 原因是 /v1/ns/service/list 的 groupName 是硬过滤（不给就默认 DEFAULT_GROUP），
+// 服务注册在 CUSTOM_GROUP 里就永远列不出来。修法是先走 catalog（带 groupName）。
+func TestListServicesIncludesCustomGroups(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/ns/catalog/services" {
+			_, _ = w.Write([]byte(`{"count":2,"serviceList":[
+				{"name":"order-service","groupName":"DEFAULT_GROUP"},
+				{"name":"billing-service","groupName":"CUSTOM_GROUP"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"status":404}`))
+	})
+
+	page, err := NewClient().ListServices(server.URL, "", "v1", "public", "DEFAULT_GROUP", 1, 500)
+	if err != nil {
+		t.Fatalf("ListServices: %v", err)
+	}
+	if len(page.Names) != 2 {
+		t.Fatalf("应列出两个分组共 2 个服务，实际 %v", page.Names)
+	}
+	groups := map[string]string{}
+	for _, e := range page.Entries {
+		groups[e.Name] = e.Group
+	}
+	if groups["billing-service"] != "CUSTOM_GROUP" {
+		t.Fatalf("自定义分组没解析出来: %+v", page.Entries)
+	}
+}
+
+// catalog 不可用时回退到按组列（老版本 Nacos / 权限不足）。
+func TestListServicesFallsBackToGroupList(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/ns/catalog/services" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"status":404}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"count":1,"doms":["order-service"]}`))
+	})
+	page, err := NewClient().ListServices(server.URL, "", "v1", "public", "DEFAULT_GROUP", 1, 500)
+	if err != nil {
+		t.Fatalf("ListServices: %v", err)
+	}
+	if len(page.Names) != 1 || page.Names[0] != "order-service" {
+		t.Fatalf("回退结果不对: %+v", page)
 	}
 }

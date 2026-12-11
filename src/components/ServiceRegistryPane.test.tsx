@@ -96,6 +96,10 @@ describe("服务注册三列", () => {
     api.listServicesForConnection.mockResolvedValue({
       totalCount: 2,
       names: ["order-service", "gateway-service"],
+      entries: [
+        { name: "order-service", group: "DEFAULT_GROUP" },
+        { name: "gateway-service", group: "CUSTOM_GROUP" },
+      ],
       truncated: false,
     });
     api.getServiceForConnection.mockResolvedValue(detail());
@@ -127,7 +131,12 @@ describe("服务注册三列", () => {
   });
 
   it("成功加载后显示「刷新于 …」，并可在不切页签的情况下手动刷新", async () => {
-    api.listServicesForConnection.mockResolvedValue({ totalCount: 1, names: ["order-service"], truncated: false });
+    api.listServicesForConnection.mockResolvedValue({
+      totalCount: 1,
+      names: ["order-service"],
+      entries: [{ name: "order-service", group: "DEFAULT_GROUP" }],
+      truncated: false,
+    });
     render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported /></I18nProvider>);
 
     await waitFor(() => expect(screen.getAllByText(/刷新于/).length).toBeGreaterThan(0));

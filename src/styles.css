@@ -10319,6 +10319,7 @@ button.diff-workflow-step-btn:hover {
 .about-content,
 
 /* 服务注册三列：服务名与实例摘要都带省略号，必须能选中复制 */
+.svc-chip,
 .svc-row-name,
 .svc-row-meta,
 .svc-field-value,
@@ -10676,4 +10677,19 @@ button.diff-workflow-step-btn:hover {
   padding: 0 12px 6px;
   font-size: 11px;
   color: var(--text-dim);
+}
+
+/* 服务分组 chip：非 DEFAULT_GROUP 时才出现，说明这个服务不在默认分组里。 */
+.svc-chip {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg3);
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

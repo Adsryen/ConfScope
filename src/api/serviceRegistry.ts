@@ -31,9 +31,16 @@ export interface ListServicesRequest {
   pageSize: number;
 }
 
+export interface ServiceEntry {
+  name: string;
+  /** 分组；非 DEFAULT_GROUP 时列表要标出来，点进去也用这个分组查实例。 */
+  group: string;
+}
+
 export interface ServicePage {
   totalCount: number;
   names: string[];
+  entries: ServiceEntry[];
   /** 服务端总数大于本次返回条数：界面要显示「已截断」，不能当完整列表。 */
   truncated: boolean;
 }
@@ -111,9 +118,21 @@ export async function listServices(
     ? raw.names.filter((name: unknown): name is string => typeof name === "string" && name !== "")
     : [];
   const totalCount = asNumber(raw?.totalCount, names.length);
+  const rawEntries = Array.isArray(raw?.entries) ? (raw.entries as Record<string, unknown>[]) : [];
+  const entries: ServiceEntry[] = rawEntries
+    .map((item) => ({
+      name: asString(item?.name),
+      group: asString(item?.group) || "DEFAULT_GROUP",
+    }))
+    .filter((item) => item.name !== "");
   return {
     totalCount,
     names,
+    // 带分组的条目：catalog 给得出，按组列的回退路径只给名字（分组取请求里那一个）。
+    entries:
+      entries.length > 0
+        ? entries
+        : names.map((name: string) => ({ name, group: request.group || "DEFAULT_GROUP" })),
     // 后端会给 truncated；老后端没这个字段时按 count 与条数自己判断。
     truncated: asBool(raw?.truncated, totalCount > names.length),
   };

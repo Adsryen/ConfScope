@@ -294,9 +294,21 @@ func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServices
 	if err != nil {
 		return ServicePage{}, err
 	}
+	entries := make([]ServiceEntry, 0, len(page.Names))
+	if len(page.Entries) > 0 {
+		for _, item := range page.Entries {
+			entries = append(entries, ServiceEntry{Name: item.Name, Group: item.Group})
+		}
+	} else {
+		// 回退路径（/ns/service/list）只有名字，分组就是请求里那一个。
+		for _, name := range page.Names {
+			entries = append(entries, ServiceEntry{Name: name, Group: group})
+		}
+	}
 	return ServicePage{
 		TotalCount: page.Count,
 		Names:      page.Names,
+		Entries:    entries,
 		Truncated:  page.Count > int64(len(page.Names)),
 	}, nil
 }

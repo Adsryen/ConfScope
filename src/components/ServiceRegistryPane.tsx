@@ -38,6 +38,9 @@ export function ServiceRegistryPane({
   const { t } = useTranslation();
   const [keyword, setKeyword] = useState("");
   const [services, setServices] = useState<string[]>([]);
+  // 服务所属分组：非 DEFAULT_GROUP 时列表要标出来，查实例也要用它。
+  const [serviceGroups, setServiceGroups] = useState<Record<string, string>>({});
+  const [selectedGroup, setSelectedGroup] = useState("");
   const [serviceTotal, setServiceTotal] = useState(0);
   const [truncated, setTruncated] = useState(false);
   const [listLoading, setListLoading] = useState(false);
@@ -62,6 +65,11 @@ export function ServiceRegistryPane({
       const page = await listServicesForConnection(conn, namespace, group);
       if (seq !== requestSeq.current) return;
       setServices(page.names);
+      const nextGroups: Record<string, string> = {};
+      (page.entries ?? []).forEach((entry) => {
+        nextGroups[entry.name] = entry.group;
+      });
+      setServiceGroups(nextGroups);
       setServiceTotal(page.totalCount);
       setTruncated(page.truncated);
       setLastLoadedAt(Date.now());
@@ -98,9 +106,13 @@ export function ServiceRegistryPane({
     setSelectedInstanceId("");
     void (async () => {
       try {
-        const next = await getServiceForConnection(conn, namespace, group, selectedService, {
-          healthyOnly,
-        });
+        const next = await getServiceForConnection(
+          conn,
+          namespace,
+          selectedGroup || group,
+          selectedService,
+          { healthyOnly }
+        );
         if (cancelled) return;
         setDetail(next);
       } catch (error) {
@@ -120,7 +132,7 @@ export function ServiceRegistryPane({
     return () => {
       cancelled = true;
     };
-  }, [conn, namespace, group, selectedService, healthyOnly, supported, t]);
+  }, [conn, namespace, group, selectedGroup, selectedService, healthyOnly, supported, t]);
 
   const visibleServices = useMemo(() => {
     const term = keyword.trim().toLowerCase();
@@ -211,11 +223,19 @@ export function ServiceRegistryPane({
                 type="button"
                 aria-current={name === selectedService ? "true" : undefined}
                 className={`svc-row${name === selectedService ? " active" : ""}`}
-                onClick={() => setSelectedService(name)}
+                onClick={() => {
+                  setSelectedService(name);
+                  setSelectedGroup(serviceGroups[name] ?? "");
+                }}
               >
                 <span className="svc-row-name mono" title={name}>
                   {name}
                 </span>
+                {serviceGroups[name] && serviceGroups[name] !== "DEFAULT_GROUP" ? (
+                  <span className="svc-chip" title={serviceGroups[name]}>
+                    {serviceGroups[name]}
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
