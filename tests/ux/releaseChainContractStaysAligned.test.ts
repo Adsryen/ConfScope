@@ -532,7 +532,9 @@ function wailsVersionGateProblems(script: string): string[] {
     expect(wailsVersionGateProblems(verify)).toEqual([]);
 
     const wails = JSON.parse(readFileSync(join(PROJECT_ROOT, "wails.json"), "utf8")) as { info: { productVersion: string } };
-    expect(wails.info.productVersion, "仓库里提交的 info.productVersion 要跟 package.json 一起进发版提交").toBe(PKG_VERSION);
+    // 预发布版本（1.13.1-beta-r1）的安装包只能写数字核：VIProductVersion 不收 `-beta-r1`。
+    const versionCore = PKG_VERSION.split("-")[0];
+    expect(wails.info.productVersion, "仓库里提交的 info.productVersion 要跟 package.json 一起进发版提交（预发布取数字核）").toBe(versionCore);
 
     expect(wailsVersionGateProblems(verify.replace(/'\.\/wails\.json'/, "'./nope.json'")).length).toBeGreaterThan(0);
     expect(wailsVersionGateProblems(verify.replace('\$WAILS_PRODUCT_VERSION" = "\$VERSION', '\$WAILS_PRODUCT_VERSION" = "0.0.0')).length).toBeGreaterThan(0);
