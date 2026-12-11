@@ -59,12 +59,6 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 - 新增一个 CI 作业，用真 Nacos 镜像跑两代接口的契约，服务端改字段时能先红
   （[0f08c0e](https://github.com/Adsryen/ConfScope/commit/0f08c0e) · `.github/workflows/nacos-contract.yml`）。
 
-### 致谢
-- 服务注册这条线来自 [@Adsryen](https://github.com/Adsryen) 提的 issue，以及在真实
-  自建 Nacos 与阿里云 MSE 上撞到的两个报错——它们把「配置通、服务不通」和
-  「有服务却显示 0 个」这两种形态钉了下来
-  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [e8636ca](https://github.com/Adsryen/ConfScope/commit/e8636ca)）。
-
 ## [1.12.0] - 2026-12-03
 
 ### Added

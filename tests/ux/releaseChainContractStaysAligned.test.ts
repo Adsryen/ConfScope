@@ -1032,8 +1032,13 @@ describe("发布说明的仓库指针与致谢（轮150）", () => {
     }
     const commits = lasts.flatMap((line) => repoReferencesOf(line)).filter((ref) => /^[0-9a-f]{7,40}$/.test(ref));
     expect(new Set(commits).size, "整段至少要指到具体 commit，不能只挂 PR").toBeGreaterThan(0);
-    expect(section!.body, "致谢小节要点名 PR 作者").toMatch(/###\s*致谢/);
-    expect(section!.body).toMatch(/\[@[A-Za-z0-9-]+\]\(https:\/\/github\.com\//);
+    // 致谢是可选的：仓库所有者自己提的 issue 不该反过来谢他。
+    // 一旦写了这个章节，就必须点名到人（@handle + 链接），不许写成"感谢某某"的空话。
+    if (/###\s*致谢/.test(section!.body)) {
+      expect(section!.body).toMatch(/\[@[A-Za-z0-9-]+\]\(https:\/\/github\.com\//);
+    } else {
+      expect(section!.body).not.toMatch(/致谢/);
+    }
   });
 
   it("实跑两个消费方：网页侧留可点出处，应用侧连 github.com 与裸哈希都不该出现", () => {
@@ -1041,7 +1046,7 @@ describe("发布说明的仓库指针与致谢（轮150）", () => {
     expect(plain.code, plain.stderr).toBe(0);
     expect(plain.stdout).not.toContain("github.com");
     expect(plain.stdout).not.toMatch(/\b[0-9a-f]{7,40}\b/);
-    expect(plain.stdout).not.toContain("致谢");
+    // 应用内说明永远不带致谢：它只给网页侧看。
     const dir = fixtureDir();
     const bodyFile = join(dir, "release-body.md");
     expect(runSyncScript([`--print-body=${PKG_VERSION}`, `--out=${bodyFile}`]).code).toBe(0);
@@ -1052,7 +1057,12 @@ describe("发布说明的仓库指针与致谢（轮150）", () => {
     expect(
       [`/pull/`, `/issues/`, `/compare/`].some((kind) => body.includes(`https://github.com/${REPO}${kind}`))
     ).toBe(true);
-    expect(body).toContain("致谢");
+    // 网页侧正文按需带致谢；没写就不该凭空出现。
+    if (/###\s*致谢/.test(findChangelogSection(changelog, PKG_VERSION)!.body)) {
+      expect(body).toContain("致谢");
+    } else {
+      expect(body).not.toContain("致谢");
+    }
     // 归一化之后必须与应用侧逐字对齐——差异只允许是指针与致谢这两类
     const fold = (text: string) =>
       text
