@@ -234,3 +234,42 @@ func TestProbeServiceCountsServices(t *testing.T) {
 		t.Fatalf("探针结果不对: %+v", probe)
 	}
 }
+
+// MSE 发行版 + 有实例 ID 时，服务列表必须走 MSE OpenAPI，而不是去打 Nacos 的 /ns/*。
+func TestMSEUsesOpenAPIForServiceList(t *testing.T) {
+	var mseHits, nacosHits int
+	server := newProviderServiceServer(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("Action") == "ListAnsServices" {
+			mseHits++
+			_, _ = w.Write([]byte(`{"Success":true,"TotalCount":1,"Data":[{"Name":"order-service","GroupName":"CUSTOM_GROUP","IpCount":1,"HealthyInstanceCount":1,"ClusterCount":1}]}`))
+			return
+		}
+		nacosHits++
+		w.WriteHeader(http.StatusNotFound)
+	})
+
+	profile := serviceProfile(server.URL)
+	profile.Distribution = DistributionAliyunMSE
+	profile.AccessKeyID = "ak"
+	profile.AccessKeySecret = "sk"
+	profile.MSEInstanceID = "mse-xxx"
+	profile.MSERegion = "cn-hangzhou"
+
+	// MSE 客户端默认打公网域名；这里用环境变量把它指到测试服务上。
+	t.Setenv("MSE_OPENAPI_ENDPOINT", server.URL)
+
+	page, err := NewNacosProvider(nacos.NewClient()).ListServices(profile, ListServicesRequest{Namespace: "ns-1"})
+	if err != nil {
+		t.Fatalf("ListServices: %v", err)
+	}
+	if mseHits == 0 {
+		t.Fatal("应走 MSE OpenAPI 的 ListAnsServices")
+	}
+	if nacosHits != 0 {
+		t.Fatalf("不该请求 Nacos naming 接口，实际 %d 次", nacosHits)
+	}
+	if len(page.Names) != 1 || page.Entries[0].Group != "CUSTOM_GROUP" {
+		t.Fatalf("结果不对: %+v", page)
+	}
+}

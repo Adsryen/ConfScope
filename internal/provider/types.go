@@ -31,6 +31,11 @@ type ConnectionProfile struct {
 	Distribution Distribution `json:"distribution"`
 	AuthType     AuthType     `json:"authType"`
 	BaseURL      string       `json:"baseUrl"`
+	// MSEInstanceID / MSERegion 只在「阿里云 MSE」发行版下有意义：
+	// MSE 的注册中心不对外开放 Nacos 的 naming 接口，读服务与实例要走 MSE OpenAPI
+	// （ListAnsServices / ListAnsInstances），那两个接口按实例 ID + 地域定位集群。
+	MSEInstanceID string `json:"mseInstanceId"`
+	MSERegion     string `json:"mseRegion"`
 	// ServiceBaseURL 是「服务发现（控制台）」地址，留空表示复用 BaseURL。
 	// 自建 Nacos 3 的 console 在 8080、API 在 8848/nacos，两者不同源；
 	// 混血部署（MSE）还可能出现配置能走 v1、naming 只能走 console 的情况。
@@ -272,10 +277,10 @@ type ServiceEntry struct {
 }
 
 type ServicePage struct {
-	TotalCount int64    `json:"totalCount"`
+	TotalCount int64          `json:"totalCount"`
 	Names      []string       `json:"names"`
 	Entries    []ServiceEntry `json:"entries"`
-	Truncated  bool     `json:"truncated"`
+	Truncated  bool           `json:"truncated"`
 }
 
 // ListInstancesRequest 实例列表查询条件。

@@ -913,7 +913,11 @@
     "serviceBaseCustomHelp": "填服务发现（控制台）地址，例如 https://mse-xxx.aliyuncs.com/nacos；带不带 /nacos 都行。",
     "serviceProbeOk": "服务发现：✓ 正常（读到 {count} 个服务，{ms}ms）",
     "serviceProbeFailed": "服务发现：✗ {message}",
-    "serviceProbeNoDetail": "该实例没有返回可读的服务列表"
+    "serviceProbeNoDetail": "该实例没有返回可读的服务列表",
+    "mseInstance": "MSE 实例 ID",
+    "mseInstanceHelp": "阿里云 MSE 控制台里的实例 ID（形如 mse-cn-xxxxxx）。MSE 不开放 Nacos 的服务接口，读服务要走它的 OpenAPI。",
+    "mseRegion": "MSE 地域",
+    "mseRegionHelp": "实例所在地域，例如 cn-hangzhou。OpenAPI 按地域寻址。"
   },
   "config": {
     "total": "共 {count} 项",

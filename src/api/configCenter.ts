@@ -29,6 +29,9 @@ export interface ConnectionProfile {
   environment: string;
   safetyLevel: string;
   useProxy: boolean;
+  /** 阿里云 MSE：OpenAPI 的实例 ID / 地域；留空则回退到 Nacos naming 接口。 */
+  mseInstanceId?: string;
+  mseRegion?: string;
   /** 服务发现基址；留空表示复用 baseUrl。 */
   serviceBaseUrl?: string;
   apolloEnv: string;

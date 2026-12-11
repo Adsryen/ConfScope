@@ -96,6 +96,9 @@ export interface Connection {
    * 自建 Nacos 3 的 console 在 8080、API 在 8848/nacos；MSE 也可能给控制台单独域名。
    */
   serviceBaseUrl?: string;
+  /** 阿里云 MSE：OpenAPI 的实例 ID 与地域（读注册中心服务要靠它们定位集群）。 */
+  mseInstanceId?: string;
+  mseRegion?: string;
   /** SSH 隧道配置（可选） */
   sshConfig?: SSHConfig;
   /** 全局 SSH 隧道配置档案引用；优先于 sshConfig。 */
@@ -290,6 +293,8 @@ function normalizeStoredConnection(value: unknown): Connection | null {
     "defaultNamespace",
     "defaultGroup",
     "serviceBaseUrl",
+    "mseInstanceId",
+    "mseRegion",
     "sshConfig",
     "sshProfileId",
     "useProxy",
@@ -430,6 +435,8 @@ function normalizeConnection(raw: Partial<Connection> & { id?: string }): Connec
     defaultNamespace: raw.defaultNamespace ?? "",
     defaultGroup: raw.defaultGroup,
     serviceBaseUrl: raw.serviceBaseUrl ?? "",
+    mseInstanceId: raw.mseInstanceId ?? "",
+    mseRegion: raw.mseRegion ?? "",
     sshConfig: raw.sshConfig,
     sshProfileId: raw.sshProfileId ?? "",
     useProxy: raw.useProxy ?? false,

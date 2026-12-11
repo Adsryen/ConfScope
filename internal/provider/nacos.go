@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"confscope/internal/mse"
 	"confscope/internal/nacos"
 )
 
@@ -271,7 +272,34 @@ func serviceBase(profile ConnectionProfile) string {
 	return strings.TrimRight(base, "/")
 }
 
+// mseClientFor 在该连接是「阿里云 MSE + 有实例 ID」时返回 MSE OpenAPI 客户端。
+//
+// MSE 的注册中心不对外开放 Nacos naming（v1/v2/v3、console/admin 全是 404，2026-12-11 实测），
+// 读服务必须走 MSE 自己的 OpenAPI（ListAnsServices / ListAnsInstances）。
+func (p *NacosProvider) mseClientFor(profile ConnectionProfile) *mse.Client {
+	if profile.Distribution != DistributionAliyunMSE {
+		return nil
+	}
+	if strings.TrimSpace(profile.MSEInstanceID) == "" {
+		return nil
+	}
+	return mse.NewClient(profile.AccessKeyID, profile.AccessKeySecret, profile.SecurityToken, profile.MSERegion)
+}
+
 func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServicesRequest) (ServicePage, error) {
+	if mseClient := p.mseClientFor(profile); mseClient != nil {
+		page, err := mseClient.ListServices(profile.MSEInstanceID, req.Namespace, req.Group, 1, 500)
+		if err != nil {
+			return ServicePage{}, err
+		}
+		entries := make([]ServiceEntry, 0, len(page.Items))
+		names := make([]string, 0, len(page.Items))
+		for _, item := range page.Items {
+			entries = append(entries, ServiceEntry{Name: item.Name, Group: item.Group})
+			names = append(names, item.Name)
+		}
+		return ServicePage{TotalCount: page.Total, Names: names, Entries: entries, Truncated: page.Total > int64(len(names))}, nil
+	}
 	client := p.clientFor(profile)
 	namespace := normalizeMSERequestNamespace(profile, req.Namespace)
 	group := normalizeMSERequestGroup(profile, req.Group)
@@ -319,6 +347,9 @@ func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServices
 // 拆成两个绑定就会各自失败、各自重试，最后拼出一个半真半假的页面。
 // 服务概要拿不到（老版本或权限不足）不致命——实例仍然要显示，只是阈值留空。
 func (p *NacosProvider) GetService(profile ConnectionProfile, ref ServiceRef, req ListInstancesRequest) (ServiceDetail, error) {
+	if mseClient := p.mseClientFor(profile); mseClient != nil {
+		return p.getServiceViaMSE(mseClient, profile, ref, req)
+	}
 	client := p.clientFor(profile)
 	namespace := normalizeMSERequestNamespace(profile, ref.Namespace)
 	group := normalizeMSERequestGroup(profile, ref.Group)
@@ -425,4 +456,43 @@ func (p *NacosProvider) ProbeService(profile ConnectionProfile) ServiceProbe {
 		probe.ServiceCount = int64(len(page.Names))
 	}
 	return probe
+}
+
+// getServiceViaMSE 用 MSE OpenAPI 组装服务详情。
+// MSE 没有「服务概要」这一层（保护阈值取不到），所以阈值留 0 并在前端按「该来源不提供」显示。
+func (p *NacosProvider) getServiceViaMSE(client *mse.Client, profile ConnectionProfile, ref ServiceRef, req ListInstancesRequest) (ServiceDetail, error) {
+	items, err := client.ListInstances(profile.MSEInstanceID, ref.Namespace, ref.Group, ref.ServiceName, req.Clusters, 1, 500)
+	if err != nil {
+		return ServiceDetail{}, err
+	}
+	detail := ServiceDetail{
+		Name:      ref.ServiceName,
+		GroupName: ref.Group,
+		Namespace: ref.Namespace,
+		Instances: make([]ServiceInstance, 0, len(items)),
+	}
+	var healthy int
+	for _, item := range items {
+		instance := ServiceInstance{
+			InstanceID:  fmt.Sprintf("%s#%d#%s#%s@@%s", item.IP, item.Port, item.ClusterName, ref.Group, ref.ServiceName),
+			IP:          item.IP,
+			Port:        item.Port,
+			Weight:      item.Weight,
+			Healthy:     item.Healthy,
+			Enabled:     item.Enabled,
+			Ephemeral:   item.Ephemeral,
+			ClusterName: item.ClusterName,
+			Metadata:    item.Metadata,
+		}
+		if item.Healthy {
+			healthy++
+		}
+		if item.Ephemeral {
+			detail.Ephemeral = true
+		}
+		detail.Instances = append(detail.Instances, instance)
+	}
+	detail.InstanceCount = len(detail.Instances)
+	detail.HealthyCount = healthy
+	return detail, nil
 }

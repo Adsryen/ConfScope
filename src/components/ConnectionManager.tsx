@@ -95,6 +95,8 @@ const emptyDraft = (environmentName = DEFAULT_ENVIRONMENT_NAME): Draft => ({
   defaultNamespace: "",
   defaultGroup: "",
   serviceBaseUrl: "",
+  mseInstanceId: "",
+  mseRegion: "",
   sshConfig: undefined,
   sshProfileId: "",
   useProxy: false,
@@ -1193,6 +1195,8 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
       defaultNamespace: providerDefaultNamespace(toSave),
       defaultGroup: toSave.provider === "nacos" ? (toSave.defaultGroup ?? "").trim() : "",
       serviceBaseUrl: toSave.provider === "nacos" ? (toSave.serviceBaseUrl ?? "").trim() : "",
+      mseInstanceId: toSave.distribution === "aliyun-mse" ? (toSave.mseInstanceId ?? "").trim() : "",
+      mseRegion: toSave.distribution === "aliyun-mse" ? (toSave.mseRegion ?? "").trim() : "",
       apolloEnv: toSave.apolloEnv?.trim() || "",
       apolloAppId: toSave.apolloAppId?.trim() || "",
       apolloCluster: toSave.apolloCluster?.trim() || "",
@@ -1279,6 +1283,8 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
       ...draft,
       defaultGroup: draft.provider === "nacos" ? (draft.defaultGroup ?? "").trim() : "",
       serviceBaseUrl: draft.provider === "nacos" ? (draft.serviceBaseUrl ?? "").trim() : "",
+      mseInstanceId: draft.distribution === "aliyun-mse" ? (draft.mseInstanceId ?? "").trim() : "",
+      mseRegion: draft.distribution === "aliyun-mse" ? (draft.mseRegion ?? "").trim() : "",
       defaultNamespace: providerDefaultNamespace(draft),
       tags: [...(draft.tags ?? [])],
       sshConfig: draft.sshConfig ? { ...draft.sshConfig } : undefined,
@@ -2331,6 +2337,40 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
                   </select>
                   <div className="field-hint">{t("connection.serviceBaseHint")}</div>
                 </label>
+                {draft.distribution === "aliyun-mse" && (
+                  <>
+                    <label className="field">
+                      <FieldLabel {...fieldLabelProps} tip={t("connection.mseInstanceHelp")}>
+                        {t("connection.mseInstance")}
+                      </FieldLabel>
+                      <input
+                        type="text"
+                        className="search-input wide mono"
+                        value={draft.mseInstanceId ?? ""}
+                        placeholder="mse-cn-xxxxxx"
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        onChange={(e) => set({ mseInstanceId: e.target.value })}
+                      />
+                    </label>
+                    <label className="field">
+                      <FieldLabel {...fieldLabelProps} tip={t("connection.mseRegionHelp")}>
+                        {t("connection.mseRegion")}
+                      </FieldLabel>
+                      <input
+                        type="text"
+                        className="search-input wide mono"
+                        value={draft.mseRegion ?? ""}
+                        placeholder="cn-hangzhou"
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        onChange={(e) => set({ mseRegion: e.target.value })}
+                      />
+                    </label>
+                  </>
+                )}
                 {serviceBaseMode === "custom" && (
                   <label className="field">
                     <FieldLabel {...fieldLabelProps} tip={t("connection.serviceBaseCustomHelp")}>

@@ -381,6 +381,8 @@ function toConnectionProfile(conn: Connection, baseUrl: string, accessToken: str
     safetyLevel: optional.safetyLevel ?? "",
     useProxy: !!conn.useProxy,
     serviceBaseUrl: (conn.serviceBaseUrl ?? "").trim(),
+    mseInstanceId: (conn.mseInstanceId ?? "").trim(),
+    mseRegion: (conn.mseRegion ?? "").trim(),
     apolloEnv: isApollo ? (conn.apolloEnv ?? "") : "",
     apolloAppId: isApollo ? (conn.apolloAppId ?? conn.defaultNamespace ?? "") : "",
     apolloCluster: isApollo ? (conn.apolloCluster ?? "") : "",
