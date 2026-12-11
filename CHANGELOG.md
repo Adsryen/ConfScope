@@ -22,69 +22,48 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
-## [1.13.1] - 2026-12-11
+## [1.13.0] - 2026-12-11
 
 ### Added
-- **连接可以单独指定「服务发现基址」**：自建 Nacos 3 把控制台放在 8080、接口放在 8848，
-  两者不同源时，「服务」页签会读不到东西。现在高级里多了三档选择：与主地址相同、
-  控制台端口 8080（自动按主地址推导）、自定义。留空就是复用主地址，老连接不用改
-  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [e8636ca](https://github.com/Adsryen/ConfScope/commit/e8636ca) · `internal/provider/nacos.go`）。
-- **测试连接把两条链路分开报**：一条是配置中心，一条是服务发现。以前只测配置，
-  于是「配置能读、服务读不到」的情况要点进页签才发现；现在测试连接当场写明白是哪一条不通
+- **配置浏览新增「服务」页签**：同一页里按同一条作用域（项目 / 环境 / 来源 / 命名空间）看配置项
+  与注册中心里的服务。整页只读，不下线、不改权重、不改元数据
+  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `internal/nacos/service.go`、`src/api/serviceRegistry.ts`）。
+- **服务 → 实例 → 节点 三列联动**：左列服务、中列实例（健康、集群、权重）、右列节点详情
+  （地址、集群、权重、健康、启用、临时实例、实例 ID、元数据、心跳间隔、保护阈值）
+  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
+- **连接可以单独指定「服务发现基址」**：自建 Nacos 3 把控制台放在 8080、接口放在 8848 时，
+  可以单独指一个地址；留空就复用主地址，老连接不用改
+  （[e8636ca](https://github.com/Adsryen/ConfScope/commit/e8636ca) · `internal/provider/nacos.go`）。
+- **测试连接把两条链路分开报**：配置中心一条、服务发现一条，失败只影响自己那一行
   （[e8636ca](https://github.com/Adsryen/ConfScope/commit/e8636ca) · `internal/app/app.go`）。
-- **服务列表显示「刷新于 时刻」**，刷新按钮在加载中不再可点。注册中心是别人在跑的服务，
-  列表会变，这一屏要知道自己是什么时候取的数据
+- **服务列表显示「刷新于 时刻」**，刷新按钮在加载中不可点
   （[9d38e81](https://github.com/Adsryen/ConfScope/commit/9d38e81) · `src/components/ServiceRegistryPane.tsx`）。
+- **阿里云 MSE 用它的 OpenAPI 读注册中心**：MSE 不开放 Nacos 的服务接口，连接里填上
+  实例 ID 与地域后，服务与实例改走 `ListAnsServices` / `ListAnsInstances`
+  （[61b6cb9](https://github.com/Adsryen/ConfScope/commit/61b6cb9) · `internal/mse/client.go`）。
 
 ### Fixed
-- **服务发现按 v1 / v2 / v3 三代选路**：以前只认 naming 的 v1，遇到 Nacos 3 会直接报
-  500「No static resource」。现在按代际依次尝试，命中哪条记住哪条；错误里会列出试过的地址，
-  403 与「路径不存在」分开说
+- **服务在自定义分组里却显示「共 0 个服务」**：以前只按默认分组查，组名是硬过滤；
+  现在先取「所有分组」的目录，列表里给非默认分组的服务标出组名，点进去也按该组查实例
+  （[02d822e](https://github.com/Adsryen/ConfScope/commit/02d822e) · `internal/nacos/service.go`）。
+- **服务发现按 v1 / v2 / v3 三代选路**：遇到 Nacos 3 不再只报一句 500「No static resource」；
+  错误里会列出试过的每一条地址，403 与「路径不存在」分开说
   （[939bda6](https://github.com/Adsryen/ConfScope/commit/939bda6) · `internal/nacos/service.go`）。
 - **服务名不再带分组前缀显示**、**节点详情能看到心跳间隔**、**没有权限时不再显示成「没有服务」**
   （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
 
 ### 工程
-- 服务发现的错误路径补了回归：半截 JSON、502 加 HTML 页面、请求超时，都不许静默变成空列表；
-  切服务时慢请求晚回来也不许覆盖右列
+- 服务发现的错误路径补了回归：半截 JSON、502 加 HTML 页面、请求超时、切服务时的陈旧响应，
+  都不许静默变成空列表或覆盖新选中
   （[6cee1c7](https://github.com/Adsryen/ConfScope/commit/6cee1c7) · [0f08c0e](https://github.com/Adsryen/ConfScope/commit/0f08c0e) · `internal/nacos/service_test.go`）。
 - 新增一个 CI 作业，用真 Nacos 镜像跑两代接口的契约，服务端改字段时能先红
   （[0f08c0e](https://github.com/Adsryen/ConfScope/commit/0f08c0e) · `.github/workflows/nacos-contract.yml`）。
 
 ### 致谢
-- 服务注册这条线来自 [@Adsryen](https://github.com/Adsryen) 提的 issue 与实际环境里撞到的
-  500 报错，两者一起把「配置通、服务不通」这个形态钉了下来
+- 服务注册这条线来自 [@Adsryen](https://github.com/Adsryen) 提的 issue，以及在真实
+  自建 Nacos 与阿里云 MSE 上撞到的两个报错——它们把「配置通、服务不通」和
+  「有服务却显示 0 个」这两种形态钉了下来
   （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [e8636ca](https://github.com/Adsryen/ConfScope/commit/e8636ca)）。
-
-## [1.13.0] - 2026-12-10
-
-### Added
-- **配置浏览多了「服务」页签**：在同一个页面、同一条作用域（项目 / 环境 / 来源 / 命名空间）下，
-  既能看配置项，也能看注册到该命名空间里的服务。整页只读，不会下线、改权重或改元数据
-  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `internal/nacos/service.go`、`src/api/serviceRegistry.ts`）。
-- **服务 → 实例 → 节点 三列联动**：左边选服务，中间看它的实例（健康点、集群、权重），
-  右边是这个节点的详情：地址、集群、权重、是否健康、是否启用、是否临时实例、实例 ID、
-  元数据、心跳间隔与保护阈值。换服务只清空实例的选择，命名空间与来源保持不变
-  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
-- **只有 Nacos 连接才出现这个页签**：Apollo、Consul 与本地快照看不到入口，
-  而不是进去发现是一个永远空的列表
-  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `internal/app/app.go`）。
-
-### Fixed
-- **服务名不再带着分组前缀显示**：注册中心返回的服务名里带 `DEFAULT_GROUP@@`，
-  之前会原样显示在界面上，现在会去掉前缀只留服务名
-  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `internal/nacos/service.go`）。
-- **节点详情里可以看到心跳间隔了**：注册中心会把实例的心跳间隔一起返回，
-  现在显示在节点详情里；「最后一次心跳的时间」与客户端版本拿不到，界面写明了原因而不是留空
-  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
-- **没有权限时不再显示成「没有服务」**：读不到服务列表会明确报错并给出重试，
-  只有确实一个服务都没注册时才显示空状态
-  （[15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd) · `src/components/ServiceRegistryPane.tsx`）。
-
-### 致谢
-- 这个需求来自 [@Adsryen](https://github.com/Adsryen) 提的 issue，
-  设计稿与对照注册中心的校验都是在它的推动下补齐的
-  （[#6](https://github.com/Adsryen/ConfScope/issues/6) · [15746fd](https://github.com/Adsryen/ConfScope/commit/15746fd)）。
 
 ## [1.12.0] - 2026-12-03
 
