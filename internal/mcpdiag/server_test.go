@@ -3,9 +3,11 @@ package mcpdiag
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func startTestServer(t *testing.T, token string) *Server {
@@ -183,5 +185,44 @@ func TestUnknownToolReportsError(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&payload)
 	if payload.Error == nil || !strings.Contains(payload.Error.Message, "nope") {
 		t.Fatalf("未知工具应报错: %+v", payload)
+	}
+}
+
+// 绑 0.0.0.0 供同网段访问时，客户端的 Host 头是本机 LAN IP —— 不能被 403 挡掉。
+func TestLanHostHeaderAccepted(t *testing.T) {
+	if !isAllowedHost("127.0.0.1") || !isAllowedHost("localhost") {
+		t.Fatal("回环名必须放行")
+	}
+	// 找一个本机网卡地址当 Host
+	addresses, _ := net.InterfaceAddrs()
+	var lan string
+	for _, addr := range addresses {
+		if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.To4() != nil && !ipNet.IP.IsLoopback() {
+			lan = ipNet.IP.String()
+			break
+		}
+	}
+	if lan != "" && !isAllowedHost(lan) {
+		t.Fatalf("本机网卡地址 %s 应放行（否则跨机访问全是 403）", lan)
+	}
+	if isAllowedHost("evil.example.com") {
+		t.Fatal("域名形态必须拒（DNS rebinding）")
+	}
+}
+
+// 超过每分钟上限要 429，而不是把进程拖死。
+func TestRateLimitRejectsFlood(t *testing.T) {
+	limiter := newRateLimiter(3, time.Minute)
+	now := time.Now()
+	for i := 0; i < 3; i++ {
+		if !limiter.allow(now) {
+			t.Fatalf("第 %d 次不该被拒", i+1)
+		}
+	}
+	if limiter.allow(now) {
+		t.Fatal("第 4 次应被限流")
+	}
+	if !limiter.allow(now.Add(2 * time.Minute)) {
+		t.Fatal("窗口滑过之后应恢复")
 	}
 }

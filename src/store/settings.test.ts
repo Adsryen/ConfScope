@@ -7,6 +7,7 @@ import {
   updateDuplicateCheckSettings,
   updateProxySettings,
   updateStartupSettings,
+  updateMcpDiagnosticsSettings,
   updateUpdateSettings,
 } from "./settings";
 
@@ -39,6 +40,7 @@ describe("settings store", () => {
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
       update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
       compare: { sortConnections: true, sortNamespaces: true },
       startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
@@ -49,6 +51,7 @@ describe("settings store", () => {
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
       update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
       compare: { sortConnections: true, sortNamespaces: true },
       startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
@@ -73,6 +76,7 @@ describe("settings store", () => {
     saveSettings({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
       update: { skipVersion: "1.2.0", lastCheckAt: "2026-06-28T00:00:00Z", lastSeenVersion: "", includePrerelease: false },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
       compare: { sortConnections: false, sortNamespaces: true },
       startup: { lastOpenedVersion: "1.2.0", lastShownWelcomeVersion: "", lastShownChangelogVersion: "1.2.0" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: ["*.tmp"] },
@@ -83,6 +87,7 @@ describe("settings store", () => {
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "http://proxy.local:8080", httpsProxy: "", noProxy: "" },
       update: { skipVersion: "1.2.0", lastCheckAt: "2026-06-28T00:00:00Z", lastSeenVersion: "", includePrerelease: false },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
       compare: { sortConnections: false, sortNamespaces: true },
       startup: { lastOpenedVersion: "1.2.0", lastShownWelcomeVersion: "", lastShownChangelogVersion: "1.2.0" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: ["*.tmp"] },
@@ -119,6 +124,7 @@ describe("duplicateCheck settings (r110)", () => {
       JSON.stringify({
         proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
         update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
         compare: { sortConnections: true, sortNamespaces: true },
         startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       })
@@ -186,5 +192,28 @@ describe("包含预览版开关", () => {
     localStorage.clear();
     localStorage.setItem("cs.settings", JSON.stringify({ update: { skipVersion: "1.2.0" } }));
     expect(loadSettings().update.includePrerelease).toBe(false);
+  });
+});
+
+describe("本机诊断通道设置", () => {
+  it("默认关、只听回环、只读；写进去能读回来", () => {
+    localStorage.clear();
+    const initial = loadSettings().mcpDiagnostics;
+    expect(initial.enabled).toBe(false);
+    expect(initial.bind).toBe("127.0.0.1");
+    expect(initial.permission).toBe("readonly");
+
+    updateMcpDiagnosticsSettings({ enabled: true, bind: "0.0.0.0", permission: "full", token: "A".repeat(64) });
+    const saved = loadSettings().mcpDiagnostics;
+    expect(saved.enabled).toBe(true);
+    expect(saved.bind).toBe("0.0.0.0");
+    expect(saved.permission).toBe("full");
+    expect(saved.token).toHaveLength(64);
+  });
+
+  it("老数据缺这一段时按默认值补齐，不炸", () => {
+    localStorage.clear();
+    localStorage.setItem("cs.settings", JSON.stringify({ proxy: { httpProxy: "" } }));
+    expect(loadSettings().mcpDiagnostics.bind).toBe("127.0.0.1");
   });
 });

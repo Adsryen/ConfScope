@@ -32,12 +32,27 @@ export interface DuplicateCheckSettings {
   ignoredKeyPatterns: string[];
 }
 
+/** 本机诊断通道（MCP）的设置：重启后按这里的值自动恢复。 */
+export interface McpDiagnosticsSettings {
+  enabled: boolean;
+  bind: string;
+  port: number;
+  permission: string;
+  /** 令牌持久化：客户端配置里的 Bearer 才不用每次重新粘。要换就点「重置令牌」。 */
+  token: string;
+}
+
 export interface AppSettings {
   proxy: ProxySettings;
   update: UpdateSettings;
   compare: CompareSettings;
   startup: StartupSettings;
   duplicateCheck: DuplicateCheckSettings;
+  mcpDiagnostics: McpDiagnosticsSettings;
+}
+
+function numberValue(input: unknown, fallback: number): number {
+  return typeof input === "number" && Number.isFinite(input) ? input : fallback;
 }
 
 const KEY = "cs.settings";
@@ -66,6 +81,7 @@ export function notifySettingsChanged(): void {
 const defaults: AppSettings = {
   proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
   update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
+  mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
   compare: { sortConnections: true, sortNamespaces: true },
   startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
   // r110 重复检查：两判据默认开（PRD R1），忽略清单默认空。
@@ -121,6 +137,17 @@ export function updateUpdateSettings(update: Partial<UpdateSettings>) {
   });
 }
 
+export function updateMcpDiagnosticsSettings(patch: Partial<McpDiagnosticsSettings>) {
+  const current = loadSettings();
+  saveSettings({
+    ...current,
+    mcpDiagnostics: {
+      ...current.mcpDiagnostics,
+      ...patch,
+    },
+  });
+}
+
 export function updateStartupSettings(startup: Partial<StartupSettings>) {
   const current = loadSettings();
   saveSettings({
@@ -151,6 +178,13 @@ function normalizeSettings(value: unknown): AppSettings {
       httpProxy: stringValue(input?.proxy?.httpProxy),
       httpsProxy: stringValue(input?.proxy?.httpsProxy),
       noProxy: stringValue(input?.proxy?.noProxy),
+    },
+    mcpDiagnostics: {
+      enabled: boolValue(input?.mcpDiagnostics?.enabled, false),
+      bind: stringValue(input?.mcpDiagnostics?.bind) || "127.0.0.1",
+      port: numberValue(input?.mcpDiagnostics?.port, 17890),
+      permission: stringValue(input?.mcpDiagnostics?.permission) || "readonly",
+      token: stringValue(input?.mcpDiagnostics?.token),
     },
     update: {
       skipVersion: stringValue(input?.update?.skipVersion),

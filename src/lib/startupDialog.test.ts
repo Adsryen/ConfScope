@@ -22,6 +22,7 @@ function settings(startup: Partial<AppSettings["startup"]> = {}): AppSettings {
   return {
     proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
     update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
     compare: { sortConnections: true, sortNamespaces: true },
     startup: {
       lastOpenedVersion: "",

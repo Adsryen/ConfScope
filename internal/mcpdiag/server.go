@@ -68,6 +68,7 @@ type Options struct {
 // Server MCP over HTTP（stateless）。零值不可用，必须经 New。
 type Server struct {
 	mu         sync.RWMutex
+	limiter    *rateLimiter
 	permission Permission
 	token      string
 	bind       string
@@ -107,7 +108,14 @@ func New(opts Options) (*Server, error) {
 	if permission != PermissionReadOnly && permission != PermissionFull {
 		return nil, fmt.Errorf("权限档位只支持 readonly 或 full")
 	}
-	return &Server{token: token, bind: bind, port: opts.Port, tools: tools, permission: permission}, nil
+	return &Server{
+		token:      token,
+		bind:       bind,
+		port:       opts.Port,
+		tools:      tools,
+		permission: permission,
+		limiter:    newRateLimiter(60, time.Minute),
+	}, nil
 }
 
 // GenerateToken 生成 32 字节随机数的十六进制（64 字符）。
@@ -222,6 +230,36 @@ func (s *Server) Stop() {
 }
 
 // guard 做三件事：Host 白名单（防 DNS rebinding）、Origin 白名单、Bearer 校验。
+// rateLimiter 是「每分钟 N 次」的滑动窗口，防止一个失控客户端把进程拖死。
+type rateLimiter struct {
+	mu     sync.Mutex
+	limit  int
+	window time.Duration
+	hits   []time.Time
+}
+
+func newRateLimiter(limit int, window time.Duration) *rateLimiter {
+	return &rateLimiter{limit: limit, window: window}
+}
+
+func (l *rateLimiter) allow(now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-l.window)
+	kept := l.hits[:0]
+	for _, hit := range l.hits {
+		if hit.After(cutoff) {
+			kept = append(kept, hit)
+		}
+	}
+	l.hits = kept
+	if len(l.hits) >= l.limit {
+		return false
+	}
+	l.hits = append(l.hits, now)
+	return true
+}
+
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
@@ -243,17 +281,43 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		if s.limiter != nil && !s.limiter.allow(time.Now()) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// allowedHost 只接受本机名与回环地址；用域名指过来的（rebinding）一律拒。
+// allowedHost 接受回环名与**本机网卡地址**，其余一律拒。
+//
+// 为什么要把 LAN IP 也算进来：绑定 0.0.0.0 就是给同一网段的机器连的，
+// 客户端的 Host 头会带 192.168.x.x —— 只认回环会把正常请求也挡在 403。
+// 仍然拒绝域名形态的 Host，那才是 DNS rebinding 的形态（evil.com → 127.0.0.1）。
 func allowedHost(host string) bool {
-	switch host {
-	case "127.0.0.1", "localhost", "::1", "0.0.0.0":
-		return true
+	return isAllowedHost(host)
+}
+
+// localHosts 在 Start 时刷新：回环 + 本机全部 IPv4/IPv6 地址。
+var localHosts = func() map[string]bool {
+	builtin := map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true, "0.0.0.0": true}
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return builtin
 	}
-	return false
+	for _, addr := range addresses {
+		if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP != nil {
+			builtin[ipNet.IP.String()] = true
+		}
+	}
+	return builtin
+}()
+
+func isAllowedHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	return localHosts[strings.ToLower(host)]
 }
 
 // allowedOrigin 浏览器同源策略只放本机页面；其它来源的请求按跨站攻击处理。

@@ -8,6 +8,7 @@ import {
 } from "./store/connections";
 import { listNamespaces, Namespace } from "./api/nacos";
 import { serviceCapabilityForConnection } from "./api/nacos";
+import { startMcpDiagnostics } from "./api/mcpDiagnostics";
 import { useTranslation } from "./i18n";
 import ConnectionManager from "./components/ConnectionManager";
 import ConfigBrowser from "./components/ConfigBrowser";
@@ -249,6 +250,19 @@ export default function App() {
     () => [...connections, ...runtimeSnapshotConnections.filter((conn) => !connections.some((item) => item.id === conn.id))],
     [connections, runtimeSnapshotConnections]
   );
+
+  // 本机诊断通道：盘上写着开启就在启动时恢复，不必等用户点开设置页。
+  // 失败就静默——通道是调试设施，不能因为它让应用起不来。
+  useEffect(() => {
+    const saved = loadSettings().mcpDiagnostics;
+    if (!saved.enabled) return;
+    void startMcpDiagnostics(
+      (saved.bind as "127.0.0.1" | "0.0.0.0") || "127.0.0.1",
+      saved.port || 17890,
+      (saved.permission as "readonly" | "full") || "readonly",
+      saved.token
+    ).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let alive = true;

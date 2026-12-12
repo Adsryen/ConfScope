@@ -4,6 +4,7 @@ import { copyText } from "../lib/clipboard";
 import { PORT_MAX, PORT_MIN } from "../lib/ports";
 import { errorText } from "../lib/errorText";
 import { reportError } from "../lib/errorCenter";
+import { loadSettings, updateMcpDiagnosticsSettings } from "../store/settings";
 import {
   type McpPermission,
   getMcpDiagnosticsStatus,
@@ -23,21 +24,47 @@ import {
 export function McpDiagnosticsPanel() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<McpDiagnosticsStatus | null>(null);
-  const [bind, setBind] = useState<McpBind>("127.0.0.1");
-  const [port, setPort] = useState(17890);
-  const [permission, setPermission] = useState<McpPermission>("readonly");
+  // 初值在 useState 的惰性初始化里读盘（只在首次挂载读一次），不在渲染体里裸读：
+  // 渲染期读盘会让"读到的是现场还是上一帧回声"无法判定。
+  const [bind, setBind] = useState<McpBind>(() => (loadSettings().mcpDiagnostics.bind as McpBind) || "127.0.0.1");
+  const [port, setPort] = useState(() => loadSettings().mcpDiagnostics.port || 17890);
+  const [permission, setPermission] = useState<McpPermission>(
+    () => (loadSettings().mcpDiagnostics.permission as McpPermission) || "readonly"
+  );
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     void getMcpDiagnosticsStatus()
-      .then(setStatus)
+      .then((value) => {
+        setStatus(value);
+        const saved = loadSettings().mcpDiagnostics;
+        // 通道没在跑但设置里是「已开启」：按盘上的参数拉起来（effect 里读盘是允许的）。
+        if (!value.running && saved.enabled) {
+          void startMcpDiagnostics(
+            (saved.bind as McpBind) || "127.0.0.1",
+            saved.port || 17890,
+            (saved.permission as McpPermission) || "readonly",
+            saved.token
+          )
+            .then(setStatus)
+            .catch(() => setStatus(null));
+        }
+      })
       .catch(() => setStatus(null));
   }, []);
 
   const run = async (action: () => Promise<McpDiagnosticsStatus>) => {
     setBusy(true);
     try {
-      setStatus(await action());
+      const next = await action();
+      setStatus(next);
+      updateMcpDiagnosticsSettings({
+        enabled: next.running,
+        bind: next.bind || bind,
+        port: next.port || port,
+        permission: next.permission || permission,
+        token: next.token ?? "",
+      });
     } catch (error) {
       reportError({ title: t("settings.mcpTitle"), message: errorText(error) });
     } finally {
