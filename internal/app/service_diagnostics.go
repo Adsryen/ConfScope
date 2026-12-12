@@ -120,10 +120,18 @@ func conclude(err error, facts ServiceConnectionFacts) string {
 	switch {
 	case strings.Contains(text, "MSE 实例 ID"):
 		return "这是 MSE 连接但没填实例 ID：去连接管理 → 高级，填上 MSE 实例 ID 与地域。"
+	// 阿里云的错误码必须先于下面的 404 判据：MSE OpenAPI 的错也走 HTTP 404，
+	// 先撞上 404 就会把「密钥不对」说成「还在打 Nacos 接口」，指错方向。
+	case strings.Contains(text, "InvalidAccessKeyId"), strings.Contains(text, "access key is not found"):
+		return "阿里云不认这个 AccessKey（InvalidAccessKeyId）：凭据库里多半是旧值，去连接管理把 AK/SK 重新填一遍。"
+	case strings.Contains(text, "SignatureDoesNotMatch"):
+		return "SecretKey 与 AccessKey 对不上（SignatureDoesNotMatch）：把这一对密钥整对重新填一遍。"
 	case strings.Contains(text, "NoPermission"):
 		return "AccessKey 没有注册中心读权限：RAM 需要 mse:ListAnsServices / mse:ListAnsInstances。"
 	case strings.Contains(text, "InvalidParameter"):
 		return "MSE 参数不对：检查实例 ID 与地域是否与该实例一致。"
+	case strings.Contains(text, "RequestId") && facts.Distribution == string(provider.DistributionAliyunMSE):
+		return "MSE OpenAPI 拒绝了这次请求：按响应里的 Code 排查（AK/SK 属于哪个账号、实例 ID 与地域是否对得上）。"
 	case strings.Contains(text, "No static resource"), strings.Contains(text, "404"):
 		if facts.Distribution == string(provider.DistributionAliyunMSE) {
 			return "这是 MSE 连接，但还在尝试 Nacos 的服务接口（MSE 不开放）；确认版本与服务发现基址。"

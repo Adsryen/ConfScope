@@ -140,3 +140,23 @@ describe("snapshot", () => {
     });
   });
 });
+
+// configs 为 null 的快照（WebDAV 导入 / 早期测试残留）不能炸掉整页统计。
+// 真机实测：一个 restore_test 目录让「备份」页直接进崩溃屏。
+it("统计容忍 configs 为 null 的快照", () => {
+  const snapshot = {
+    id: "snap_x",
+    name: "",
+    path: "",
+    description: "",
+    createdAt: "",
+    updatedAt: "",
+    source: { type: "nacos", namespace: "", group: "" },
+    configs: null,
+  } as unknown as Snapshot;
+
+  const stats = getSnapshotStats(snapshot);
+  expect(stats.totalConfigs).toBe(0);
+  expect(stats.totalGroups).toBe(0);
+  expect(stats.latestUpdateTime).toBeNull();
+});

@@ -16,9 +16,14 @@ export function getSnapshotStats(snapshot: Snapshot): SnapshotStats {
   const namespaces = new Set<string>();
   let latestUpdateTime: string | null = null;
 
-  snapshot.configs.forEach((cfg) => {
+  // configs 可能是 null：WebDAV 导入或早期测试留下的快照 metadata 里就是 null
+  // （真机实测：一个 restore_test 目录把整页「备份」打成崩溃屏）。
+  // 统计口径按「没读到配置」处理，不能让一条坏记录炸掉整页。
+  const configs = snapshot.configs ?? [];
+
+  configs.forEach((cfg) => {
     groups.add(cfg.group);
-    if (snapshot.source.namespace) {
+    if (snapshot.source?.namespace) {
       namespaces.add(snapshot.source.namespace);
     }
     if (cfg.updateTime && (!latestUpdateTime || cfg.updateTime > latestUpdateTime)) {
@@ -27,7 +32,7 @@ export function getSnapshotStats(snapshot: Snapshot): SnapshotStats {
   });
 
   return {
-    totalConfigs: snapshot.configs.length,
+    totalConfigs: configs.length,
     totalGroups: groups.size,
     totalNamespaces: namespaces.size,
     latestUpdateTime,

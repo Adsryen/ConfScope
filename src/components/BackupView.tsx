@@ -344,7 +344,7 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
         </div>
         <div className="page-actions data-summary">
           <span className="data-pill">
-            {t("backup.totalConfigs", { count: snapshots.reduce((sum, snap) => sum + snap.configs.length, 0) })}
+            {t("backup.totalConfigs", { count: snapshots.reduce((sum, snap) => sum + (snap.configs?.length ?? 0), 0) })}
           </span>
           <button className="btn btn-ghost btn-sm" onClick={loadSnapshots} disabled={loading} title={t("backup.refresh")}>
             ⟳ {t("backup.refresh")}
@@ -436,7 +436,7 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
                 </div>
                 <div className="info-row">
                   <span className="info-label">{t("backup.configTotal")}:</span>
-                  <span className="info-value">{selectedStats?.totalConfigs ?? selectedSnapshot.configs.length}</span>
+                  <span className="info-value">{selectedStats?.totalConfigs ?? selectedSnapshot.configs?.length ?? 0}</span>
                 </div>
               </div>
 
@@ -569,10 +569,10 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
               <div className="backup-detail-configs">
                 <div className="data-section-head">
                   <h4>{t("backup.configList")}</h4>
-                  <span>{t("backup.configCount", { count: selectedSnapshot.configs.length })}</span>
+                  <span>{t("backup.configCount", { count: selectedSnapshot.configs?.length ?? 0 })}</span>
                 </div>
                 <div className="backup-configs-list">
-                  {selectedSnapshot.configs.map((cfg) => (
+                  {(selectedSnapshot.configs ?? []).map((cfg) => (
                     <div key={`${cfg.group}/${cfg.dataId}`} className="backup-config-item">
                       <div className="backup-config-main">
                         <span className="backup-config-dataid" title={cfg.dataId}>

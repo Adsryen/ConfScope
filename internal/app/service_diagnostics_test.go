@@ -50,3 +50,27 @@ func TestMaskURLKeepsPathDropsValues(t *testing.T) {
 		t.Fatalf("端口要保留: %s", got)
 	}
 }
+
+// 阿里云的错误码要先于「404」这句判据：MSE OpenAPI 的拒绝也走 HTTP 404，
+// 先撞上 404 会把「密钥不对」说成「还在打 Nacos 接口」，把人指到错的方向。
+func TestConcludePrefersAliyunErrorCodeOver404(t *testing.T) {
+	mseFacts := ServiceConnectionFacts{Distribution: string(provider.DistributionAliyunMSE)}
+	body := `MSE OpenAPI 返回 404: {"RequestId":"01A2","Message":"Specified access key is not found.",` +
+		`"HostId":"mse.cn-chengdu.aliyuncs.com","Code":"InvalidAccessKeyId.NotFound"}`
+
+	if got := conclude(fakeError(body), mseFacts); !strings.Contains(got, "InvalidAccessKeyId") {
+		t.Fatalf("应指向 AccessKey 失效，实际：%s", got)
+	}
+	if got := conclude(fakeError(`404 {"Code":"SignatureDoesNotMatch"}`), mseFacts); !strings.Contains(got, "SignatureDoesNotMatch") {
+		t.Fatalf("应指向密钥不匹配，实际：%s", got)
+	}
+	// 没有任何云错误码时，404 才落回「在打 Nacos 接口」那条。
+	if got := conclude(fakeError("404 page not found"), mseFacts); !strings.Contains(got, "Nacos 的服务接口") {
+		t.Fatalf("裸 404 应指到接口路径，实际：%s", got)
+	}
+}
+
+// fakeError 让用例直接喂错误文本。
+type fakeError string
+
+func (e fakeError) Error() string { return string(e) }

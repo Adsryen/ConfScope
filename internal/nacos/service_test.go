@@ -1,6 +1,7 @@
 package nacos
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -483,5 +484,101 @@ func TestListServicesParsesV3PageItems(t *testing.T) {
 	}
 	if page.Entries[1].Group != "CUSTOM_GROUP" {
 		t.Fatalf("分组没解出来: %+v", page.Entries)
+	}
+}
+
+// Nacos 3 的控制台口径命名接口在 /v3/console/ns/*：前面四条（v1/v2/client/admin）
+// 全 500「No static resource」时，它才是能命中那条。真实工单：opc-gateway 实例列表四条全 500。
+func TestInstanceListFallsBackToConsolePath(t *testing.T) {
+	hits := map[string]int{}
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		if r.URL.Path == "/v3/console/ns/instance/list" {
+			_, _ = w.Write([]byte(`{"code":0,"data":[{"ip":"10.2.2.2","port":8848,"healthy":true,"enabled":true}],"message":"success"}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":500,"message":"caused: No static resource ` + strings.TrimPrefix(r.URL.Path, "/") + `.;","data":null}`))
+	})
+
+	info, err := NewClient().ListInstances(server.URL, "tok", "v3", "public", "DEFAULT_GROUP", "opc-gateway", "", false)
+	if err != nil {
+		t.Fatalf("控制台口径应能命中: %v", err)
+	}
+	if len(info.Hosts) != 1 || info.Hosts[0].IP != "10.2.2.2" {
+		t.Fatalf("实例没解出来: %+v", info)
+	}
+	if hits["/v3/console/ns/instance/list"] != 1 {
+		t.Fatalf("没打到控制台口径: hits=%v", hits)
+	}
+}
+
+// 全都不存在时，逐条结果必须带服务端原文：只报「四条全是 500」等于没说，
+// 到底是「没有这条路径」还是「路径在、参数不对」，全看那句 message。
+func TestInstanceListFailureKeepsServerMessagePerPath(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":500,"message":"caused: No static resource ` + strings.TrimPrefix(r.URL.Path, "/") + `.;","data":null}`))
+	})
+
+	_, err := NewClient().ListInstances(server.URL, "tok", "v3", "public", "DEFAULT_GROUP", "opc-gateway", "", false)
+	if err == nil {
+		t.Fatal("应该报错")
+	}
+	text := err.Error()
+	for _, path := range []string{"/v1/ns/instance/list", "/v2/ns/instance/list", "/v3/client/ns/instance/list", "/v3/admin/ns/instance/list", "/v3/console/ns/instance/list"} {
+		if !strings.Contains(text, path+" → 500") {
+			t.Fatalf("逐条结果里缺 %s：%s", path, text)
+		}
+	}
+	if !strings.Contains(text, "No static resource") {
+		t.Fatalf("逐条结果应带服务端原文：%s", text)
+	}
+	if strings.Contains(text, "Nacos 返回 500，请求") {
+		t.Fatalf("服务端原文应只留一次，不要把整句再抄一遍：%s", text)
+	}
+}
+
+// 片段里不能带出 accessToken：statusError 已经把查询串脱敏，这里只是别绕过它。
+func TestErrorSnippetDropsRequestPrefix(t *testing.T) {
+	err := errors.New(`Nacos 返回 500，请求 /v2/ns/instance/list?accessToken=***: {"code":500,"message":"caused: No static resource v2/ns/instance/list.;"}`)
+	got := errorSnippet(err)
+	if !strings.Contains(got, "No static resource") {
+		t.Fatalf("应保留服务端原文: %q", got)
+	}
+	if strings.Contains(got, "Nacos 返回") || strings.Contains(got, "accessToken") {
+		t.Fatalf("不该重复请求行: %q", got)
+	}
+}
+
+// 控制台口径的实例列表：data 是 {totalCount,pageItems:[…]}，不是数组也不是 ServiceInfo。
+// 真实工单：Nacos 3 上 v1/v2/client/admin 全 500，只有 /v3/console/ns/instance/list 回 200，
+// 而它曾被解析成 0 个实例——「接口 200、实例空」比报错更难查。
+func TestListInstancesAcceptsConsolePageItemsShape(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v3/console/ns/instance/list" {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"code":500,"message":"caused: No static resource ` + strings.TrimPrefix(r.URL.Path, "/") + `.;"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"totalCount":1,"pageNumber":1,"pagesAvailable":1,
+			"pageItems":[{"instanceId":"192.168.0.121#60001##DEFAULT_GROUP@@opc-gateway","ip":"192.168.0.121","port":60001,
+			"weight":1.0,"healthy":true,"enabled":true,"ephemeral":true,"clusterName":"DEFAULT",
+			"serviceName":"DEFAULT_GROUP@@opc-gateway","metadata":{"preserved.register.source":"SPRING_CLOUD"}}]}}`))
+	})
+
+	info, err := NewClient().ListInstances(server.URL, "tok", "v3", "35167797-8978-496c-8e95-6254822a52e4", "DEFAULT_GROUP", "opc-gateway", "", false)
+	if err != nil {
+		t.Fatalf("控制台口径应命中: %v", err)
+	}
+	if len(info.Hosts) != 1 {
+		t.Fatalf("pageItems 没解成实例: %+v", info)
+	}
+	host := info.Hosts[0]
+	if host.IP != "192.168.0.121" || host.Port != 60001 || !host.Healthy {
+		t.Fatalf("实例字段不对: %+v", host)
+	}
+	if host.ServiceName != "opc-gateway" {
+		t.Fatalf("服务名应去掉组前缀: %q", host.ServiceName)
 	}
 }

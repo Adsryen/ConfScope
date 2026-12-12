@@ -49,6 +49,9 @@ var servicePathCandidates = map[string][]string{
 		"/v2/ns/instance/list",
 		"/v3/client/ns/instance/list",
 		"/v3/admin/ns/instance/list",
+		// 控制台口径：Nacos 3 的 console 侧命名接口在 /v3/console/ns/*，
+		// 与 admin 侧不是同一套鉴权。前面几条全 500「No static resource」时它是最后一条能命中的。
+		"/v3/console/ns/instance/list",
 	},
 	"service": {
 		"/v1/ns/service",
@@ -110,7 +113,7 @@ func (c *Client) serviceGet(baseURL, accessToken string, version apiVersion, kin
 			c.servicePaths.Store(cacheKey, path)
 			return data, nil
 		}
-		attempts = append(attempts, fmt.Sprintf("%s → %d", path, status))
+		attempts = append(attempts, fmt.Sprintf("%s → %d%s", path, status, errorSnippet(err)))
 		lastErr = err
 		switch status {
 		case http.StatusForbidden, http.StatusUnauthorized:
@@ -127,8 +130,42 @@ func (c *Client) serviceGet(baseURL, accessToken string, version apiVersion, kin
 		return nil, fmt.Errorf("服务注册查询被拒绝（%s）：需要控制台/管理员权限。逐条结果：%s；原始错误: %w",
 			kind, strings.Join(attempts, "；"), lastErr)
 	}
-	return nil, fmt.Errorf("服务注册查询失败（%s）：逐条结果：%s；原始错误: %w",
-		kind, strings.Join(attempts, "；"), lastErr)
+	// 逐条结果里已经带了每条的响应原文；再抄一遍 lastErr 会把同一条消息重复一次
+	// （真实工单里那段错误有 700 多个字符，一半是重复）。只有单条尝试时才保留包装，
+	// 让 errors.Is 仍能认出发送层/鉴权层的哨兵错误。
+	if len(attempts) <= 1 {
+		return nil, fmt.Errorf("服务注册查询失败（%s）：逐条结果：%s；原始错误: %w",
+			kind, strings.Join(attempts, "；"), lastErr)
+	}
+	return nil, fmt.Errorf("服务注册查询失败（%s）：逐条结果：%s",
+		kind, strings.Join(attempts, "；"))
+}
+
+// errorSnippet 把服务端那句话压成一行短尾巴，跟在状态码后面。
+//
+// 只报状态码的时候，「四条全是 500」这种结论等于没说：到底是「没有这条路径」
+// （Nacos 3 的 naming 下线）还是「路径在、参数或权限不对」，全看那句 message。
+// 这里只做压缩与截断，不改写内容——脱敏由调用方的错误文案负责。
+func errorSnippet(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := strings.Join(strings.Fields(err.Error()), " ")
+	// statusError 的形状是「Nacos 返回 500，请求 /v2/…?accessToken=***: {服务端原文}」：
+	// 路径前面已经有一份，这里只留服务端那句话，避免同一条记录里同一路径出现两次。
+	if idx := strings.Index(text, "，请求 "); idx >= 0 {
+		rest := text[idx:]
+		if sep := strings.Index(rest, ": "); sep >= 0 {
+			text = strings.TrimSpace(rest[sep+2:])
+		}
+	}
+	if text == "" {
+		return ""
+	}
+	if len(text) > 160 {
+		text = text[:160] + "…"
+	}
+	return " " + text
 }
 
 // versionForPath 决定用哪一套响应约定去解：
@@ -303,12 +340,20 @@ func (c *Client) ListInstances(baseURL, accessToken, apiVersion, namespace, grou
 	if err != nil {
 		return ServiceInstanceInfo{}, err
 	}
-	// Nacos 3 的 /v3/client/ns/instance/list 直接回实例数组（data 已被上层拆包），
-	// 与 2.x 的 ServiceInfo 对象不同；这里包一层，后面的字段解析两边共用。
+	// 两种 v3 形状都要认：
+	//   /v3/client/ns/instance/list  → data 直接是实例数组（Nacos 3.3 实测）
+	//   /v3/console/ns/instance/list → data 是 {totalCount, pageItems:[…]}（控制台口径，
+	//   与 /v3/console/ns/service/list 同一个分页外壳）
+	// 只认数组会把控制台口径的实例读成 0 个——「接口 200、实例空」比报错更难查。
 	if arr := asArray(data); arr != nil {
 		data = map[string]any{"hosts": arr, "name": serviceName}
 	}
 	obj := unwrapV2(data)
+	if obj != nil && asArray(obj["hosts"]) == nil {
+		if items := asArray(obj["pageItems"]); items != nil {
+			obj["hosts"] = items
+		}
+	}
 	info := ServiceInstanceInfo{
 		Name:                       bareServiceName(sAny(obj, "name", "serviceName")),
 		GroupName:                  sAny(obj, "groupName", "group"),

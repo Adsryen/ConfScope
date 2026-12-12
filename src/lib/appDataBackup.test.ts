@@ -326,6 +326,8 @@ describe("appDataBackup lib", () => {
   });
 
   it("rejects invalid payloads before restore", () => {
+    // 断言用的是英文原文，先把语言钉住：locale 是全局状态，前面的用例可能已经切成 zh-CN。
+    localStorage.setItem("locale", "en-US");
     expect(() => validateAppDataBackupPayload({ schemaVersion: 99 })).toThrow("Unsupported app data backup schema version.");
     expect(() =>
       validateAppDataBackupPayload({
