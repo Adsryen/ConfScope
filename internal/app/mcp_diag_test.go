@@ -181,3 +181,23 @@ func TestConnectionAllowlist(t *testing.T) {
 		t.Fatal("nil = 恢复不限")
 	}
 }
+
+// 绑 0.0.0.0 时客户端配置里的 url 必须是本机网卡地址，不能是 127.0.0.1
+// ——否则别的机器照着粘，连的是它自己。
+func TestClientConfigUsesReachableHostForAnyBind(t *testing.T) {
+	a := NewApp()
+	status, err := a.StartMcpDiagnostics("0.0.0.0", 0, "", "readonly")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer a.StopMcpDiagnostics()
+	if strings.Contains(status.ClientConfig, "127.0.0.1") {
+		lan := firstLANIPv4()
+		if lan != "127.0.0.1" {
+			t.Fatalf("绑 0.0.0.0 时客户端配置应给可达地址，实际:\n%s", status.ClientConfig)
+		}
+	}
+	if !strings.Contains(status.ClientConfig, "Bearer "+status.Token) {
+		t.Fatal("客户端配置必须带令牌")
+	}
+}

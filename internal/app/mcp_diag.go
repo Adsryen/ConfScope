@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 
@@ -144,7 +145,9 @@ func mcpDiagStatus() McpDiagStatus {
 	bind := mcpDiag.bind
 	host := bind
 	if host == "0.0.0.0" {
-		host = "127.0.0.1"
+		// 绑 0.0.0.0 时客户端的 url 不能写 127.0.0.1：别的机器照着粘就连自己了。
+		// 取第一个非回环 IPv4，拿不到才退回回环并标明。
+		host = firstLANIPv4()
 	}
 	return McpDiagStatus{
 		Running:    true,
@@ -467,7 +470,9 @@ type appDataDoc struct {
 }
 
 func (a *App) readAppDataConnections() []appDataConnection {
-	layout, err := portabledata.LayoutFor("")
+	// 必须用应用自己的运行形态解析出的数据根：传空串会当成「未安装」形态，
+	// 装好的版本读的是 %LOCALAPPDATA%\ConfScopeData，两处不一致就永远是空列表。
+	layout, err := currentRuntimeLayout()
 	if err != nil {
 		return nil
 	}
@@ -679,4 +684,22 @@ func preview(text string, limit int) string {
 		return text
 	}
 	return text[:limit] + "…"
+}
+
+// firstLANIPv4 返回第一个非回环 IPv4 地址（用于把「本机可达地址」写进客户端配置）。
+func firstLANIPv4() string {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return "127.0.0.1"
+	}
+	for _, addr := range addresses {
+		ipNet, ok := addr.(*net.IPNet)
+		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() {
+			continue
+		}
+		if v4 := ipNet.IP.To4(); v4 != nil {
+			return v4.String()
+		}
+	}
+	return "127.0.0.1"
 }
