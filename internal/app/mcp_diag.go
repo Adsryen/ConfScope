@@ -855,6 +855,17 @@ func (a *App) storageInfoForDiagnostics() map[string]any {
 		}
 	}
 	info["visibleCount"] = visible
+	// 凭据「在不在系统凭据库里」只回布尔：排查「明明配了却报没配」时看它，
+	// 但绝不回显值本身。
+	stored := make(map[string]map[string]bool, len(connections))
+	for _, item := range connections {
+		stored[item.ID] = map[string]bool{
+			"password":        a.secretOrField(item.ID, "password", "") != "",
+			"accessKeyId":     a.secretOrField(item.ID, "accessKeyId", "") != "",
+			"accessKeySecret": a.secretOrField(item.ID, "accessKeySecret", "") != "",
+		}
+	}
+	info["storedSecrets"] = stored
 	return info
 }
 
