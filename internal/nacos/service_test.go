@@ -450,3 +450,38 @@ func TestListServicesFallsBackToGroupList(t *testing.T) {
 		t.Fatalf("回退结果不对: %+v", page)
 	}
 }
+
+// Nacos 3 的 /v3/admin/ns/service/list 真实响应（本地 3.3.1 容器抓的）：
+// 条目在 data.pageItems[]，总数在 data.totalCount，分组在 groupName。
+func TestListServicesParsesV3PageItems(t *testing.T) {
+	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/ns/catalog/services" || r.URL.Path == "/nacos/v1/ns/catalog/services" {
+			w.WriteHeader(http.StatusNotImplemented)
+			_, _ = w.Write([]byte(`{"status":501}`))
+			return
+		}
+		if r.URL.Path != "/v3/admin/ns/service/list" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"status":404}`))
+			return
+		}
+		if r.Header.Get("accessToken") == "" {
+			t.Error("v3 admin 请求必须带 accessToken 头")
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"pageItems":[
+			{"clusterCount":0,"groupName":"DEFAULT_GROUP","healthyInstanceCount":1,"ipCount":1,"name":"order-service","triggerFlag":"false"},
+			{"clusterCount":1,"groupName":"CUSTOM_GROUP","healthyInstanceCount":1,"ipCount":2,"name":"billing-service","triggerFlag":"false"}],
+			"pageNumber":1,"pagesAvailable":1,"totalCount":2},"message":"success"}`))
+	})
+
+	page, err := NewClient().ListServices(server.URL, "token-123", "v3", "public", "DEFAULT_GROUP", 1, 20)
+	if err != nil {
+		t.Fatalf("ListServices: %v", err)
+	}
+	if page.Count != 2 || len(page.Names) != 2 {
+		t.Fatalf("应解析出 2 个服务，实际 %+v", page)
+	}
+	if page.Entries[1].Group != "CUSTOM_GROUP" {
+		t.Fatalf("分组没解出来: %+v", page.Entries)
+	}
+}

@@ -245,6 +245,27 @@ func (c *Client) ListServices(baseURL, accessToken, apiVersion, namespace, group
 			page.Names = append(page.Names, name)
 		}
 	}
+	// Nacos 3 的 /v3/admin/ns/service/list 把条目放在 pageItems[]，总数在 totalCount。
+	// 之前只认 doms/services，于是 3.x 上永远解析成空列表（即使接口返回 200）。
+	for _, item := range asArray(obj["pageItems"]) {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := sAny(entry, "name", "serviceName")
+		if name == "" {
+			continue
+		}
+		group := s(entry, "groupName")
+		if group == "" {
+			group = "DEFAULT_GROUP"
+		}
+		page.Names = append(page.Names, name)
+		page.Entries = append(page.Entries, ServiceEntry{Name: name, Group: group})
+	}
+	if total := i(obj, "totalCount"); total > page.Count {
+		page.Count = total
+	}
 	// 部分版本把服务名放在 services[] 里（元素是对象或字符串），一并兼容。
 	for _, item := range asArray(obj["services"]) {
 		switch v := item.(type) {
