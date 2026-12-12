@@ -22,6 +22,40 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.1-beta-r2] - 2026-12-12
+
+### Added
+- **本机诊断通道（MCP over HTTP）**：同一网段里的助手可以直接调这台机器上的 ConfScope，
+  用连接自己的凭据去查配置与服务，不必让用户把生产地址和密钥发出来
+  （[85ad95f](https://github.com/Adsryen/ConfScope/commit/85ad95f) · `internal/mcpdiag/server.go`）。
+- **两档权限**：只读档只给查（连接、命名空间、配置列表与正文、服务与实例、调用审计）；
+  全部权限档才多出 `publish_config` / `delete_config`，且每次写都要手敲确认串、
+  生产目标还要二次确认，并留下写入前的快照与写后回读
+  （[8171283](https://github.com/Adsryen/ConfScope/commit/8171283) · `internal/app/mcp_diag.go`）。
+- **连接白名单**：可以只让某几条连接被 MCP 使用；没勾的连接在通道里既看不到也调不动，
+  令牌万一泄露，影响面就锁在这几条上
+  （[a7b4b44](https://github.com/Adsryen/ConfScope/commit/a7b4b44) · `src/components/McpDiagnosticsPanel.tsx`）。
+- **服务页签的错误态多一颗「复制诊断信息」**：输出已脱敏的连接事实与逐条探测结果，
+  主机只留首字母与域名后缀、凭据只报有没有配
+  （[9b98ea9](https://github.com/Adsryen/ConfScope/commit/9b98ea9) · `internal/app/service_diagnostics.go`）。
+
+### Fixed
+- **绑定 `0.0.0.0` 时跨机请求被 403**：Host 白名单原来只认回环，同网段客户端带自己的
+  IP 当 Host 就被挡掉；现在放行本机全部网卡地址，只拒域名形态（DNS rebinding）
+  （[85ad95f](https://github.com/Adsryen/ConfScope/commit/85ad95f) · `internal/mcpdiag/server.go`）。
+- **通道重启即丢配置**：监听地址、端口、权限、令牌、开关都落盘，启动时自动恢复
+  （[85ad95f](https://github.com/Adsryen/ConfScope/commit/85ad95f) · `src/store/settings.ts`）。
+- **MSE 连接没填实例 ID 时报一串 404**：改成当场说明缺哪个字段，一个请求都不发
+  （[fc24f24](https://github.com/Adsryen/ConfScope/commit/fc24f24) · `internal/provider/nacos.go`）。
+
+### 工程
+- 通道加了每分钟调用上限（超出 429）、`/mcp` 只收 POST、请求体上限 1MB
+  （[85ad95f](https://github.com/Adsryen/ConfScope/commit/85ad95f) · `internal/mcpdiag/server.go`）。
+- 修掉 `Start` 里 goroutine 直接读可被置空的 `s.server` 导致的崩溃
+  （[5300414](https://github.com/Adsryen/ConfScope/commit/5300414) · `internal/mcpdiag/server.go`）。
+- 补协议端到端用例：`initialize → tools/list → tools/call`、通知只回 202、未知工具报错
+  （[9624661](https://github.com/Adsryen/ConfScope/commit/9624661) · `internal/mcpdiag/server_test.go`）。
+
 ## [1.13.1-beta-r1] - 2026-12-12
 
 ### Added
