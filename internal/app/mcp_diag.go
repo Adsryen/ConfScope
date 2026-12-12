@@ -69,6 +69,10 @@ func (a *App) StartMcpDiagnostics(bind string, port int, token string, permissio
 	if err != nil {
 		return McpDiagStatus{}, err
 	}
+	// 白名单必须跟着设置走：重启后不能静默变成「全部连接可用」。
+	if mcpDiag.allowedConnectionIDs == nil {
+		mcpDiag.allowedConnectionIDs = a.allowedConnectionsFromSettings()
+	}
 	mcpDiag.server = server
 	mcpDiag.lastToken = server.Token()
 	mcpDiag.bind = bind
@@ -836,4 +840,68 @@ func (a *App) storageInfoForDiagnostics() map[string]any {
 	}
 	info["visibleCount"] = visible
 	return info
+}
+
+// normalizeBaseURL 修两种常见形态：没有协议头（MSE 控制台给的是 host:port）、
+// 以及缺 /nacos 上下文的裸地址。只在明显缺失时补，不猜用户的路径。
+func normalizeBaseURL(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	if strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") {
+		return value
+	}
+	// 本地快照是路径，不是 URL，原样返回。
+	if strings.Contains(value, "\\") || strings.HasPrefix(value, "/") {
+		return value
+	}
+	return "http://" + value
+}
+
+// secretOrField 优先从系统凭据库取：连接密码/密钥早就搬到凭据库了，
+// 主数据文档里对应字段是空的（迁移后只留占位），只看文档会以为「没配凭据」。
+func (a *App) secretOrField(connectionID, field, fallback string) string {
+	if strings.TrimSpace(fallback) != "" {
+		return fallback
+	}
+	value, err := a.ReadSecureSecret(SecureSecretRef{Namespace: "connection", OwnerID: connectionID, Field: field})
+	if err != nil {
+		return ""
+	}
+	return value
+}
+
+// allowedConnectionsFromSettings 从主数据文档里的 settings.mcpDiagnostics 恢复白名单。
+// 不限制时返回 nil（=不限）；限制了但一条没勾返回空切片（=全禁）。
+func (a *App) allowedConnectionsFromSettings() []string {
+	layout, err := currentRuntimeLayout()
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(portabledata.MainDataDocPath(layout.DataRoot))
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Data struct {
+			Settings struct {
+				McpDiagnostics struct {
+					Restrict             bool     `json:"restrictConnections"`
+					AllowedConnectionIDs []string `json:"allowedConnectionIds"`
+				} `json:"mcpDiagnostics"`
+			} `json:"settings"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	if !doc.Data.Settings.McpDiagnostics.Restrict {
+		return nil
+	}
+	ids := doc.Data.Settings.McpDiagnostics.AllowedConnectionIDs
+	if ids == nil {
+		return []string{}
+	}
+	return ids
 }

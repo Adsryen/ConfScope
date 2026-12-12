@@ -27,11 +27,28 @@ func (c *Client) DetectVersion(baseURL string) (string, error) {
 // v1/v3 登录响应多数是裸对象，部分版本会包在 data 字段中，这里做兼容处理。
 func (c *Client) Login(baseURL, username, password, apiVersion string) (LoginResult, error) {
 	version := parseAPI(apiVersion)
-	path := "/v1/auth/login"
+	// Nacos 3 的登录端点是 /v3/auth/user/login；但「声明 v1」的连接也可能是 3.x 服务端
+	// （版本探测失败时就是这样），所以按顺序试：先按声明版本，再试另一侧。
+	paths := []string{"/v1/auth/login"}
 	if version == apiV3 {
-		path = "/v3/auth/user/login"
+		paths = []string{"/v3/auth/user/login", "/v1/auth/login"}
+	} else {
+		paths = []string{"/v1/auth/login", "/v3/auth/user/login"}
 	}
 
+	var lastErr error
+	for _, path := range paths {
+		result, err := c.loginAt(baseURL, username, password, path)
+		if err == nil {
+			return result, nil
+		}
+		lastErr = err
+	}
+	return LoginResult{}, lastErr
+}
+
+// loginAt 向指定路径发一次登录请求。
+func (c *Client) loginAt(baseURL, username, password, path string) (LoginResult, error) {
 	form := url.Values{}
 	form.Set("username", username)
 	form.Set("password", password)

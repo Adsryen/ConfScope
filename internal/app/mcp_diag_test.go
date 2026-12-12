@@ -274,3 +274,19 @@ func TestScoreIPv4PrefersRealLan(t *testing.T) {
 		t.Error("真实网卡不该被误判")
 	}
 }
+
+// 地址归一化：MSE 控制台给的 host:port 没有协议头，缺了会让请求直接报错。
+func TestNormalizeBaseURL(t *testing.T) {
+	cases := map[string]string{
+		"mse-xxx-nacos-ans.mse.aliyuncs.com:8848": "http://mse-xxx-nacos-ans.mse.aliyuncs.com:8848",
+		"http://10.0.0.1:8848/nacos":              "http://10.0.0.1:8848/nacos",
+		"https://nacos.example.com/nacos":         "https://nacos.example.com/nacos",
+		"C:\\Users\\me\\snapshot":                 "C:\\Users\\me\\snapshot",
+		"":                                        "",
+	}
+	for input, want := range cases {
+		if got := normalizeBaseURL(input); got != want {
+			t.Errorf("%q → %q，期望 %q", input, got, want)
+		}
+	}
+}
