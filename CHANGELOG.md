@@ -22,6 +22,29 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.1-beta-r5] - 2026-12-12
+
+### Fixed
+- **诊断通道判断「没配凭据」是错的**：连接的密码与 AccessKey 早已搬进系统凭据库，
+  主数据文件里对应字段是空的，只看文件就会以为没配。现在优先从凭据库读
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/app/mcp_diag.go`）。
+- **MSE 地址缺协议头**：控制台给的是 `mse-xxx...:8848` 这种没有 `http://` 的形态，
+  直接请求拼不出合法地址；现在缺协议头会补上
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/app/mcp_diag.go`）。
+- **重启后连接白名单静默失效**：设置里勾了「只允许勾选的连接」，重启通道后却变成全部可用；
+  现在启动时按设置恢复
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/app/mcp_diag.go`）。
+- **Nacos 3 永远拿不到 accessToken**：登录端点只认 `/v1/auth/login`，而 3.x 在
+  `/v3/auth/user/login`；现在按声明版本先试、再试另一侧
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/nacos/auth.go`）。
+
+### 工程
+- 地址归一化与凭据来源补了回归：`host:port` 要补协议、本地快照路径要原样保留
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/app/mcp_diag_test.go`）。
+- 登录端点双试这一层用真实的 Nacos 3 容器行为对齐：`/v1/ns/service/list` 在 3.x 上返回 501、
+  `/v3/admin/ns/service/list` 需要登录
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/nacos/auth.go`）。
+
 ## [1.13.1-beta-r4] - 2026-12-12
 
 ### Fixed
