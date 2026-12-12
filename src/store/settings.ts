@@ -32,7 +32,7 @@ export interface DuplicateCheckSettings {
   ignoredKeyPatterns: string[];
 }
 
-/** 本机诊断通道（MCP）的设置：重启后按这里的值自动恢复。 */
+/** MCP 服务的设置：重启后按这里的值自动恢复。 */
 export interface McpDiagnosticsSettings {
   enabled: boolean;
   bind: string;
