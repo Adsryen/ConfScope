@@ -103,6 +103,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y nsis
           command -v makensis >/dev/null
+          # 先验脚本身份：这份 project.nsi 必须是手写的（每用户安装/让位覆盖/零终止），
+          # 不能是 wails 在没有该文件时重新生成的默认模板 —— 那种能编过、CI 也绿，
+          # 但线上安装程序会退化成「拿锁着的 exe 只能干等」。
+          node scripts/check-installer-script.mjs
           rm -f build/bin/confscope-windows-amd64-installer.exe
           REQUIRE_STRING_CHECK=1 bash scripts/check-windows-installer.sh
           test -f build/bin/confscope-windows-amd64-installer.exe
@@ -268,6 +272,10 @@ jobs:
           # 迁到 confscope/internal/app，写 main.appVersion 会被链接器静默忽略，
           # 产物里永远是 "dev"（钉在 tests/ux/buildVersionSymbolResolvesToGoDeclaration）。
           # shellcheck disable=SC2086
+          # -clean 不碰 build/windows/installer（实测 v1.13.1-beta-r5 的 Release 资产里
+          # 「等待 ConfScope 退出 / 让位覆盖 / install.json」都在），所以保留它清 build/bin。
+          # 真正要防的是「仓库里那份 project.nsi 被替换成默认模板」——那由 preflight 的
+          # check-installer-script.mjs 与构建后的 --installer 指纹断言各拦一道。
           wails build -clean ${NSIS_FLAG} ${WAILS_TAG} -ldflags "-X confscope/internal/app.appVersion=${VERSION}"
 
           # 名字规范：全小写 + 平台 + 形态。wails 的产物名由 wails.json 的 outputfilename
@@ -384,6 +392,9 @@ jobs:
           ls -la build/bin
           test -f build/bin/confscope-windows-amd64-installer.exe
           du -h build/bin/confscope-windows-amd64-installer.exe
+          # 产物身份：必须带手写脚本的指纹（install.json / 让位 / 等待文案都在里面）。
+          # 源码闸门拦不住「构建期被 wails 模板覆盖」，只有查产物才拦得住。
+          node scripts/check-installer-script.mjs --installer build/bin/confscope-windows-amd64-installer.exe
 
       # 乱码判据只能在这条链路上生效：Windows 的 makensis 按宿主 ANSI 码页解释没有 BOM 的
       # 脚本，而 preflight 那套跑在 ubuntu（POSIX 侧恒按 UTF-8 读源码，原理上看不见这个缺陷）。

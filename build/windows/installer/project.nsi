@@ -275,6 +275,20 @@ Function ensureSlotFree
                 DetailPrint "$(CS_WAIT_PID_GONE)"
                 DetailPrint "    PID $AppPid"
             ${EndIf}
+            ; 只问一次：人工双击且目标被占着，先给一条明路（关掉它 / 继续等 / 退出安装）。
+            ; 静默与 /UPDATE 走 /SD IDNO（继续等），自动化不会被弹框卡住。
+            ${IfNot} ${Silent}
+                MessageBox MB_YESNOCANCEL|MB_ICONQUESTION "$(CS_APP_RUNNING_ASK)" /SD IDNO IDNO cs_ask_wait IDCANCEL cs_ask_cancel
+                ; 「是」= 用户说自己已经关掉了：把计数清零，下面立刻重探，命中的话直接返回。
+                StrCpy $R9 0
+                Goto cs_ask_done
+                cs_ask_cancel:
+                ; 这里只 Abort、不 SetErrorLevel：设置放弃码是「等满一轮、让位也失败」那条出口的事，
+                ; 判据要求放弃必须排在让位之后（用户中途点取消是另一回事，别把两条路混在一起）。
+                Abort
+                cs_ask_wait:
+                cs_ask_done:
+            ${EndIf}
         ${EndIf}
         IntOp $R9 $R9 + 1
         IntOp $R8 $R9 % ${WAIT_PROGRESS_TICKS}
@@ -484,6 +498,12 @@ LangString CS_WAITING ${LANG_ENGLISH} "Waiting for ConfScope to exit (never forc
 
 LangString CS_WAIT_DONE ${LANG_SIMPCHINESE} "ConfScope 已退出，继续覆盖安装"
 LangString CS_WAIT_DONE ${LANG_ENGLISH} "ConfScope has exited, continuing"
+
+; 人工双击安装、应用还在跑的时候，与其让人对着「等待退出」猜，不如当场问一句。
+; 红线不动：安装程序绝不终止、也不代用户关任何进程 —— 这里只是把「你关掉它我立刻重探」
+; 做成一眼能看懂的选项。静默（/S）与 /UPDATE 走 /SD 默认「继续等」，不弹框。
+LangString CS_APP_RUNNING_ASK ${LANG_SIMPCHINESE} "ConfScope 正在运行，安装程序还没法覆盖它正在使用的程序文件。$\r$\n$\r$\n「是」：我已经把它关掉了，立刻重探一次。$\r$\n「否」：继续等它自己退出（约 15 秒后改走「让位覆盖」）。$\r$\n「取消」：退出安装程序，已装好的版本不受影响。"
+LangString CS_APP_RUNNING_ASK ${LANG_ENGLISH} "ConfScope is still running, so its program file cannot be replaced yet.$\r$\n$\r$\nYes: I already closed it - probe again now.$\r$\nNo: keep waiting for it to exit (after ~15s the installer parks the locked file and overwrites in place).$\r$\nCancel: quit the installer; the installed version stays intact."
 
 LangString CS_WAIT_GIVEUP ${LANG_SIMPCHINESE} "ConfScope 仍在运行，静默安装放弃覆盖（未破坏已装版本）"
 LangString CS_WAIT_GIVEUP ${LANG_ENGLISH} "ConfScope is still running; silent install gives up without touching the current version"
