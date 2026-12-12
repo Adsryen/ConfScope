@@ -46,6 +46,7 @@ const WAILS_METHODS = [
   "ConfigCenterTestConnection",
   "ConfigCenterServiceCapability",
   "ConfigCenterProbeService",
+  "DiagnoseServiceRegistry",
   "ConfigCenterListServices",
   "ConfigCenterGetService",
   "NacosDetectVersion",

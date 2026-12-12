@@ -2270,6 +2270,15 @@ export function createRetestInvoke(): RetestInvoke {
       // 服务发现（只读）。复测容器里没有注册中心数据，这里给一组固定替身：
       // 目的是让「服务」页签在桥环境下能渲染、能点，而不是白屏或永远空列表。
       // 真实 Nacos 的字段口径由 internal/nacos 的单测覆盖，这里只保证形状一致。
+      case "DiagnoseServiceRegistry": {
+        return {
+          version: "retest",
+          connection: { provider: "nacos", distribution: "opensource" },
+          attempts: [{ action: "listServices", url: "https://m***.example.com/nacos", status: 200, note: "读到 2 个服务" }],
+          conclusion: "服务发现链路正常。",
+          clipboard: "ConfScope retest · 服务注册诊断\n结论：服务发现链路正常。\n",
+        };
+      }
       case "ConfigCenterProbeService": {
         // 复测桥里服务发现是固定替身：探针直接报成功，条数取替身列表长度。
         return { ok: true, serviceCount: RETEST_SERVICES.length, message: "", elapsedMs: 6 };

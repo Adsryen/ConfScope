@@ -1802,6 +1802,8 @@
     "fieldHeartbeat": "Heartbeat interval",
     "heartbeatValue": "{seconds}s (reported by the client)",
     "refreshedAt": "Refreshed {time}",
-    "neverRefreshed": "Not refreshed yet"
+    "neverRefreshed": "Not refreshed yet",
+    "copyDiagnostics": "Copy diagnostics",
+    "diagnoseFailed": "Failed to build diagnostics"
   }
 }

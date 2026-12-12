@@ -1,4 +1,11 @@
-import { NacosDetectVersion, NacosLogin, CreateSSHTunnel, GetSSHTunnelLocalPort, StopSSHTunnel } from "../../wailsjs/go/app/App";
+import {
+  NacosDetectVersion,
+  NacosLogin,
+  CreateSSHTunnel,
+  GetSSHTunnelLocalPort,
+  StopSSHTunnel,
+  DiagnoseServiceRegistry,
+} from "../../wailsjs/go/app/App";
 import { formatDateTime } from "../lib/formatDateTime";
 import {
   getConfig as configCenterGetConfig,
@@ -858,4 +865,23 @@ export async function probeServiceForConnection(
     return { ok: false, serviceCount: 0, message: "", elapsedMs: 0 };
   }
   return withProfile(conn, (profile) => probeService(profile));
+}
+
+/**
+ * 诊断用的 profile：解析出最终地址，但不带任何凭据。
+ * 诊断包只要「连的是哪里、配没配凭据」，不需要真的能登录。
+ */
+export async function profileForDiagnostics(conn: Connection): Promise<ConnectionProfile> {
+  const baseUrl = await resolveBaseUrl(conn);
+  return toConnectionProfile(conn, baseUrl, "", "v1");
+}
+
+/** 服务注册诊断：返回一段已脱敏的纯文本，用户看一眼就能发出来。 */
+export async function diagnoseServiceRegistry(
+  conn: Connection,
+  namespace: string,
+  group: string
+): Promise<{ conclusion: string; clipboard: string }> {
+  const profile = await profileForDiagnostics(conn);
+  return DiagnoseServiceRegistry(profile, namespace, group);
 }

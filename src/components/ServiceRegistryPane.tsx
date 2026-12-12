@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../i18n";
 import {
   getServiceForConnection,
+  diagnoseServiceRegistry,
   listServicesForConnection,
 } from "../api/nacos";
 import type { ServiceDetail, ServiceInstance } from "../api/serviceRegistry";
 import type { Connection } from "../store/connections";
 import { reportError } from "../lib/errorCenter";
 import { errorText } from "../lib/errorText";
+import { copyText } from "../lib/clipboard";
 import { formatClock, formatDateTime } from "../lib/formatDateTime";
 
 /**
@@ -199,6 +201,24 @@ export function ServiceRegistryPane({
             <span className="svc-error-detail">{listError}</span>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadServices()}>
               {t("serviceRegistry.retry")}
+            </button>
+            {/* 生产环境往往不能把地址与凭据发出来，所以给一份「已脱敏」的诊断文本：
+                主机只剩首字母 + 域名后缀，查询串只留键名，凭据只报有没有配。 */}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    const diag = await diagnoseServiceRegistry(conn, namespace, group);
+                    await copyText(diag.clipboard);
+                  } catch (error) {
+                    reportError({ title: t("serviceRegistry.diagnoseFailed"), message: errorText(error) });
+                  }
+                })();
+              }}
+            >
+              {t("serviceRegistry.copyDiagnostics")}
             </button>
           </div>
         ) : listLoading ? (

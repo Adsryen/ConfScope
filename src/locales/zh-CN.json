@@ -1802,6 +1802,8 @@
     "fieldHeartbeat": "心跳间隔",
     "heartbeatValue": "{seconds} 秒（客户端上报）",
     "refreshedAt": "刷新于 {time}",
-    "neverRefreshed": "尚未刷新"
+    "neverRefreshed": "尚未刷新",
+    "copyDiagnostics": "复制诊断信息",
+    "diagnoseFailed": "生成诊断信息失败"
   }
 }

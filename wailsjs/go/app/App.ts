@@ -76,6 +76,27 @@ type GoApp = {
   ConfigCenterGetHistoryDetail(profile: any, ref: any, id: string): Promise<any>;
   ConfigCenterTestConnection(profile: any): Promise<void>;
   ConfigCenterServiceCapability(profile: any): Promise<boolean>;
+  DiagnoseServiceRegistry(profile: any, namespace: string, group: string): Promise<{
+    version: string;
+    connection: {
+      provider: string;
+      distribution: string;
+      authType: string;
+      baseUrl: string;
+      serviceBaseUrl: string;
+      namespace: string;
+      group: string;
+      apiVersion: string;
+      hasAccessKey: boolean;
+      hasSecurityToken: boolean;
+      mseInstanceSet: boolean;
+      mseRegion: string;
+      serviceBaseSameAsMain: boolean;
+    };
+    attempts: { action: string; url: string; status: number; note: string }[];
+    conclusion: string;
+    clipboard: string;
+  }>;
   ConfigCenterProbeService(profile: any): Promise<{
     ok: boolean;
     serviceCount: number;
@@ -569,6 +590,9 @@ export const ConfigCenterGetHistoryDetail = (profile: any, ref: any, id: string)
 export const ConfigCenterTestConnection = (profile: any) => call("ConfigCenterTestConnection", profile);
 
 // 服务发现（只读）：能力探测 + 服务列表 + 服务详情（实例与保护阈值合并一次返回）。
+export const DiagnoseServiceRegistry = (profile: any, namespace: string, group: string) =>
+  call("DiagnoseServiceRegistry", profile, namespace, group);
+
 export const ConfigCenterProbeService = (profile: any) => call("ConfigCenterProbeService", profile);
 
 export const ConfigCenterServiceCapability = (profile: any) => call("ConfigCenterServiceCapability", profile);

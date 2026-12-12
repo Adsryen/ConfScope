@@ -10,6 +10,7 @@
 import { errorText } from "../lib/errorText";
 import {
   ConfigCenterProbeService,
+  DiagnoseServiceRegistry,
   ConfigCenterGetService,
   ConfigCenterListServices,
   ConfigCenterServiceCapability,
@@ -221,4 +222,22 @@ export async function probeService(profile: ConnectionProfile): Promise<ServiceP
   } catch (error) {
     return { ok: false, serviceCount: 0, message: errorText(error), elapsedMs: 0 };
   }
+}
+
+export interface ServiceDiagnostics {
+  version: string;
+  connection: Record<string, unknown>;
+  attempts: { action: string; url: string; status: number; note: string }[];
+  conclusion: string;
+  clipboard: string;
+}
+
+/**
+ * 服务注册诊断：一段**已脱敏**的纯文本，用户看一眼就能发出来。
+ *
+ * 生产环境的地址、AccessKey 不会出现在里面：主机只剩「首字母 + 域名后缀」，
+ * 查询串只留键名。这是「不能直接发数据、又需要定位问题」时唯一安全的交换物。
+ */
+export async function diagnoseServiceRegistry(profile: ConnectionProfile, request: ListServicesRequest): Promise<ServiceDiagnostics> {
+  return DiagnoseServiceRegistry(profile, request.namespace, request.group);
 }
