@@ -16,12 +16,15 @@ import (
 	"confscope/internal/provider"
 )
 
-// McpDiagStatus 是「本机诊断通道」的对外状态（不含令牌以外的秘密）。
+// McpDiagStatus 是「MCP 服务」的对外状态（不含令牌以外的秘密）。
 type McpDiagStatus struct {
-	Running    bool   `json:"running"`
-	Bind       string `json:"bind"`
-	Port       int    `json:"port"`
-	Address    string `json:"address"`
+	Running bool   `json:"running"`
+	Bind    string `json:"bind"`
+	Port    int    `json:"port"`
+	Address string `json:"address"`
+	// Endpoint 是给客户端粘的那条完整地址（http://host:port/mcp）：界面要显示它，
+	// 前端自己拼会在「绑 0.0.0.0 时要换成网卡地址」这条规则上重新发明一遍。
+	Endpoint   string `json:"endpoint"`
 	Permission string `json:"permission"`
 	Token      string `json:"token"`
 	// ClientConfig 是可直接粘进 MCP 客户端的 JSON 片段。
@@ -40,7 +43,7 @@ var mcpDiag struct {
 	lastToken string
 }
 
-// StartMcpDiagnostics 启动本机诊断通道。
+// StartMcpDiagnostics 启动 MCP 服务（HTTP + Bearer，工具面由权限档位决定）。
 //
 // bind 只接受 127.0.0.1 与 0.0.0.0：前者只本机可达；后者是用户明确选择「让别的机器连」，
 // 由调用方在界面上二次确认。令牌不给就现生成一个。
@@ -102,7 +105,7 @@ func (a *App) StopMcpDiagnostics() McpDiagStatus {
 // ResetMcpDiagnosticsToken 重置令牌：旧客户端下一次请求就是 401。
 func (a *App) ResetMcpDiagnosticsToken() (McpDiagStatus, error) {
 	if mcpDiag.server == nil {
-		return McpDiagStatus{}, fmt.Errorf("诊断通道没在运行")
+		return McpDiagStatus{}, fmt.Errorf("MCP 服务没在运行")
 	}
 	if err := mcpDiag.server.ResetToken(mcpdiag.GenerateToken()); err != nil {
 		return McpDiagStatus{}, err
@@ -174,6 +177,7 @@ func mcpDiagStatus() McpDiagStatus {
 		Bind:       bind,
 		Port:       mcpDiag.port,
 		Address:    addr,
+		Endpoint:   fmt.Sprintf("http://%s:%d/mcp", host, mcpDiag.port),
 		Token:      token,
 		ClientConfig: fmt.Sprintf(`{
   "mcpServers": {
@@ -499,6 +503,7 @@ type appDataConnection struct {
 	AccessKeyID    string `json:"accessKeyId"`
 	Password       string `json:"password"`
 	AccessSecret   string `json:"accessKeySecret"`
+	SecurityToken  string `json:"securityToken"`
 	MSEInstanceID  string `json:"mseInstanceId"`
 	MSERegion      string `json:"mseRegion"`
 	APIVersion     string `json:"apiVersion"`
@@ -537,6 +542,10 @@ func (a *App) listConnectionsForDiagnostics() []map[string]any {
 		if !connectionAllowed(item.ID) {
 			continue
 		}
+		// 凭据在安全存储迁移之后只留在系统凭据库，文档里是空串：只看文档会得出
+		// 「没配凭据」的错误判断（线上实测：MSE 连接明明能用，诊断说 AccessKey=false）。
+		hasAccessKey := a.secretOrField(item.ID, "accessKeyId", item.AccessKeyID) != ""
+		hasUsername := a.secretOrField(item.ID, "username", item.Username) != ""
 		out = append(out, map[string]any{
 			"id":             item.ID,
 			"name":           item.Name,
@@ -546,7 +555,9 @@ func (a *App) listConnectionsForDiagnostics() []map[string]any {
 			"serviceBaseUrl": maskURL(item.ServiceBaseURL),
 			"namespace":      item.DefaultNS,
 			"group":          item.DefaultGroup,
-			"hasCredentials": item.AccessKeyID != "" || item.Username != "",
+			"hasCredentials": hasAccessKey || hasUsername,
+			"hasAccessKey":   hasAccessKey,
+			"hasUsername":    hasUsername,
 			"mseInstanceSet": item.MSEInstanceID != "",
 			"mseRegion":      item.MSERegion,
 		})
@@ -558,7 +569,7 @@ func (a *App) listConnectionsForDiagnostics() []map[string]any {
 // 因为诊断需要真的发一次请求；但工具返回值里永远不回显凭据）。
 func (a *App) profileForDiagnostics(connectionID string) (provider.ConnectionProfile, error) {
 	if !connectionAllowed(connectionID) {
-		return provider.ConnectionProfile{}, fmt.Errorf("这条连接没有授权给 MCP 通道使用：请在设置 → 本机诊断通道里勾上它")
+		return provider.ConnectionProfile{}, fmt.Errorf("这条连接没有授权给 MCP 服务使用：请在设置 → MCP 服务里勾上它")
 	}
 	for _, item := range a.readAppDataConnections() {
 		if item.ID != connectionID {
@@ -568,20 +579,34 @@ func (a *App) profileForDiagnostics(connectionID string) (provider.ConnectionPro
 		if apiVersion == "" {
 			apiVersion = "v1"
 		}
-		return provider.ConnectionProfile{
-			ID:              item.ID,
-			Name:            item.Name,
-			Provider:        provider.ProviderType(item.Provider),
-			Distribution:    provider.Distribution(item.Distribution),
-			AuthType:        provider.AuthType(item.AuthType),
-			BaseURL:         item.BaseURL,
-			ServiceBaseURL:  item.ServiceBaseURL,
-			APIVersion:      apiVersion,
-			AccessKeyID:     item.AccessKeyID,
-			AccessKeySecret: item.AccessSecret,
+		profile := provider.ConnectionProfile{
+			ID:             item.ID,
+			Name:           item.Name,
+			Provider:       provider.ProviderType(item.Provider),
+			Distribution:   provider.Distribution(item.Distribution),
+			AuthType:       provider.AuthType(item.AuthType),
+			BaseURL:        normalizeBaseURL(item.BaseURL),
+			ServiceBaseURL: normalizeBaseURL(item.ServiceBaseURL),
+			APIVersion:     apiVersion,
+			// 凭据一律先问系统凭据库：迁移后文档里只剩空串 + secretRefs 占位，
+			// 照文档填出来的 profile 会走到「MSE OpenAPI 需要 AccessKey/SecretKey」这条死路。
+			AccessKeyID:     a.secretOrField(item.ID, "accessKeyId", item.AccessKeyID),
+			AccessKeySecret: a.secretOrField(item.ID, "accessKeySecret", item.AccessSecret),
+			SecurityToken:   a.secretOrField(item.ID, "securityToken", item.SecurityToken),
 			MSEInstanceID:   item.MSEInstanceID,
 			MSERegion:       item.MSERegion,
-		}, nil
+		}
+		// 用户名/密码型连接：通道这边没有前端帮忙换 token，自己登一次拿 accessToken。
+		// 登失败不在这里抛错——让诊断照实把 401/403 说出来，比在这里吞掉更有用。
+		if profile.AuthType == provider.AuthNacosPassword && strings.TrimSpace(profile.AccessToken) == "" {
+			username, password := a.connectionLogin(item.ID)
+			if username != "" && password != "" {
+				if result, loginErr := a.NacosLogin(profile.BaseURL, username, password, apiVersion); loginErr == nil {
+					profile.AccessToken = result.AccessToken
+				}
+			}
+		}
+		return profile, nil
 	}
 	return provider.ConnectionProfile{}, fmt.Errorf("找不到连接：%s", connectionID)
 }
@@ -886,17 +911,25 @@ func normalizeBaseURL(raw string) string {
 	return "http://" + value
 }
 
+// readConnectionSecret 是 MCP 服务取连接凭据的唯一入口。
+//
+// 抽成包级变量是为了让单测能换掉它：真实路径走系统凭据库（Windows Credential Manager /
+// Keychain），测试里既不该碰真实凭据，也没法在 CI 上预置。
+var readConnectionSecret = func(a *App, connectionID, field string) (string, error) {
+	return a.ReadSecureSecret(SecureSecretRef{Namespace: "connection", OwnerID: connectionID, Field: field})
+}
+
 // secretOrField 优先从系统凭据库取：连接密码/密钥早就搬到凭据库了，
 // 主数据文档里对应字段是空的（迁移后只留占位），只看文档会以为「没配凭据」。
 func (a *App) secretOrField(connectionID, field, fallback string) string {
 	if strings.TrimSpace(fallback) != "" {
 		return fallback
 	}
-	value, err := a.ReadSecureSecret(SecureSecretRef{Namespace: "connection", OwnerID: connectionID, Field: field})
+	value, err := readConnectionSecret(a, connectionID, field)
 	if err != nil {
 		return ""
 	}
-	return value
+	return strings.TrimSpace(value)
 }
 
 // allowedConnectionsFromSettings 从主数据文档里的 settings.mcpDiagnostics 恢复白名单。

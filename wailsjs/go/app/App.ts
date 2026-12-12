@@ -81,6 +81,7 @@ type GoApp = {
     bind: string;
     port: number;
     address: string;
+    endpoint: string;
     permission: string;
     token: string;
     clientConfig: string;
@@ -90,6 +91,7 @@ type GoApp = {
     bind: string;
     port: number;
     address: string;
+    endpoint: string;
     permission: string;
     token: string;
     clientConfig: string;
@@ -99,6 +101,7 @@ type GoApp = {
     bind: string;
     port: number;
     address: string;
+    endpoint: string;
     permission: string;
     token: string;
     clientConfig: string;
@@ -109,6 +112,7 @@ type GoApp = {
     bind: string;
     port: number;
     address: string;
+    endpoint: string;
     permission: string;
     token: string;
     clientConfig: string;

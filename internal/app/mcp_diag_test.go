@@ -2,7 +2,10 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -160,6 +163,7 @@ func TestWriteToolRefusesUnderReadOnly(t *testing.T) {
 
 // 连接白名单：勾了就只放行勾选的；传空表示一个都不许。
 func TestConnectionAllowlist(t *testing.T) {
+	resetDiagAllowlist(t)
 	a := NewApp()
 	if !connectionAllowed("any") {
 		t.Fatal("未设置白名单时应不限")
@@ -288,5 +292,122 @@ func TestNormalizeBaseURL(t *testing.T) {
 		if got := normalizeBaseURL(input); got != want {
 			t.Errorf("%q → %q，期望 %q", input, got, want)
 		}
+	}
+}
+
+// 凭据搬到系统凭据库之后，主数据文档里只剩空串：诊断通道必须自己解引用，
+// 否则 MSE 那条链永远停在「MSE OpenAPI 需要 AccessKey/SecretKey」。
+func TestProfileForDiagnosticsResolvesStoredSecrets(t *testing.T) {
+	resetDiagAllowlist(t)
+	root := t.TempDir()
+	writeDiagDoc(t, root, `{"schemaVersion":2,"data":{"connections":[{
+		"id":"c1","name":"MSE","provider":"nacos","distribution":"aliyun-mse","authType":"aliyun-aksk",
+		"baseUrl":"mse-xxx-nacos-ans.mse.aliyuncs.com:8848",
+		"username":"","password":"","accessKeyId":"","accessKeySecret":"","securityToken":"",
+		"mseInstanceId":"mse_regserverless_x","mseRegion":"cn-chengdu"}]}}`)
+	t.Setenv("CONFSCOPE_DATA_DIR", root)
+	restore := stubConnectionSecret(t, map[string]string{
+		"|accessKeyId":     "stored-ak",
+		"|accessKeySecret": "stored-sk",
+		"|securityToken":   "stored-sts",
+	})
+	defer restore()
+
+	profile, err := NewApp().profileForDiagnostics("c1")
+	if err != nil {
+		t.Fatalf("取 profile: %v", err)
+	}
+	if profile.AccessKeyID != "stored-ak" || profile.AccessKeySecret != "stored-sk" {
+		t.Fatalf("AccessKey 应从凭据库解出，实际 ak=%q sk=%q", profile.AccessKeyID, profile.AccessKeySecret)
+	}
+	if profile.SecurityToken != "stored-sts" {
+		t.Fatalf("SecurityToken 应从凭据库解出，实际 %q", profile.SecurityToken)
+	}
+	if profile.BaseURL != "http://mse-xxx-nacos-ans.mse.aliyuncs.com:8848" {
+		t.Fatalf("缺协议头的地址应补 http://，实际 %q", profile.BaseURL)
+	}
+	if profile.MSEInstanceID != "mse_regserverless_x" || profile.MSERegion != "cn-chengdu" {
+		t.Fatalf("MSE 实例定位信息丢了: %+v", profile)
+	}
+}
+
+// 文档里有明文（老数据 / 便携包导入）时明文优先：别为了读凭据库把已有的值盖掉。
+func TestProfileForDiagnosticsPrefersInlineSecret(t *testing.T) {
+	resetDiagAllowlist(t)
+	root := t.TempDir()
+	writeDiagDoc(t, root, `{"schemaVersion":2,"data":{"connections":[{
+		"id":"c2","name":"dev","provider":"nacos","distribution":"aliyun-mse","authType":"aliyun-aksk",
+		"baseUrl":"http://127.0.0.1:8848/nacos","accessKeyId":"inline-ak","accessKeySecret":"inline-sk"}]}}`)
+	t.Setenv("CONFSCOPE_DATA_DIR", root)
+	restore := stubConnectionSecret(t, map[string]string{"|accessKeyId": "vault-ak", "|accessKeySecret": "vault-sk"})
+	defer restore()
+
+	profile, err := NewApp().profileForDiagnostics("c2")
+	if err != nil {
+		t.Fatalf("取 profile: %v", err)
+	}
+	if profile.AccessKeyID != "inline-ak" || profile.AccessKeySecret != "inline-sk" {
+		t.Fatalf("明文字段优先，实际 ak=%q sk=%q", profile.AccessKeyID, profile.AccessKeySecret)
+	}
+}
+
+// list_connections 的 hasCredentials 同理：只看文档会把能用的 MSE 连接报成「没配凭据」。
+func TestListConnectionsReportsStoredCredentials(t *testing.T) {
+	resetDiagAllowlist(t)
+	root := t.TempDir()
+	writeDiagDoc(t, root, `{"schemaVersion":2,"data":{"connections":[
+		{"id":"c1","name":"MSE","provider":"nacos","distribution":"aliyun-mse","authType":"aliyun-aksk","baseUrl":"mse-x:8848","accessKeyId":""},
+		{"id":"c2","name":"dev","provider":"nacos","distribution":"opensource","baseUrl":"http://127.0.0.1:8848/nacos"}]}}`)
+	t.Setenv("CONFSCOPE_DATA_DIR", root)
+	restore := stubConnectionSecret(t, map[string]string{"c1|accessKeyId": "stored-ak"})
+	defer restore()
+
+	rows := NewApp().listConnectionsForDiagnostics()
+	if len(rows) != 2 {
+		t.Fatalf("应列出 2 条，实际 %d", len(rows))
+	}
+	if rows[0]["hasCredentials"] != true || rows[0]["hasAccessKey"] != true {
+		t.Fatalf("凭据库里有 AK 时应报 true: %+v", rows[0])
+	}
+	if rows[1]["hasCredentials"] != false {
+		t.Fatalf("凭据库里没有的应报 false: %+v", rows[1])
+	}
+}
+
+// resetDiagAllowlist 让用例不受本机真实设置影响：StartMcpDiagnostics 会从用户数据根
+// 恢复白名单，装过桌面版的开发机上跑测试会读到真实的那 13 条连接。
+func resetDiagAllowlist(t *testing.T) {
+	t.Helper()
+	previous := mcpDiag.allowedConnectionIDs
+	mcpDiag.allowedConnectionIDs = nil
+	t.Cleanup(func() { mcpDiag.allowedConnectionIDs = previous })
+}
+
+// stubConnectionSecret 换掉凭据读取，测试不碰真实凭据库；返回还原函数。
+// values 的键可以是 "连接ID|字段"（只给某条连接），也可以是 "|字段"（所有连接通用）。
+func stubConnectionSecret(t *testing.T, values map[string]string) func() {
+	t.Helper()
+	previous := readConnectionSecret
+	readConnectionSecret = func(_ *App, connectionID, field string) (string, error) {
+		if value, ok := values[connectionID+"|"+field]; ok {
+			return value, nil
+		}
+		if value, ok := values["|"+field]; ok {
+			return value, nil
+		}
+		return "", fmt.Errorf("secret not found: %s", field)
+	}
+	return func() { readConnectionSecret = previous }
+}
+
+// writeDiagDoc 在临时数据根下写主数据文档（只给诊断通道读）。
+func writeDiagDoc(t *testing.T, root, body string) {
+	t.Helper()
+	dir := filepath.Join(root, "app-data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("建目录: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "confscope-data.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("写文档: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import { errorText } from "../lib/errorText";
 import { reportError } from "../lib/errorCenter";
 import { loadSettings, updateMcpDiagnosticsSettings } from "../store/settings";
 import { loadConnections, type Connection } from "../store/connections";
+import { clearVisible, invertVisible, normalizeAllowed, selectAllVisible } from "../lib/mcpSelection";
 import {
   setMcpAllowedConnections,
   type McpPermission,
@@ -18,10 +19,11 @@ import {
 } from "../api/mcpDiagnostics";
 
 /**
- * 本机诊断通道（MCP over HTTP）。
+ * MCP 服务（MCP over HTTP）。
  *
- * 为什么要有这块：生产环境的地址与凭据不能发出来，但「为什么服务列表是空的」必须能查。
- * 通道只提供只读工具，令牌可重置；默认只监听回环，切到 0.0.0.0 需要用户明确点一下。
+ * ConfScope 在这里当一个 MCP 服务器：Claude Desktop / Cursor / DeepSeek Harness 这类客户端
+ * 连上来就能列出连接、读配置、看服务实例。默认只监听回环，切到 0.0.0.0 要用户明确点一下；
+ * 令牌可随时重置（重置即踢掉旧客户端）；只读档在 tools/list 里根本不出现写工具。
  */
 
 /** 同名连接很多（MSE / 本地快照 / 云上公网都会重名），所以每行必须带可辨认的细节。 */
@@ -67,6 +69,7 @@ export function McpDiagnosticsPanel() {
   // effect 里读一次即可：面板不是高频界面，连接增删在切回本页时会重新挂载。
   const [connections, setConnections] = useState<Connection[]>([]);
   const [filter, setFilter] = useState("");
+  const [revealToken, setRevealToken] = useState(false);
   const visibleConnections = connections.filter((item) => {
     if (!filter.trim()) return true;
     const needle = filter.trim().toLowerCase();
@@ -82,11 +85,18 @@ export function McpDiagnosticsPanel() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    // 起来之后重读一次真实状态：启动冲突（例如开机自启刚占住端口）时，
+    // 直接把 status 置空会让「其实在跑」显示成「未启动」，用户下一次点启动反而报错。
+    const refresh = (delayMs = 0) => {
+      const read = () => void getMcpDiagnosticsStatus().then(setStatus).catch(() => setStatus(null));
+      if (delayMs > 0) window.setTimeout(read, delayMs);
+      else read();
+    };
     void getMcpDiagnosticsStatus()
       .then((value) => {
         setStatus(value);
         const saved = loadSettings().mcpDiagnostics;
-        // 通道没在跑但设置里是「已开启」：按盘上的参数拉起来（effect 里读盘是允许的）。
+        // 服务没在跑但设置里是「已开启」：按盘上的参数拉起来（effect 里读盘是允许的）。
         if (!value.running && saved.enabled) {
           void startMcpDiagnostics(
             (saved.bind as McpBind) || "127.0.0.1",
@@ -95,7 +105,7 @@ export function McpDiagnosticsPanel() {
             saved.token
           )
             .then(setStatus)
-            .catch(() => setStatus(null));
+            .catch(() => refresh(600));
         }
       })
       .catch(() => setStatus(null));
@@ -120,69 +130,122 @@ export function McpDiagnosticsPanel() {
     }
   };
 
-  return (
-    <section className="settings-section">
-      <h3>{t("settings.mcpTitle")}</h3>
-      <p className="field-hint">{t("settings.mcpHint")}</p>
+  const copyWithFallback = (value: string, titleKey: string) => {
+    void (async () => {
+      if (await copyText(value)) return;
+      reportError({ title: t(titleKey), message: t("common.copyFailed") });
+    })();
+  };
 
-      <div className="mcp-row">
-        <label className="field">
-          <span>{t("settings.mcpBind")}</span>
-          <select
-            value={bind}
-            disabled={status?.running || busy}
-            onChange={(e) => setBind(e.target.value as McpBind)}
-          >
-            <option value="127.0.0.1">{t("settings.mcpBindLoopback")}</option>
-            <option value="0.0.0.0">{t("settings.mcpBindAny")}</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>{t("settings.mcpPort")}</span>
-          <input
-            type="number"
-            className="search-input"
-            value={port}
-            min={PORT_MIN}
-            max={PORT_MAX}
-            disabled={status?.running || busy}
-            onChange={(e) => setPort(Number(e.target.value) || 17890)}
-          />
-        </label>
+  const running = Boolean(status?.running);
+  // 端点优先用后端给的（绑 0.0.0.0 时它已经把本机网卡地址换进去了），没跑时给个「将要」的地址。
+  const endpoint = status?.endpoint || `http://${bind}:${port}/mcp`;
+  const maskedToken = status?.token ? "•".repeat(32) : "";
+  const checkedCount = connections.filter((item) => allowed.includes(item.id)).length;
+  // 全选/反选/清空只作用于**当前过滤出来的这些**：用户先搜「测试」再点全选，
+  // 意图是「这几条都勾上」，不是「把没显示的也一起勾了」。口径在 lib/mcpSelection。
+
+  /** 一次性落盘 + 推给 Go：批量操作只发一次请求，别逐条打通道。 */
+  const applyAllowed = (next: string[]) => {
+    const normalized = normalizeAllowed(next, connections.map((item) => item.id));
+    setAllowed(normalized);
+    updateMcpDiagnosticsSettings({ allowedConnectionIds: normalized });
+    void setMcpAllowedConnections(normalized);
+  };
+  const visibleIdList = visibleConnections.map((item) => item.id);
+
+  return (
+    <div className="mcp-panel">
+      <div className={`mcp-head ${running ? "is-on" : "is-off"}`}>
+        <div className="mcp-head-main">
+          <span className="mcp-pill">
+            <span className="mcp-pill-dot" aria-hidden="true" />
+            {running ? t("settings.mcpStatusRunning") : t("settings.mcpStatusStopped")}
+          </span>
+          <code className="mcp-endpoint" title={t("settings.mcpEndpointHint")}>
+            {endpoint}
+          </code>
+        </div>
+        <div className="mcp-head-actions">
+          {running ? (
+            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(stopMcpDiagnostics)}>
+              {t("settings.mcpStop")}
+            </button>
+          ) : (
+            <button
+              className="btn btn-primary btn-sm"
+              disabled={busy}
+              onClick={() => void run(() => startMcpDiagnostics(bind, port, permission))}
+            >
+              {t("settings.mcpStart")}
+            </button>
+          )}
+          {running && (
+            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(resetMcpDiagnosticsToken)}>
+              {t("settings.mcpResetToken")}
+            </button>
+          )}
+        </div>
       </div>
 
-      <fieldset className="mcp-permission">
-        <legend>{t("settings.mcpPermission")}</legend>
-        <label>
-          <input
-            type="radio"
-            name="mcp-permission"
-            value="readonly"
-            checked={permission === "readonly"}
-            disabled={status?.running || busy}
-            onChange={() => setPermission("readonly")}
-          />
-          <span>{t("settings.mcpPermissionReadonly")}</span>
-        </label>
-        <label>
-          <input
-            type="radio"
-            name="mcp-permission"
-            value="full"
-            checked={permission === "full"}
-            disabled={status?.running || busy}
-            onChange={() => setPermission("full")}
-          />
-          <span>{t("settings.mcpPermissionFull")}</span>
-        </label>
-        <p className="field-hint">
-          {permission === "full" ? t("settings.mcpPermissionFullHint") : t("settings.mcpPermissionReadonlyHint")}
-        </p>
-      </fieldset>
+      {!running && (
+        <div className="mcp-grid">
+          <label className="field">
+            <span>{t("settings.mcpBind")}</span>
+            <select value={bind} disabled={busy} onChange={(e) => setBind(e.target.value as McpBind)}>
+              <option value="127.0.0.1">{t("settings.mcpBindLoopback")}</option>
+              <option value="0.0.0.0">{t("settings.mcpBindAny")}</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>{t("settings.mcpPort")}</span>
+            <input
+              type="number"
+              className="search-input"
+              value={port}
+              min={PORT_MIN}
+              max={PORT_MAX}
+              disabled={busy}
+              onChange={(e) => setPort(Number(e.target.value) || 17890)}
+            />
+          </label>
+        </div>
+      )}
 
-      <fieldset className="mcp-permission">
-        <legend>{t("settings.mcpConnections")}</legend>
-        <label>
+      {bind === "0.0.0.0" && <p className="field-hint warn">{t("settings.mcpAnyWarn")}</p>}
+
+      <div className="mcp-block">
+        <div className="mcp-block-title">{t("settings.mcpPermission")}</div>
+        <div className="mcp-choices" role="radiogroup" aria-label={t("settings.mcpPermission")}>
+          {(["readonly", "full"] as const).map((level) => (
+            <label key={level} className={`mcp-choice ${permission === level ? "is-active" : ""}`}>
+              <input
+                type="radio"
+                name="mcp-permission"
+                value={level}
+                checked={permission === level}
+                disabled={running || busy}
+                onChange={() => setPermission(level)}
+              />
+              <span className="mcp-choice-body">
+                <span className="mcp-choice-title">
+                  {level === "readonly" ? t("settings.mcpPermissionReadonly") : t("settings.mcpPermissionFull")}
+                </span>
+                <span className="mcp-choice-hint">
+                  {level === "readonly" ? t("settings.mcpPermissionReadonlyHint") : t("settings.mcpPermissionFullHint")}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="mcp-block">
+        <div className="mcp-block-title">
+          {t("settings.mcpConnections")}
+          <span className="mcp-count">{restrict ? `${checkedCount}/${connections.length}` : t("settings.mcpAllConnections")}</span>
+        </div>
+        <label className="mcp-toggle">
           <input
             type="checkbox"
             checked={restrict}
@@ -195,102 +258,98 @@ export function McpDiagnosticsPanel() {
           />
           <span>{t("settings.mcpRestrictConnections")}</span>
         </label>
-        {restrict && (
+        {restrict ? (
           <div className="mcp-conn-list">
+            <div className="mcp-conn-toolbar">
+              <input
+                type="text"
+                className="search-input"
+                placeholder={t("settings.mcpFilterConnections")}
+                aria-label={t("settings.mcpFilterConnections")}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                spellCheck={false}
+              />
+              <div className="mcp-conn-bulk">
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={visibleConnections.length === 0}
+                  onClick={() => applyAllowed(selectAllVisible(allowed, visibleIdList))}
+                >
+                  {t("settings.mcpSelectAll")}
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={visibleConnections.length === 0}
+onClick={() => applyAllowed(invertVisible(allowed, visibleIdList))}
+                >
+                  {t("settings.mcpInvertSelection")}
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  disabled={visibleConnections.length === 0 || !visibleConnections.some((item) => allowed.includes(item.id))}
+                  onClick={() => applyAllowed(clearVisible(allowed, visibleIdList))}
+                >
+                  {t("settings.mcpClearSelection")}
+                </button>
+              </div>
+            </div>
+            <p className="field-hint mcp-conn-scope">
+              {filter.trim()
+                ? t("settings.mcpSelectionScopeFiltered", { visible: visibleConnections.length, selected: checkedCount, total: connections.length })
+                : t("settings.mcpSelectionScopeAll", { selected: checkedCount, total: connections.length })}
+            </p>
             {connections.length === 0 && <p className="field-hint">{t("settings.mcpNoConnections")}</p>}
-            <input
-              type="text"
-              className="search-input"
-              placeholder={t("settings.mcpFilterConnections")}
-              aria-label={t("settings.mcpFilterConnections")}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              spellCheck={false}
-            />
-            {visibleConnections.map((item: Connection) => (
-              <label key={item.id} className="mcp-conn-item" title={item.id}>
-                <input
-                  type="checkbox"
-                  checked={allowed.includes(item.id)}
-                  onChange={(e) => {
-                    const next = e.target.checked
-                      ? [...allowed, item.id]
-                      : allowed.filter((id) => id !== item.id);
-                    setAllowed(next);
-                    updateMcpDiagnosticsSettings({ allowedConnectionIds: next });
-                    void setMcpAllowedConnections(next);
-                  }}
-                />
-                <span className="mcp-conn-text">
-                  <span className="mcp-conn-name">{item.name}</span>
-                  <span className="mcp-conn-meta mono">{connectionDetail(item)}</span>
-                </span>
-              </label>
-            ))}
+            <div className="mcp-conn-scroll">
+              {visibleConnections.map((item: Connection) => (
+                <label key={item.id} className={`mcp-conn-item ${allowed.includes(item.id) ? "is-checked" : ""}`} title={item.id}>
+                  <input
+                    type="checkbox"
+                    checked={allowed.includes(item.id)}
+                    onChange={(e) => {
+                      applyAllowed(e.target.checked ? [...allowed, item.id] : allowed.filter((id) => id !== item.id));
+                    }}
+                  />
+                  <span className="mcp-conn-text">
+                    <span className="mcp-conn-name">{item.name}</span>
+                    <span className="mcp-conn-meta mono">{connectionDetail(item)}</span>
+                  </span>
+                </label>
+              ))}
+              {visibleConnections.length === 0 && connections.length > 0 && (
+                <p className="field-hint">{t("settings.mcpNoMatch")}</p>
+              )}
+            </div>
             <p className="field-hint">{t("settings.mcpRestrictHint")}</p>
           </div>
-        )}
-      </fieldset>
-
-      {bind === "0.0.0.0" && <p className="field-hint warn">{t("settings.mcpAnyWarn")}</p>}
-
-      <div className="mcp-actions">
-        {status?.running ? (
-          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(stopMcpDiagnostics)}>
-            {t("settings.mcpStop")}
-          </button>
         ) : (
-          <button
-            className="btn btn-primary btn-sm"
-            disabled={busy}
-            onClick={() => void run(() => startMcpDiagnostics(bind, port, permission))}
-          >
-            {t("settings.mcpStart")}
-          </button>
-        )}
-        {status?.running && (
-          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(resetMcpDiagnosticsToken)}>
-            {t("settings.mcpResetToken")}
-          </button>
+          <p className="field-hint">{t("settings.mcpUnrestrictedHint")}</p>
         )}
       </div>
 
-      <p className="field-hint">
-        {status?.running ? t("settings.mcpRunning", { address: status.address }) : t("settings.mcpStopped")}
-      </p>
-
-      {status?.running && (
-        <>
-          <label className="field">
-            <span>{t("settings.mcpToken")}</span>
-            <input type="text" className="search-input mono" readOnly value={status.token} spellCheck={false} autoCorrect="off" autoCapitalize="off" />
-          </label>
-          <div className="mcp-actions">
-            <button
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                void (async () => {
-                  if (await copyText(status.token)) return;
-                  reportError({ title: t("settings.mcpCopyToken"), message: t("common.copyFailed") });
-                })();
-              }}
-            >
+      {running && status && (
+        <div className="mcp-block">
+          <div className="mcp-block-title">{t("settings.mcpClientSection")}</div>
+          <div className="mcp-token-row">
+            <span className="mcp-field-label">{t("settings.mcpToken")}</span>
+            <code className="mcp-token mono" title={revealToken ? status.token : maskedToken}>{revealToken ? status.token : maskedToken}</code>
+            <button className="btn btn-ghost btn-sm" aria-pressed={revealToken} onClick={() => setRevealToken((value) => !value)}>
+              {revealToken ? t("settings.mcpHideToken") : t("settings.mcpShowToken")}
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={() => copyWithFallback(status.token, "settings.mcpCopyToken")}>
               {t("settings.mcpCopyToken")}
             </button>
-            <button
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                void (async () => {
-                  if (await copyText(status.clientConfig)) return;
-                  reportError({ title: t("settings.mcpCopyConfig"), message: t("common.copyFailed") });
-                })();
-              }}
-            >
+          </div>
+          <div className="mcp-config-head">
+            <span className="mcp-field-label">{t("settings.mcpConfigLabel")}</span>
+            <button className="btn btn-ghost btn-sm" onClick={() => copyWithFallback(status.clientConfig, "settings.mcpCopyConfig")}>
               {t("settings.mcpCopyConfig")}
             </button>
           </div>
-        </>
+          <pre className="mcp-config mono" tabIndex={0} role="region" aria-label={t("settings.mcpConfigLabel")}>{status.clientConfig}</pre>
+          <p className="field-hint">{t("settings.mcpConfigHint")}</p>
+        </div>
       )}
-    </section>
+    </div>
   );
 }

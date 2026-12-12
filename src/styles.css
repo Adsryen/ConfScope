@@ -10404,6 +10404,13 @@ button.diff-workflow-step-btn:hover {
 .settings-data-root-facts,
 .settings-data-root-notes,
 
+/* MCP 服务页：端点、连接清单的名称与详情、访问令牌都单行截断，
+   抄不走就等于让人对着省略号重新敲一遍（全文另挂 title）。 */
+.mcp-endpoint,
+.mcp-conn-name,
+.mcp-conn-meta,
+.mcp-token,
+
 /* 消息中心正文 */
 .message-text {
   -webkit-user-select: text;
@@ -10708,55 +10715,298 @@ button.diff-workflow-step-btn:hover {
   margin: 0;
 }
 
-/* 本机诊断通道：地址/端口一行，操作用一行，令牌单独一行。 */
-.mcp-row {
+/* MCP 服务：头部一条状态条（状态 + 端点 + 主操作），下面按「权限 / 连接范围 / 客户端配置」分块。
+   底色只用 --bg2 / --bg3 两档：正文用 --text，说明用 --text-dim，选中行用 --text-dim-raised（行底更亮，见视觉对比度 R-4）。 */
+.mcp-panel {
   display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.mcp-row .field {
-  min-width: 220px;
-}
-.mcp-actions {
-  display: flex;
-  gap: 8px;
-  margin: 8px 0;
-}
-.field-hint.warn {
-  color: var(--amber-h);
+  flex-direction: column;
+  gap: 14px;
 }
 
-/* MCP 权限档位：两档单选 + 一句当档说明，切档必须能看出风险差别。 */
-.mcp-permission {
+.mcp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px 12px;
-  margin: 10px 0;
+  border-radius: 8px;
+  background: var(--bg2);
 }
-.mcp-permission legend {
-  padding: 0 6px;
-  font-size: 11px;
-  color: var(--text-dim);
+.mcp-head.is-on {
+  border-color: rgba(78, 201, 176, 0.45);
+  background: linear-gradient(180deg, rgba(78, 201, 176, 0.08), rgba(78, 201, 176, 0.02));
 }
-.mcp-permission label {
+.mcp-head-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.mcp-head-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 状态：小圆点 + 文字，颜色只做状态指示，文字仍走 --text 保证对比度。 */
+.mcp-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: 18px;
-  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.mcp-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.mcp-head.is-on .mcp-pill-dot {
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(78, 201, 176, 0.18);
 }
 
-/* MCP 可用连接清单：多行勾选，别挤成一排。 */
+.mcp-endpoint {
+  font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mcp-head.is-off .mcp-endpoint {
+  color: var(--text-dim);
+}
+
+/* 启动前的参数：地址与端口并排，窄屏自动折行。 */
+.mcp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+.mcp-grid .field {
+  min-width: 0;
+}
+
+.mcp-block {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg2);
+  padding: 12px 14px;
+}
+.mcp-block-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mcp-count {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+/* 权限两档做成可选卡片：标题一行、代价一行，切档能一眼看出差别。 */
+.mcp-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.mcp-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.mcp-choice:hover {
+  border-color: var(--bg-hover);
+}
+.mcp-choice.is-active {
+  border-color: var(--accent);
+  background: var(--bg3);
+}
+.mcp-choice input {
+  margin: 2px 0 0;
+  flex: none;
+}
+.mcp-choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.mcp-choice-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mcp-choice-hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.mcp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* 连接清单：定高滚动区，选中的行底色更亮，于是名字与详情都走 raised 一档。 */
 .mcp-conn-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
-  padding-left: 6px;
+  gap: 8px;
+  margin-top: 10px;
 }
-.mcp-conn-list label {
-  display: inline-flex;
+.mcp-conn-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.mcp-conn-toolbar {
+  display: flex;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mcp-conn-toolbar .search-input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.mcp-conn-bulk {
+  display: flex;
   gap: 6px;
+  flex-wrap: wrap;
+}
+/* 与 .field-hint 同特异度会变成「谁写在后面谁赢」，这里靠复合选择器把意图写明。 */
+.field-hint.mcp-conn-scope {
+  margin: 0;
+}
+.mcp-conn-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.mcp-conn-item:hover {
+  background: var(--bg-hover);
+}
+.mcp-conn-item.is-checked {
+  background: var(--bg3);
+  border-color: var(--border);
+}
+.mcp-conn-item input {
+  margin: 0;
+  flex: none;
+}
+.mcp-conn-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.mcp-conn-name {
   font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-conn-item.is-checked .mcp-conn-name {
+  color: var(--text-dim-raised, var(--text));
+}
+.mcp-conn-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-conn-item.is-checked .mcp-conn-meta {
+  color: var(--text-dim-raised, var(--text-dim));
+}
+
+/* 令牌与客户端配置：令牌默认打码，显式点「显示」才露出。 */
+.mcp-token-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mcp-field-label {
+  font-size: 12px;
+  color: var(--text-dim);
+  min-width: 64px;
+}
+.mcp-token {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  font-size: 11px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-config-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+.mcp-config {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  white-space: pre;
+}
+/* Tab 停进客户端配置才能用方向键读完整段，焦点环必须看得见（R39 口径）。 */
+.mcp-config:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
