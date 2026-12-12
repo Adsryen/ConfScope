@@ -38,6 +38,10 @@ export interface McpDiagnosticsSettings {
   bind: string;
   port: number;
   permission: string;
+  /** 只允许这些连接被 MCP 使用（restrict=true 时生效）。空数组 = 一个都不许。 */
+  allowedConnectionIds: string[];
+  /** 关掉就是「全部连接可用」，默认关，但界面上会写明风险。 */
+  restrictConnections: boolean;
   /** 令牌持久化：客户端配置里的 Bearer 才不用每次重新粘。要换就点「重置令牌」。 */
   token: string;
 }
@@ -81,7 +85,15 @@ export function notifySettingsChanged(): void {
 const defaults: AppSettings = {
   proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
   update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
-  mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
+  mcpDiagnostics: {
+    enabled: false,
+    bind: "127.0.0.1",
+    port: 17890,
+    permission: "readonly",
+    token: "",
+    allowedConnectionIds: [],
+    restrictConnections: false,
+  },
   compare: { sortConnections: true, sortNamespaces: true },
   startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
   // r110 重复检查：两判据默认开（PRD R1），忽略清单默认空。
@@ -185,6 +197,10 @@ function normalizeSettings(value: unknown): AppSettings {
       port: numberValue(input?.mcpDiagnostics?.port, 17890),
       permission: stringValue(input?.mcpDiagnostics?.permission) || "readonly",
       token: stringValue(input?.mcpDiagnostics?.token),
+      allowedConnectionIds: Array.isArray(input?.mcpDiagnostics?.allowedConnectionIds)
+        ? (input!.mcpDiagnostics!.allowedConnectionIds as unknown[]).filter((item): item is string => typeof item === "string")
+        : [],
+      restrictConnections: boolValue(input?.mcpDiagnostics?.restrictConnections, false),
     },
     update: {
       skipVersion: stringValue(input?.update?.skipVersion),

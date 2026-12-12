@@ -155,3 +155,29 @@ func TestWriteToolRefusesUnderReadOnly(t *testing.T) {
 		t.Fatal("无连接时也要报错，不能静默成功")
 	}
 }
+
+// 连接白名单：勾了就只放行勾选的；传空表示一个都不许。
+func TestConnectionAllowlist(t *testing.T) {
+	a := NewApp()
+	if !connectionAllowed("any") {
+		t.Fatal("未设置白名单时应不限")
+	}
+	a.SetMcpDiagnosticsAllowedConnections([]string{"conn-1", " "})
+	if !connectionAllowed("conn-1") {
+		t.Fatal("勾选的连接应放行")
+	}
+	if connectionAllowed("conn-2") {
+		t.Fatal("没勾的连接必须挡掉")
+	}
+	if _, err := a.profileForDiagnostics("conn-2"); err == nil {
+		t.Fatal("未授权连接要报错，不能静默")
+	}
+	a.SetMcpDiagnosticsAllowedConnections([]string{})
+	if connectionAllowed("conn-1") {
+		t.Fatal("空列表 = 一个都不许")
+	}
+	a.SetMcpDiagnosticsAllowedConnections(nil)
+	if !connectionAllowed("conn-1") {
+		t.Fatal("nil = 恢复不限")
+	}
+}

@@ -2285,6 +2285,9 @@ export function createRetestInvoke(): RetestInvoke {
       case "StopMcpDiagnostics": {
         return { running: false, bind: "127.0.0.1", port: 17890, permission: "readonly", address: "", token: "", clientConfig: "" };
       }
+      case "SetMcpDiagnosticsAllowedConnections": {
+        return Array.isArray(args[0]) ? (args[0] as string[]) : [];
+      }
       case "GetMcpDiagnosticsStatus": {
         return { running: false, bind: "127.0.0.1", port: 17890, permission: "readonly", address: "", token: "", clientConfig: "" };
       }

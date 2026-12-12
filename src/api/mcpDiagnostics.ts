@@ -8,6 +8,7 @@ import {
   GetMcpDiagnosticsStatus,
   ListMcpDiagnosticsLogs,
   ResetMcpDiagnosticsToken,
+  SetMcpDiagnosticsAllowedConnections,
   StartMcpDiagnostics,
   StopMcpDiagnostics,
 } from "../../wailsjs/go/app/App";
@@ -55,6 +56,11 @@ export function stopMcpDiagnostics(): Promise<McpDiagnosticsStatus> {
 
 export function resetMcpDiagnosticsToken(): Promise<McpDiagnosticsStatus> {
   return ResetMcpDiagnosticsToken();
+}
+
+/** 设置「哪些连接允许被 MCP 使用」：传 [] 表示一个都不许，传 null 语义为不限（前端不暴露）。 */
+export function setMcpAllowedConnections(ids: string[]): Promise<string[]> {
+  return SetMcpDiagnosticsAllowedConnections(ids);
 }
 
 export function getMcpDiagnosticsStatus(): Promise<McpDiagnosticsStatus> {

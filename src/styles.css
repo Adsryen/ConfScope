@@ -10745,3 +10745,18 @@ button.diff-workflow-step-btn:hover {
   margin-right: 18px;
   font-size: 12px;
 }
+
+/* MCP 可用连接清单：多行勾选，别挤成一排。 */
+.mcp-conn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-left: 6px;
+}
+.mcp-conn-list label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}

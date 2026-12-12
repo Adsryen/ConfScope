@@ -514,7 +514,11 @@
     "mcpPermissionReadonly": "Read-only (recommended)",
     "mcpPermissionFull": "Full access",
     "mcpPermissionReadonlyHint": "Read only: namespaces, config list and content, services and instances, call log. Publish/delete never appear in tools/list.",
-    "mcpPermissionFullHint": "Adds publish_config and delete_config: every write needs a confirm string (WRITE/DELETE <dataId>), production targets also need allowProduction=true, and both keep a before snapshot plus a read-back result."
+    "mcpPermissionFullHint": "Adds publish_config and delete_config: every write needs a confirm string (WRITE/DELETE <dataId>), production targets also need allowProduction=true, and both keep a before snapshot plus a read-back result.",
+    "mcpConnections": "Allowed connections",
+    "mcpRestrictConnections": "Only allow the checked connections",
+    "mcpRestrictHint": "Unchecked connections are invisible and unusable over MCP; a leaked token can only touch the checked ones.",
+    "mcpNoConnections": "No connections yet — create one in Connection manager first."
   },
   "appDataBackup": {
     "title": "App Data Backup",

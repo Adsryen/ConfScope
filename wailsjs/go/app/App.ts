@@ -103,6 +103,7 @@ type GoApp = {
     token: string;
     clientConfig: string;
   }>;
+  SetMcpDiagnosticsAllowedConnections(ids: string[]): Promise<string[]>;
   GetMcpDiagnosticsStatus(): Promise<{
     running: boolean;
     bind: string;
@@ -633,6 +634,8 @@ export const StartMcpDiagnostics = (bind: string, port: number, token: string, p
   call("StartMcpDiagnostics", bind, port, token, permission);
 export const StopMcpDiagnostics = () => call("StopMcpDiagnostics");
 export const ResetMcpDiagnosticsToken = () => call("ResetMcpDiagnosticsToken");
+export const SetMcpDiagnosticsAllowedConnections = (ids: string[]) =>
+  call("SetMcpDiagnosticsAllowedConnections", ids);
 export const GetMcpDiagnosticsStatus = () => call("GetMcpDiagnosticsStatus");
 export const ListMcpDiagnosticsLogs = () => call("ListMcpDiagnosticsLogs");
 

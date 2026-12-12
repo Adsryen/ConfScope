@@ -49,6 +49,7 @@ const WAILS_METHODS = [
   "DiagnoseServiceRegistry",
   "ListMcpDiagnosticsLogs",
   "GetMcpDiagnosticsStatus",
+  "SetMcpDiagnosticsAllowedConnections",
   "ResetMcpDiagnosticsToken",
   "StopMcpDiagnostics",
   "StartMcpDiagnostics",

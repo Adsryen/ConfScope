@@ -28,6 +28,8 @@ var mcpDiag struct {
 	server *mcpdiag.Server
 	bind   string
 	port   int
+	// allowedConnectionIDs 非 nil 时只放行这些连接：令牌泄露时把影响面限制在勾选的那几条。
+	allowedConnectionIDs []string
 }
 
 // StartMcpDiagnostics 启动本机诊断通道。
@@ -87,6 +89,37 @@ func (a *App) ResetMcpDiagnosticsToken() (McpDiagStatus, error) {
 		return McpDiagStatus{}, err
 	}
 	return mcpDiagStatus(), nil
+}
+
+// SetMcpDiagnosticsAllowedConnections 设置「哪些连接允许被 MCP 使用」。
+// 传空切片表示一个都不许（比"不限"安全，避免误以为默认全开）。
+func (a *App) SetMcpDiagnosticsAllowedConnections(ids []string) []string {
+	// nil 表示「不限」，必须保留 nil 语义；空切片表示「一个都不许」。
+	if ids == nil {
+		mcpDiag.allowedConnectionIDs = nil
+		return nil
+	}
+	cleaned := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if strings.TrimSpace(id) != "" {
+			cleaned = append(cleaned, strings.TrimSpace(id))
+		}
+	}
+	mcpDiag.allowedConnectionIDs = cleaned
+	return cleaned
+}
+
+// connectionAllowed 判断某连接能不能被 MCP 用；allowedConnectionIDs 为 nil 表示不限。
+func connectionAllowed(connectionID string) bool {
+	if mcpDiag.allowedConnectionIDs == nil {
+		return true
+	}
+	for _, id := range mcpDiag.allowedConnectionIDs {
+		if id == connectionID {
+			return true
+		}
+	}
+	return false
 }
 
 // GetMcpDiagnosticsStatus 返回当前状态（含令牌，供界面复制）。
@@ -453,6 +486,9 @@ func (a *App) readAppDataConnections() []appDataConnection {
 func (a *App) listConnectionsForDiagnostics() []map[string]any {
 	out := make([]map[string]any, 0)
 	for _, item := range a.readAppDataConnections() {
+		if !connectionAllowed(item.ID) {
+			continue
+		}
 		out = append(out, map[string]any{
 			"id":             item.ID,
 			"name":           item.Name,
@@ -473,6 +509,9 @@ func (a *App) listConnectionsForDiagnostics() []map[string]any {
 // profileForDiagnostics 把磁盘上的连接变成 provider 用的 profile（凭据照实填，
 // 因为诊断需要真的发一次请求；但工具返回值里永远不回显凭据）。
 func (a *App) profileForDiagnostics(connectionID string) (provider.ConnectionProfile, error) {
+	if !connectionAllowed(connectionID) {
+		return provider.ConnectionProfile{}, fmt.Errorf("这条连接没有授权给 MCP 通道使用：请在设置 → 本机诊断通道里勾上它")
+	}
 	for _, item := range a.readAppDataConnections() {
 		if item.ID != connectionID {
 			continue

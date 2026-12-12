@@ -5,7 +5,9 @@ import { PORT_MAX, PORT_MIN } from "../lib/ports";
 import { errorText } from "../lib/errorText";
 import { reportError } from "../lib/errorCenter";
 import { loadSettings, updateMcpDiagnosticsSettings } from "../store/settings";
+import { loadConnections, type Connection } from "../store/connections";
 import {
+  setMcpAllowedConnections,
   type McpPermission,
   getMcpDiagnosticsStatus,
   resetMcpDiagnosticsToken,
@@ -31,6 +33,13 @@ export function McpDiagnosticsPanel() {
   const [permission, setPermission] = useState<McpPermission>(
     () => (loadSettings().mcpDiagnostics.permission as McpPermission) || "readonly"
   );
+  const [restrict, setRestrict] = useState(() => loadSettings().mcpDiagnostics.restrictConnections);
+  const [allowed, setAllowed] = useState<string[]>(() => loadSettings().mcpDiagnostics.allowedConnectionIds);
+  // effect 里读一次即可：面板不是高频界面，连接增删在切回本页时会重新挂载。
+  const [connections, setConnections] = useState<Connection[]>([]);
+  useEffect(() => {
+    setConnections(loadConnections());
+  }, []);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -130,6 +139,46 @@ export function McpDiagnosticsPanel() {
         <p className="field-hint">
           {permission === "full" ? t("settings.mcpPermissionFullHint") : t("settings.mcpPermissionReadonlyHint")}
         </p>
+      </fieldset>
+
+      <fieldset className="mcp-permission">
+        <legend>{t("settings.mcpConnections")}</legend>
+        <label>
+          <input
+            type="checkbox"
+            checked={restrict}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setRestrict(next);
+              updateMcpDiagnosticsSettings({ restrictConnections: next });
+              void setMcpAllowedConnections(next ? allowed : []);
+            }}
+          />
+          <span>{t("settings.mcpRestrictConnections")}</span>
+        </label>
+        {restrict && (
+          <div className="mcp-conn-list">
+            {connections.length === 0 && <p className="field-hint">{t("settings.mcpNoConnections")}</p>}
+            {connections.map((item: Connection) => (
+              <label key={item.id}>
+                <input
+                  type="checkbox"
+                  checked={allowed.includes(item.id)}
+                  onChange={(e) => {
+                    const next = e.target.checked
+                      ? [...allowed, item.id]
+                      : allowed.filter((id) => id !== item.id);
+                    setAllowed(next);
+                    updateMcpDiagnosticsSettings({ allowedConnectionIds: next });
+                    void setMcpAllowedConnections(next);
+                  }}
+                />
+                <span>{item.name}</span>
+              </label>
+            ))}
+            <p className="field-hint">{t("settings.mcpRestrictHint")}</p>
+          </div>
+        )}
       </fieldset>
 
       {bind === "0.0.0.0" && <p className="field-hint warn">{t("settings.mcpAnyWarn")}</p>}

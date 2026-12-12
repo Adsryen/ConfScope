@@ -40,7 +40,7 @@ describe("settings store", () => {
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
       update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
-    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "", allowedConnectionIds: [], restrictConnections: false },
       compare: { sortConnections: true, sortNamespaces: true },
       startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
@@ -51,7 +51,7 @@ describe("settings store", () => {
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
       update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
-    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "", allowedConnectionIds: [], restrictConnections: false },
       compare: { sortConnections: true, sortNamespaces: true },
       startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
@@ -76,7 +76,7 @@ describe("settings store", () => {
     saveSettings({
       proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
       update: { skipVersion: "1.2.0", lastCheckAt: "2026-06-28T00:00:00Z", lastSeenVersion: "", includePrerelease: false },
-    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "", allowedConnectionIds: [], restrictConnections: false },
       compare: { sortConnections: false, sortNamespaces: true },
       startup: { lastOpenedVersion: "1.2.0", lastShownWelcomeVersion: "", lastShownChangelogVersion: "1.2.0" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: ["*.tmp"] },
@@ -87,7 +87,7 @@ describe("settings store", () => {
     expect(loadSettings()).toEqual({
       proxy: { httpProxy: "http://proxy.local:8080", httpsProxy: "", noProxy: "" },
       update: { skipVersion: "1.2.0", lastCheckAt: "2026-06-28T00:00:00Z", lastSeenVersion: "", includePrerelease: false },
-    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "", allowedConnectionIds: [], restrictConnections: false },
       compare: { sortConnections: false, sortNamespaces: true },
       startup: { lastOpenedVersion: "1.2.0", lastShownWelcomeVersion: "", lastShownChangelogVersion: "1.2.0" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: ["*.tmp"] },
@@ -124,7 +124,7 @@ describe("duplicateCheck settings (r110)", () => {
       JSON.stringify({
         proxy: { httpProxy: "", httpsProxy: "", noProxy: "" },
         update: { skipVersion: "", lastCheckAt: "", lastSeenVersion: "", includePrerelease: false },
-    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "" },
+    mcpDiagnostics: { enabled: false, bind: "127.0.0.1", port: 17890, permission: "readonly", token: "", allowedConnectionIds: [], restrictConnections: false },
         compare: { sortConnections: true, sortNamespaces: true },
         startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       })
