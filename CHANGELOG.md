@@ -22,6 +22,31 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.1-beta-r4] - 2026-12-12
+
+### Fixed
+- **诊断通道读到 0 条连接**：主数据文档是 `{ data: { connections: […] } }` 的嵌套结构，
+  按顶层 `connections` 去解永远是空——文件明明有几 MB，列表却是空的；现在按真实结构读
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/app/mcp_diag.go`）。
+- **多网卡机器把客户端地址写成 169.254**：原来看「第一个非回环地址」，而 Hyper-V / WSL /
+  蓝牙插进来的链路本地地址经常排在前面，别的机器照着粘根本连不通；现在按可信度挑
+  `192.168 > 10 > 172.16-31`，并跳过链路本地与虚拟网卡
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/app/mcp_diag.go`）。
+
+### 工程
+- 补了两条回归：数据文档的嵌套结构必须能解出连接；地址打分与虚拟网卡识别
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/app/mcp_diag_test.go`）。
+- 远端排查时先看 `get_storage_info` 的 `connectionCount` 与 `appDataSize` 是否对得上，
+  对不上就是解析层，不是权限或白名单
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `docs/design/local-mcp-diagnostics.md`）。
+- 客户端配置里的地址现在与「列表里选的监听地址」一致：选 `0.0.0.0` 就给可达地址，
+  选回环就给回环，不再出现「开了跨机、复制出来还是 127」这种自相矛盾
+  （[4def329](https://github.com/Adsryen/ConfScope/commit/4def329) · `internal/app/mcp_diag.go`）。
+- 连接清单里每行都带「来源类型 · 主机 · 命名空间」，重名连接能分辨
+  （[b6b8b52](https://github.com/Adsryen/ConfScope/commit/b6b8b52) · `src/components/McpDiagnosticsPanel.tsx`）。
+- 授权列表改成按连接 id 匹配，改名字不会把已有授权弄丢
+  （[b6b8b52](https://github.com/Adsryen/ConfScope/commit/b6b8b52) · `internal/app/mcp_diag.go`）。
+
 ## [1.13.1-beta-r3] - 2026-12-12
 
 ### Fixed
