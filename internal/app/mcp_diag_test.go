@@ -1,6 +1,8 @@
 package app
 
 import (
+	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 
@@ -231,5 +233,44 @@ func TestRestartKeepsTokenUntilManualReset(t *testing.T) {
 	}
 	if third.Token == token {
 		t.Fatal("人工重置后必须换令牌")
+	}
+}
+
+// 真实数据文档是 { data: { connections: [...] } }：按顶层 connections 解会永远是 0 条。
+func TestAppDataDocReadsNestedConnections(t *testing.T) {
+	doc := []byte(`{"schemaVersion":2,"data":{"connections":[{"id":"c1","name":"MSE","baseUrl":"https://x:8848/nacos","provider":"nacos","distribution":"aliyun-mse"}]}}`)
+	var parsed appDataDoc
+	if err := json.Unmarshal(doc, &parsed); err != nil {
+		t.Fatalf("解析: %v", err)
+	}
+	if len(parsed.Data.Connections) != 1 || parsed.Data.Connections[0].ID != "c1" {
+		t.Fatalf("应读出 1 条连接，实际 %+v", parsed.Data.Connections)
+	}
+}
+
+// 多网卡机器上要挑最像真局域网的那个地址，别把 169.254 / 虚拟网卡写进客户端配置。
+func TestScoreIPv4PrefersRealLan(t *testing.T) {
+	cases := []struct {
+		ip    string
+		score int
+	}{
+		{"192.168.0.36", 3},
+		{"10.12.8.31", 2},
+		{"172.20.0.1", 1},
+		{"169.254.236.88", -1},
+		{"127.0.0.1", -1},
+		{"8.8.8.8", 0},
+	}
+	for _, c := range cases {
+		got := scoreIPv4(net.ParseIP(c.ip))
+		if got != c.score {
+			t.Errorf("%s 期望 %d 实际 %d", c.ip, c.score, got)
+		}
+	}
+	if !looksVirtual("vEthernet (WSL)") || !looksVirtual("Docker0") {
+		t.Error("虚拟网卡名应被识别")
+	}
+	if looksVirtual("以太网") || looksVirtual("Ethernet 2") {
+		t.Error("真实网卡不该被误判")
 	}
 }

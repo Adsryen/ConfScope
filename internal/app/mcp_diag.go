@@ -484,8 +484,12 @@ type appDataConnection struct {
 	APIVersion     string `json:"apiVersion"`
 }
 
+// appDataDoc 只取要用的那一层：真实文档是 { schemaVersion, savedAt, appVersion, data: { connections, … } }，
+// 按顶层 connections 去解会永远是 0 条（线上实测踩过）。
 type appDataDoc struct {
-	Connections []appDataConnection `json:"connections"`
+	Data struct {
+		Connections []appDataConnection `json:"connections"`
+	} `json:"data"`
 }
 
 func (a *App) readAppDataConnections() []appDataConnection {
@@ -503,7 +507,7 @@ func (a *App) readAppDataConnections() []appDataConnection {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil
 	}
-	return doc.Connections
+	return doc.Data.Connections
 }
 
 // listConnectionsForDiagnostics 只吐「能不能看出问题」的那几项：地址打码、凭据只报有没有配。
@@ -705,22 +709,93 @@ func preview(text string, limit int) string {
 	return text[:limit] + "…"
 }
 
-// firstLANIPv4 返回第一个非回环 IPv4 地址（用于把「本机可达地址」写进客户端配置）。
+// firstLANIPv4 挑一个「最像真局域网」的 IPv4 写进客户端配置。
+//
+// 多网卡机器上「第一个非回环地址」经常是错的：Hyper-V / WSL / Docker / 蓝牙都会插进来，
+// 拿到 169.254.x.x（链路本地）或 172.x 的虚拟网段，别处照着粘就连不通。
+// 这里按可信度排序，并显式排除链路本地与已知虚拟网卡名。
 func firstLANIPv4() string {
 	addresses, err := net.InterfaceAddrs()
 	if err != nil {
 		return "127.0.0.1"
 	}
+	best := ""
+	bestScore := -1
 	for _, addr := range addresses {
 		ipNet, ok := addr.(*net.IPNet)
 		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() {
 			continue
 		}
-		if v4 := ipNet.IP.To4(); v4 != nil {
-			return v4.String()
+		v4 := ipNet.IP.To4()
+		if v4 == nil {
+			continue
+		}
+		if iface := ifaceNameFor(v4); iface != "" && looksVirtual(iface) {
+			continue
+		}
+		score := scoreIPv4(v4)
+		if score > bestScore {
+			best, bestScore = v4.String(), score
 		}
 	}
-	return "127.0.0.1"
+	if best == "" {
+		return "127.0.0.1"
+	}
+	return best
+}
+
+// scoreIPv4 给候选地址打分：192.168 > 10 > 172.16-31 > 其它公网；链路本地与回环得 -1。
+func scoreIPv4(ip net.IP) int {
+	v4 := ip.To4()
+	if v4 == nil {
+		return -1
+	}
+	if v4[0] == 127 {
+		return -1 // 回环
+	}
+	if v4[0] == 169 && v4[1] == 254 {
+		return -1 // 链路本地：基本都连不通别人
+	}
+	switch {
+	case v4[0] == 192 && v4[1] == 168:
+		return 3
+	case v4[0] == 10:
+		return 2
+	case v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31:
+		return 1
+	}
+	return 0
+}
+
+// looksVirtual 判掉常见的虚拟网卡名（Hyper-V / WSL / Docker / VirtualBox / TAP）。
+func looksVirtual(name string) bool {
+	lowered := strings.ToLower(name)
+	for _, marker := range []string{"vethernet", "hyper-v", "wsl", "docker", "veth", "virbr", "vmnet", "virtualbox", "tap", "tun", "loopback"} {
+		if strings.Contains(lowered, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// ifaceNameFor 反查某地址属于哪块网卡（拿不到就返回空串，不阻断选择）。
+func ifaceNameFor(ip net.IP) string {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range interfaces {
+		addresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addresses {
+			if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.Equal(ip) {
+				return iface.Name
+			}
+		}
+	}
+	return ""
 }
 
 // storageInfoForDiagnostics 只回「路径与计数」，不回任何凭据与正文。
