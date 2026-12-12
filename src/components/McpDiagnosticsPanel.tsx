@@ -23,6 +23,35 @@ import {
  * 为什么要有这块：生产环境的地址与凭据不能发出来，但「为什么服务列表是空的」必须能查。
  * 通道只提供只读工具，令牌可重置；默认只监听回环，切到 0.0.0.0 需要用户明确点一下。
  */
+
+/** 同名连接很多（MSE / 本地快照 / 云上公网都会重名），所以每行必须带可辨认的细节。 */
+export function connectionDetail(item: Connection): string {
+  const parts: string[] = [];
+  const kind = item.sourceType === "local-snapshot" || item.provider === "local" ? "本地快照" : (item.provider ?? "nacos");
+  parts.push(kind);
+  if (item.distribution === "aliyun-mse") parts.push("MSE");
+  const host = hostOf(item.baseUrl) || hostOf(item.localPath ?? "");
+  if (host) parts.push(host);
+  if (item.defaultNamespace) parts.push(`ns:${shortId(item.defaultNamespace)}`);
+  if (item.defaultGroup && item.defaultGroup !== "DEFAULT_GROUP") parts.push(item.defaultGroup);
+  if (item.envRole) parts.push(item.envRole);
+  return parts.join(" · ");
+}
+
+function hostOf(value: string | undefined): string {
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    return parsed.host || parsed.pathname;
+  } catch {
+    return value;
+  }
+}
+
+function shortId(value: string): string {
+  return value.length > 10 ? `${value.slice(0, 8)}…` : value;
+}
+
 export function McpDiagnosticsPanel() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<McpDiagnosticsStatus | null>(null);
@@ -37,6 +66,16 @@ export function McpDiagnosticsPanel() {
   const [allowed, setAllowed] = useState<string[]>(() => loadSettings().mcpDiagnostics.allowedConnectionIds);
   // effect 里读一次即可：面板不是高频界面，连接增删在切回本页时会重新挂载。
   const [connections, setConnections] = useState<Connection[]>([]);
+  const [filter, setFilter] = useState("");
+  const visibleConnections = connections.filter((item) => {
+    if (!filter.trim()) return true;
+    const needle = filter.trim().toLowerCase();
+    return (
+      item.name.toLowerCase().includes(needle) ||
+      connectionDetail(item).toLowerCase().includes(needle) ||
+      item.id.toLowerCase().includes(needle)
+    );
+  });
   useEffect(() => {
     setConnections(loadConnections());
   }, []);
@@ -159,8 +198,16 @@ export function McpDiagnosticsPanel() {
         {restrict && (
           <div className="mcp-conn-list">
             {connections.length === 0 && <p className="field-hint">{t("settings.mcpNoConnections")}</p>}
-            {connections.map((item: Connection) => (
-              <label key={item.id}>
+            <input
+              type="text"
+              className="search-input"
+              placeholder={t("settings.mcpFilterConnections")}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              spellCheck={false}
+            />
+            {visibleConnections.map((item: Connection) => (
+              <label key={item.id} className="mcp-conn-item" title={item.id}>
                 <input
                   type="checkbox"
                   checked={allowed.includes(item.id)}
@@ -173,7 +220,10 @@ export function McpDiagnosticsPanel() {
                     void setMcpAllowedConnections(next);
                   }}
                 />
-                <span>{item.name}</span>
+                <span className="mcp-conn-text">
+                  <span className="mcp-conn-name">{item.name}</span>
+                  <span className="mcp-conn-meta mono">{connectionDetail(item)}</span>
+                </span>
               </label>
             ))}
             <p className="field-hint">{t("settings.mcpRestrictHint")}</p>

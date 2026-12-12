@@ -201,3 +201,35 @@ func TestClientConfigUsesReachableHostForAnyBind(t *testing.T) {
 		t.Fatal("客户端配置必须带令牌")
 	}
 }
+
+// 重启通道（换端口或换权限）不能换令牌：只有「重置令牌」才换。
+// 否则每重启一次，客户端配置里那条 Bearer 就作废了——用户在界面上根本看不出为什么突然 401。
+func TestRestartKeepsTokenUntilManualReset(t *testing.T) {
+	a := NewApp()
+	first, err := a.StartMcpDiagnostics("127.0.0.1", 0, "", "readonly")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	token := first.Token
+	a.StopMcpDiagnostics()
+
+	second, err := a.StartMcpDiagnostics("0.0.0.0", 0, "", "full")
+	if err != nil {
+		t.Fatalf("Start again: %v", err)
+	}
+	defer a.StopMcpDiagnostics()
+	if second.Token != token {
+		t.Fatalf("重启后令牌变了：%s → %s", token, second.Token)
+	}
+	if second.Permission != "full" {
+		t.Fatalf("权限没跟着换: %s", second.Permission)
+	}
+
+	third, err := a.ResetMcpDiagnosticsToken()
+	if err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if third.Token == token {
+		t.Fatal("人工重置后必须换令牌")
+	}
+}

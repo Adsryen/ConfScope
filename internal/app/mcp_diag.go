@@ -31,6 +31,9 @@ var mcpDiag struct {
 	port   int
 	// allowedConnectionIDs 非 nil 时只放行这些连接：令牌泄露时把影响面限制在勾选的那几条。
 	allowedConnectionIDs []string
+	// lastToken 记住上一次的令牌：重启通道（换端口/权限）不该换令牌，
+	// 只有用户点「重置令牌」才换。否则每重启一次，客户端配置就全废。
+	lastToken string
 }
 
 // StartMcpDiagnostics 启动本机诊断通道。
@@ -41,6 +44,12 @@ func (a *App) StartMcpDiagnostics(bind string, port int, token string, permissio
 	if mcpDiag.server != nil {
 		mcpDiag.server.Stop()
 		mcpDiag.server = nil
+	}
+	// 令牌优先级：参数显式给 > 上一次用过的 > 现生成。
+	// 「重启通道」是换监听参数，不是换凭据——凭据只由「重置令牌」改。
+	token = strings.TrimSpace(token)
+	if token == "" {
+		token = mcpDiag.lastToken
 	}
 	level := mcpdiag.Permission(permission)
 	if level != mcpdiag.PermissionFull {
@@ -61,6 +70,7 @@ func (a *App) StartMcpDiagnostics(bind string, port int, token string, permissio
 		return McpDiagStatus{}, err
 	}
 	mcpDiag.server = server
+	mcpDiag.lastToken = server.Token()
 	mcpDiag.bind = bind
 	actualPort := port
 	if index := strings.LastIndex(addr, ":"); index > 0 {
@@ -89,6 +99,7 @@ func (a *App) ResetMcpDiagnosticsToken() (McpDiagStatus, error) {
 	if err := mcpDiag.server.ResetToken(mcpdiag.GenerateToken()); err != nil {
 		return McpDiagStatus{}, err
 	}
+	mcpDiag.lastToken = mcpDiag.server.Token()
 	return mcpDiagStatus(), nil
 }
 
@@ -412,6 +423,14 @@ func (a *App) diagnosticTools(level mcpdiag.Permission) []mcpdiag.Tool {
 			},
 		},
 		{
+			Name:        "get_storage_info",
+			Description: "返回本机数据根、主数据文件是否存在、读到多少条连接、白名单是否生效。排查「看不到连接」用。",
+			InputSchema: obj(nil),
+			Call: func(map[string]any) (any, error) {
+				return a.storageInfoForDiagnostics(), nil
+			},
+		},
+		{
 			Name:        "tail_call_log",
 			Description: "返回本通道最近的调用审计（谁在什么时候调了什么）。",
 			InputSchema: obj(nil),
@@ -702,4 +721,44 @@ func firstLANIPv4() string {
 		}
 	}
 	return "127.0.0.1"
+}
+
+// storageInfoForDiagnostics 只回「路径与计数」，不回任何凭据与正文。
+func (a *App) storageInfoForDiagnostics() map[string]any {
+	layout, err := currentRuntimeLayout()
+	info := map[string]any{
+		"layoutError": "",
+		"mode":        "",
+		"dataRoot":    "",
+	}
+	if err != nil {
+		info["layoutError"] = err.Error()
+	} else {
+		info["mode"] = string(layout.Mode)
+		info["dataRoot"] = layout.DataRoot
+	}
+	path := ""
+	if err == nil {
+		path = portabledata.MainDataDocPath(layout.DataRoot)
+		info["appDataFile"] = path
+		if stat, statErr := os.Stat(path); statErr == nil {
+			info["appDataExists"] = true
+			info["appDataSize"] = stat.Size()
+		} else {
+			info["appDataExists"] = false
+		}
+	}
+	connections := a.readAppDataConnections()
+	info["connectionCount"] = len(connections)
+	restricted := mcpDiag.allowedConnectionIDs != nil
+	info["restrictActive"] = restricted
+	info["allowedCount"] = len(mcpDiag.allowedConnectionIDs)
+	visible := 0
+	for _, item := range connections {
+		if connectionAllowed(item.ID) {
+			visible++
+		}
+	}
+	info["visibleCount"] = visible
+	return info
 }
