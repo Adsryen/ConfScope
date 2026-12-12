@@ -1,0 +1,360 @@
+// Package mcpdiag 是一个只读的、带令牌的本机 MCP 服务，用来让外部助手（我）
+// 在**不拿到用户生产凭据**的前提下，定位「服务注册拿不到数据」这类问题。
+//
+// 设计取舍（见 docs/design/local-mcp-diagnostics.md）：
+//   - 只读：六个工具全部只读，没有发布/删除/下线/改权重，也没有读配置正文的工具；
+//   - 默认只听 127.0.0.1；要跨机访问必须显式切到 0.0.0.0，并自己承担暴露面；
+//   - Bearer 令牌 64 位十六进制，常量时间比较，支持随时重置（重置即踢掉旧客户端）；
+//   - Host / Origin 白名单挡掉 DNS rebinding：攻击者把域名解析到 127.0.0.1 也过不去；
+//   - 每次调用写一条审计（远端地址、工具名、耗时、结果条数），便于回答「刚才到底打了什么」。
+package mcpdiag
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Tool 一个只读工具：名字、说明、入参 schema、执行函数。
+type Tool struct {
+	Name        string
+	Description string
+	InputSchema map[string]any
+	Call        func(args map[string]any) (any, error)
+}
+
+// CallLog 一条调用审计。
+type CallLog struct {
+	At       time.Time `json:"at"`
+	Remote   string    `json:"remote"`
+	Tool     string    `json:"tool"`
+	OK       bool      `json:"ok"`
+	Duration int64     `json:"durationMs"`
+	Note     string    `json:"note"`
+}
+
+// Options 启动参数。
+type Options struct {
+	// Bind 只接受 "127.0.0.1" 或 "0.0.0.0"：前者只本机可达，后者才允许跨机（用户显式选择）。
+	Bind  string
+	Port  int
+	Token string
+	Tools []Tool
+}
+
+// Server MCP over HTTP（stateless）。零值不可用，必须经 New。
+type Server struct {
+	mu     sync.RWMutex
+	token  string
+	bind   string
+	port   int
+	tools  map[string]Tool
+	logs   []CallLog
+	server *http.Server
+	actual string
+}
+
+const maxLogs = 200
+
+// New 创建但还没监听。
+func New(opts Options) (*Server, error) {
+	token := strings.ToUpper(strings.TrimSpace(opts.Token))
+	if token == "" {
+		token = GenerateToken()
+	}
+	if !IsValidToken(token) {
+		return nil, fmt.Errorf("令牌必须是 64 位十六进制")
+	}
+	bind := opts.Bind
+	if bind == "" {
+		bind = "127.0.0.1"
+	}
+	if bind != "127.0.0.1" && bind != "0.0.0.0" {
+		return nil, fmt.Errorf("监听地址只支持 127.0.0.1（仅本机）或 0.0.0.0（跨机可达）")
+	}
+	tools := make(map[string]Tool, len(opts.Tools))
+	for _, tool := range opts.Tools {
+		tools[tool.Name] = tool
+	}
+	return &Server{token: token, bind: bind, port: opts.Port, tools: tools}, nil
+}
+
+// GenerateToken 生成 32 字节随机数的十六进制（64 字符）。
+func GenerateToken() string {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return strings.Repeat("0", 64)
+	}
+	return strings.ToUpper(hex.EncodeToString(buf))
+}
+
+// IsValidToken 只认 64 位十六进制。
+func IsValidToken(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for _, r := range value {
+		switch {
+		case r >= '0' && r <= '9':
+		case r >= 'A' && r <= 'F':
+		case r >= 'a' && r <= 'f':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Token 返回当前令牌（用于界面展示与复制）。
+func (s *Server) Token() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.token
+}
+
+// ResetToken 重置令牌：旧客户端下一次请求就是 401。
+func (s *Server) ResetToken(token string) error {
+	value := strings.ToUpper(strings.TrimSpace(token))
+	if !IsValidToken(value) {
+		return fmt.Errorf("令牌必须是 64 位十六进制")
+	}
+	s.mu.Lock()
+	s.token = value
+	s.mu.Unlock()
+	return nil
+}
+
+// Address 返回实际监听地址（Start 之后才有值）。
+func (s *Server) Address() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.actual
+}
+
+// Logs 返回最近的调用审计（新的在前）。
+func (s *Server) Logs() []CallLog {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]CallLog, len(s.logs))
+	for i, item := range s.logs {
+		out[len(s.logs)-1-i] = item
+	}
+	return out
+}
+
+// Start 在后台开始监听；端口传 0 时由系统分配。
+func (s *Server) Start() (string, error) {
+	s.mu.Lock()
+	bind, port := s.bind, s.port
+	s.mu.Unlock()
+
+	listener, err := net.Listen("tcp", net.JoinHostPort(bind, fmt.Sprint(port)))
+	if err != nil {
+		return "", err
+	}
+	addr := listener.Addr().String()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", s.handle)
+	// 先把 http.Server 建成局部变量再交给 goroutine：Stop 会把 s.server 置空，
+	// 直接读字段的 goroutine 会拿到 nil 然后 SIGSEGV（实测在并行测试里必现）。
+	srv := &http.Server{
+		Handler:           s.guard(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+	}
+	s.mu.Lock()
+	s.actual = addr
+	s.server = srv
+	s.mu.Unlock()
+	go func() { _ = srv.Serve(listener) }()
+	return addr, nil
+}
+
+// Stop 关掉服务；再 Start 会换一个新监听。
+func (s *Server) Stop() {
+	s.mu.Lock()
+	server := s.server
+	s.server = nil
+	s.actual = ""
+	s.mu.Unlock()
+	if server != nil {
+		_ = server.Close()
+	}
+}
+
+// guard 做三件事：Host 白名单（防 DNS rebinding）、Origin 白名单、Bearer 校验。
+func (s *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if index := strings.LastIndex(host, ":"); index > 0 {
+			host = host[:index]
+		}
+		if !allowedHost(host) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && !allowedOrigin(origin) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		got := r.Header.Get("Authorization")
+		want := "Bearer " + s.Token()
+		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// allowedHost 只接受本机名与回环地址；用域名指过来的（rebinding）一律拒。
+func allowedHost(host string) bool {
+	switch host {
+	case "127.0.0.1", "localhost", "::1", "0.0.0.0":
+		return true
+	}
+	return false
+}
+
+// allowedOrigin 浏览器同源策略只放本机页面；其它来源的请求按跨站攻击处理。
+func allowedOrigin(origin string) bool {
+	for _, prefix := range []string{"http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"} {
+		if strings.HasPrefix(origin, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req rpcRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "解析请求失败"}})
+		return
+	}
+	// 通知类消息（没有 id）只回 202，不产生结果。
+	if len(req.ID) == 0 {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	started := time.Now()
+	result, rpcErr, note := s.dispatch(req.Method, req.Params, r)
+	s.appendLog(r, req.Method, rpcErr == nil, time.Since(started), note)
+	if rpcErr != nil {
+		writeJSON(w, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: rpcErr})
+		return
+	}
+	writeJSON(w, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: result})
+}
+
+func (s *Server) dispatch(method string, params json.RawMessage, r *http.Request) (any, *rpcError, string) {
+	switch method {
+	case "initialize":
+		return map[string]any{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "confscope-diagnostics", "version": "1"},
+		}, nil, "initialize"
+	case "ping":
+		return map[string]any{}, nil, "ping"
+	case "tools/list":
+		names := make([]string, 0, len(s.tools))
+		for name := range s.tools {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		list := make([]map[string]any, 0, len(names))
+		for _, name := range names {
+			tool := s.tools[name]
+			list = append(list, map[string]any{
+				"name":        tool.Name,
+				"description": tool.Description,
+				"inputSchema": tool.InputSchema,
+			})
+		}
+		return map[string]any{"tools": list}, nil, "tools/list"
+	case "tools/call":
+		var payload struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(params, &payload); err != nil {
+			return nil, &rpcError{Code: -32602, Message: "参数格式不对"}, "tools/call"
+		}
+		tool, ok := s.tools[payload.Name]
+		if !ok {
+			return nil, &rpcError{Code: -32602, Message: "没有这个工具：" + payload.Name}, "tools/call:" + payload.Name
+		}
+		value, err := tool.Call(payload.Arguments)
+		if err != nil {
+			return map[string]any{
+				"isError": true,
+				"content": []map[string]any{{"type": "text", "text": err.Error()}},
+			}, nil, "tools/call:" + payload.Name
+		}
+		text, _ := json.MarshalIndent(value, "", "  ")
+		return map[string]any{
+			"content": []map[string]any{{"type": "text", "text": string(text)}},
+		}, nil, "tools/call:" + payload.Name
+	}
+	return nil, &rpcError{Code: -32601, Message: "不支持的方法：" + method}, method
+}
+
+func (s *Server) appendLog(r *http.Request, tool string, ok bool, d time.Duration, note string) {
+	remote := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(remote); err == nil {
+		remote = host
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logs = append(s.logs, CallLog{
+		At:       time.Now(),
+		Remote:   remote,
+		Tool:     tool,
+		OK:       ok,
+		Duration: d.Milliseconds(),
+		Note:     note,
+	})
+	if len(s.logs) > maxLogs {
+		s.logs = s.logs[len(s.logs)-maxLogs:]
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

@@ -10707,3 +10707,21 @@ button.diff-workflow-step-btn:hover {
 .update-prerelease input {
   margin: 0;
 }
+
+/* 本机诊断通道：地址/端口一行，操作用一行，令牌单独一行。 */
+.mcp-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.mcp-row .field {
+  min-width: 220px;
+}
+.mcp-actions {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+.field-hint.warn {
+  color: var(--amber-h);
+}

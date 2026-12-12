@@ -211,7 +211,11 @@ export function ServiceRegistryPane({
                 void (async () => {
                   try {
                     const diag = await diagnoseServiceRegistry(conn, namespace, group);
-                    await copyText(diag.clipboard);
+                    if (await copyText(diag.clipboard)) return;
+                    reportError({
+                      title: t("serviceRegistry.copyDiagnostics"),
+                      message: t("common.copyFailed"),
+                    });
                   } catch (error) {
                     reportError({ title: t("serviceRegistry.diagnoseFailed"), message: errorText(error) });
                   }

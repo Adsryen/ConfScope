@@ -1021,7 +1021,7 @@ describe("SettingsView", () => {
     renderSettings("en-US");
     const rail = screen.getByRole("complementary", { name: "Settings sections" });
     const items = within(rail).getAllByRole("button");
-    expect(items).toHaveLength(8);
+    expect(items).toHaveLength(9);
 
     const panels = document.querySelector(".settings-panels") as HTMLElement;
     const scrollTo = vi.fn();
@@ -1035,19 +1035,20 @@ describe("SettingsView", () => {
     expect(items[0]).toHaveFocus();
 
     // 首尾回环：到顶再往上就是最后一项，反过来同理
+    const last = items.length - 1;
     expect(fireEvent.keyDown(items[0], { key: "ArrowUp" })).toBe(false);
-    expect(items[7]).toHaveFocus();
-    expect(fireEvent.keyDown(items[7], { key: "ArrowDown" })).toBe(false);
+    expect(items[last]).toHaveFocus();
+    expect(fireEvent.keyDown(items[last], { key: "ArrowDown" })).toBe(false);
     expect(items[0]).toHaveFocus();
 
     expect(fireEvent.keyDown(items[0], { key: "End" })).toBe(false);
-    expect(items[7]).toHaveFocus();
-    expect(fireEvent.keyDown(items[7], { key: "Home" })).toBe(false);
+    expect(items[last]).toHaveFocus();
+    expect(fireEvent.keyDown(items[last], { key: "Home" })).toBe(false);
     expect(items[0]).toHaveFocus();
 
     // 只挪焦点不跳章节：跳章节是 Enter/Space 的事（原生按钮自带），与全站列表口径一致
     expect(scrollTo, "方向键把内容区滚走了：用户只是在挑选项就被搬了位置").not.toHaveBeenCalled();
-    expect(items[7]).toHaveAttribute("aria-current", "true");
+    expect(items[items.length - 1]).toHaveAttribute("aria-current", "true");
     expect(items[1]).not.toHaveAttribute("aria-current");
 
     // 焦点不在索引上时不接管，别截走内容区的方向键
@@ -1106,7 +1107,7 @@ describe("SettingsView", () => {
   it("每一节都有可聚焦目标与标题关联，索引点了不会把焦点丢在无名容器上", () => {
     renderSettings("en-US");
     const sections = Array.from(document.querySelectorAll<HTMLElement>(".settings-panels section[id^='settings-']"));
-    expect(sections.length).toBe(8);
+    expect(sections.length).toBe(9);
     sections.forEach((section) => {
       expect(section, `${section.id} 不能被设为焦点目标`).toHaveAttribute("tabindex", "-1");
       const labelId = section.getAttribute("aria-labelledby");

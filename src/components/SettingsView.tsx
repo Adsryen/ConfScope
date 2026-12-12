@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { McpDiagnosticsPanel } from "./McpDiagnosticsPanel";
 import { useTranslation } from "../i18n";
 import { countMigratableStoredCredentials, migrateStoredCredentials, type CredentialMigrationSummary } from "../lib/credentialSecrets";
 import { clearAppCache } from "../lib/cacheCleanup";
@@ -77,6 +78,7 @@ const SECTION_NAV: ReadonlyArray<{ id: string; labelKey: string }> = [
   { id: "settings-credentials", labelKey: "settings.credentials" },
   { id: "settings-backup", labelKey: "settings.backup" },
   { id: "settings-data-locations", labelKey: "settings.dataLocations" },
+  { id: "settings-diagnostics", labelKey: "settings.mcpTitle" },
   { id: "settings-update", labelKey: "settings.update" },
   { id: "settings-developer", labelKey: "settings.developer" },
 ];
@@ -1161,6 +1163,15 @@ export default function SettingsView({ onOpenAbout }: SettingsViewProps) {
               <InlineError title={t("settings.clearRevisionsFailed")} message={revisionError} containerRef={revisionErrorRef} />
             )}
           </section>
+          <section id="settings-diagnostics" className="settings-panel" tabIndex={-1} aria-labelledby="settings-diagnostics-title">
+            {savedFlagFor("settings-diagnostics")}
+            <div className="settings-panel-head">
+              <h4 id="settings-diagnostics-title">{t("settings.mcpTitle")}</h4>
+              <div className="settings-panel-description">{t("settings.mcpHint")}</div>
+            </div>
+            <McpDiagnosticsPanel />
+          </section>
+
           <section id="settings-update" className="settings-panel" tabIndex={-1} aria-labelledby="settings-update-title">
             {savedFlagFor("settings-update")}
             <div className="settings-panel-head">

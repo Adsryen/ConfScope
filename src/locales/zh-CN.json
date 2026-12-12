@@ -494,7 +494,22 @@
     "dataFilePath": "文件位置",
     "dataFileLastSaved": "最后保存",
     "dataFileLastBackup": "最后备份",
-    "dataFileNone": "尚未生成（首次数据变更时自动创建）"
+    "dataFileNone": "尚未生成（首次数据变更时自动创建）",
+    "mcpTitle": "本机诊断通道（MCP）",
+    "mcpHint": "只读工具：列连接、诊断服务发现、列服务与实例、看调用审计。没有写操作，也不会回显凭据。",
+    "mcpBind": "监听地址",
+    "mcpBindLoopback": "127.0.0.1（只本机）",
+    "mcpBindAny": "0.0.0.0（别的机器可连）",
+    "mcpPort": "端口",
+    "mcpStart": "启动通道",
+    "mcpStop": "停止",
+    "mcpResetToken": "重置令牌",
+    "mcpToken": "访问令牌",
+    "mcpCopyToken": "复制令牌",
+    "mcpCopyConfig": "复制客户端配置",
+    "mcpAnyWarn": "切到 0.0.0.0 后，能访问这台机器的人都能连到这个通道；令牌是唯一凭据，别发到群里。",
+    "mcpRunning": "运行中：{address}",
+    "mcpStopped": "未启动"
   },
   "appDataBackup": {
     "title": "应用数据备份",

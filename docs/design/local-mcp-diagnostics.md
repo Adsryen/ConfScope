@@ -74,5 +74,14 @@ L3 只绑回环，远程助手**连不上**，除非用户自己建通道（SSH 
     - listServices https://m***.aliyuncs.com:8848/nacos → 0 这条连接是阿里云 MSE，但没填「MSE 实例 ID」…
   结论：这是 MSE 连接但没填实例 ID：去连接管理 → 高级，填上 MSE 实例 ID 与地域。
   ```
-- L2/L3 只有本文档与工具面定义，**尚未编码**。开编码前要先定：传输选型
-  （`mark3labs/mcp-go` 的 stdio 还是自己写 JSON-RPC）、以及是否把工具面挂到现有 Wails 绑定层。
+- **L3 已实现**（`internal/mcpdiag`）：
+  - `POST /mcp`，JSON-RPC 2.0，stateless；支持 `initialize` / `ping` / `tools/list` / `tools/call`
+  - 监听地址只接受 `127.0.0.1`（默认）与 `0.0.0.0`（用户显式选择，界面二次提示）
+  - 令牌：64 位十六进制，常量时间比较，可重置（重置后旧客户端立刻 401）
+  - `Host` / `Origin` 白名单挡 DNS rebinding；`/mcp` 只收 POST；请求体上限 1MB
+  - 六个工具全部只读；`get_service_detail` 的实例 IP 按段打码（`10.*.*.41`）、
+    元数据只回键名
+  - 每次调用写一条审计（远端、方法、耗时、结果），`tail_call_log` 可查
+- 界面上在「设置 → 本机诊断通道」：选监听地址/端口 → 启动 → 复制令牌或客户端配置 JSON →
+  随时重置令牌。默认关，切 `0.0.0.0` 会显示「谁能连到你」的警告。
+- L2（stdio）仍**未做**：本机 HTTP 已经够用，stdio 版要额外处理子进程生命周期，收益不大。

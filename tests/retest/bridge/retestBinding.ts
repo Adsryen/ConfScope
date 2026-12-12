@@ -2270,6 +2270,26 @@ export function createRetestInvoke(): RetestInvoke {
       // 服务发现（只读）。复测容器里没有注册中心数据，这里给一组固定替身：
       // 目的是让「服务」页签在桥环境下能渲染、能点，而不是白屏或永远空列表。
       // 真实 Nacos 的字段口径由 internal/nacos 的单测覆盖，这里只保证形状一致。
+      case "StartMcpDiagnostics":
+      case "ResetMcpDiagnosticsToken": {
+        return {
+          running: true,
+          bind: String(args[0] ?? "127.0.0.1"),
+          port: Number(args[1] ?? 17890) || 17890,
+          address: "127.0.0.1:17890",
+          token: "RETESTTOKEN0000000000000000000000000000000000000000000000000000",
+          clientConfig: '{"mcpServers":{"confscope-diagnostics":{"transport":"http","url":"http://127.0.0.1:17890/mcp"}}}',
+        };
+      }
+      case "StopMcpDiagnostics": {
+        return { running: false, bind: "127.0.0.1", port: 17890, address: "", token: "", clientConfig: "" };
+      }
+      case "GetMcpDiagnosticsStatus": {
+        return { running: false, bind: "127.0.0.1", port: 17890, address: "", token: "", clientConfig: "" };
+      }
+      case "ListMcpDiagnosticsLogs": {
+        return [];
+      }
       case "DiagnoseServiceRegistry": {
         return {
           version: "retest",

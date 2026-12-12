@@ -62,6 +62,7 @@ const SECTION_IDS = [
   "settings-credentials",
   "settings-backup",
   "settings-data-locations",
+  "settings-diagnostics",
   "settings-update",
   "settings-developer",
 ];
@@ -139,8 +140,8 @@ function separatorJudgement(css: string): { compound: boolean; legacyFirstOfType
 describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
   it("扫描口径不是空转：CSS 与组件都真的读到了", () => {
     expect(CSS.length).toBeGreaterThan(1000);
-    expect(SECTION_IDS).toHaveLength(8);
-    expect(view.match(/<section id="settings-[a-z-]+"/g) ?? []).toHaveLength(8);
+    expect(SECTION_IDS).toHaveLength(9);
+    expect(view.match(/<section id="settings-[a-z-]+"/g) ?? []).toHaveLength(9);
   });
 
   it("左栏不许自己滚动，也不许在键盘守卫里留僵尸登记（I1）", () => {
@@ -228,10 +229,10 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     expect(view.match(/className="test-msg ok settings-saved-flag"/g) ?? [], "工作区兜底徽章只能有一处模板").toHaveLength(1);
   });
 
-  it("八节各有就近徽章，且是自己那一节的第一个子节点（I2）", () => {
+  it("九节各有就近徽章，且是自己那一节的第一个子节点（I2）", () => {
     const calls = view.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? [];
-    expect(calls, "每一节都要有自己的徽章调用点，少一节就退回「页头远处闪一下」").toHaveLength(8);
-    expect(new Set(calls).size, "八节八个徽章，id 不许重复").toBe(8);
+    expect(calls, "每一节都要有自己的徽章调用点，少一节就退回「页头远处闪一下」").toHaveLength(9);
+    expect(new Set(calls).size, "九节九个徽章，id 不许重复").toBe(9);
     SECTION_IDS.forEach((id) => {
       const tag = view.indexOf(`<section id="${id}"`);
       const flag = view.indexOf(`savedFlagFor("${id}")`);
@@ -241,7 +242,7 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     });
     // 自检：删掉一处调用必须让计数红
     const oneFewer = view.replace(`savedFlagFor("settings-compare")`, "null");
-    expect((oneFewer.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? []).length, "探测器失去牙齿：少一节必须能被数出来").toBe(7);
+    expect((oneFewer.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? []).length, "探测器失去牙齿：少一节必须能被数出来").toBe(8);
   });
 
   it("徽章不再挂在页头，页头只留标题（I2）", () => {

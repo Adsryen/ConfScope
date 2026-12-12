@@ -494,7 +494,22 @@
     "dataFilePath": "File location",
     "dataFileLastSaved": "Last saved",
     "dataFileLastBackup": "Last backup",
-    "dataFileNone": "Not created yet (auto-created on first data change)"
+    "dataFileNone": "Not created yet (auto-created on first data change)",
+    "mcpTitle": "Local diagnostics channel (MCP)",
+    "mcpHint": "Read-only tools: list connections, diagnose service discovery, list services and instances, read call log. No writes, no credential echo.",
+    "mcpBind": "Bind address",
+    "mcpBindLoopback": "127.0.0.1 (this machine only)",
+    "mcpBindAny": "0.0.0.0 (reachable from other machines)",
+    "mcpPort": "Port",
+    "mcpStart": "Start",
+    "mcpStop": "Stop",
+    "mcpResetToken": "Reset token",
+    "mcpToken": "Access token",
+    "mcpCopyToken": "Copy token",
+    "mcpCopyConfig": "Copy client config",
+    "mcpAnyWarn": "With 0.0.0.0 anyone who can reach this machine can connect; the token is the only gate — don't paste it into a chat.",
+    "mcpRunning": "Running: {address}",
+    "mcpStopped": "Not running"
   },
   "appDataBackup": {
     "title": "App Data Backup",

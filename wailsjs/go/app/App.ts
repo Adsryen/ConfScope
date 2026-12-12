@@ -76,6 +76,41 @@ type GoApp = {
   ConfigCenterGetHistoryDetail(profile: any, ref: any, id: string): Promise<any>;
   ConfigCenterTestConnection(profile: any): Promise<void>;
   ConfigCenterServiceCapability(profile: any): Promise<boolean>;
+  StartMcpDiagnostics(bind: string, port: number, token: string): Promise<{
+    running: boolean;
+    bind: string;
+    port: number;
+    address: string;
+    token: string;
+    clientConfig: string;
+  }>;
+  StopMcpDiagnostics(): Promise<{
+    running: boolean;
+    bind: string;
+    port: number;
+    address: string;
+    token: string;
+    clientConfig: string;
+  }>;
+  ResetMcpDiagnosticsToken(): Promise<{
+    running: boolean;
+    bind: string;
+    port: number;
+    address: string;
+    token: string;
+    clientConfig: string;
+  }>;
+  GetMcpDiagnosticsStatus(): Promise<{
+    running: boolean;
+    bind: string;
+    port: number;
+    address: string;
+    token: string;
+    clientConfig: string;
+  }>;
+  ListMcpDiagnosticsLogs(): Promise<
+    { at: string; remote: string; tool: string; ok: boolean; durationMs: number; note: string }[]
+  >;
   DiagnoseServiceRegistry(profile: any, namespace: string, group: string): Promise<{
     version: string;
     connection: {
@@ -590,6 +625,13 @@ export const ConfigCenterGetHistoryDetail = (profile: any, ref: any, id: string)
 export const ConfigCenterTestConnection = (profile: any) => call("ConfigCenterTestConnection", profile);
 
 // 服务发现（只读）：能力探测 + 服务列表 + 服务详情（实例与保护阈值合并一次返回）。
+export const StartMcpDiagnostics = (bind: string, port: number, token: string) =>
+  call("StartMcpDiagnostics", bind, port, token);
+export const StopMcpDiagnostics = () => call("StopMcpDiagnostics");
+export const ResetMcpDiagnosticsToken = () => call("ResetMcpDiagnosticsToken");
+export const GetMcpDiagnosticsStatus = () => call("GetMcpDiagnosticsStatus");
+export const ListMcpDiagnosticsLogs = () => call("ListMcpDiagnosticsLogs");
+
 export const DiagnoseServiceRegistry = (profile: any, namespace: string, group: string) =>
   call("DiagnoseServiceRegistry", profile, namespace, group);
 

@@ -23,8 +23,8 @@ function sectionTags(): Array<{ id: string; tag: string }> {
 }
 
 describe("设置页索引的焦点交接（轮67 R67-WP3b）", () => {
-  it("扫描口径不是空转：确实扫到 8 个章节", () => {
-    expect(sectionTags().length).toBe(8);
+  it("扫描口径不是空转：确实扫到 9 个章节", () => {
+    expect(sectionTags().length).toBe(9);
   });
 
   it("每一节都可作为焦点目标，并把标题关联到自己身上", () => {
