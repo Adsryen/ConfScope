@@ -37,7 +37,7 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
   ([f6ccdf4](https://github.com/Adsryen/ConfScope/commit/f6ccdf4) · `src/locales/zh-CN.json`)
 - **检查更新只报不下载**：查到新版本先摆出版本号、来源与发布说明，下载与否由用户点；预览版轮转期不再悄悄吃掉几十 MB
   ([93d42a9](https://github.com/Adsryen/ConfScope/commit/93d42a9) · `src/components/About.tsx`)
-- **安装包不再静默干等**：目标被占用时当场问「我已经关掉了 / 继续等 / 退出安装」，静默 /S 与自发的 /UPDATE 取默认继续等；仍然零终止，不代用户关任何进程
+- **安装包不再静默干等**：目标被占用时当场问「我已经关掉了 / 继续等 / 退出安装」，静默安装与自查更新取默认继续等；仍然零终止，不代用户关任何进程
   ([35ad479](https://github.com/Adsryen/ConfScope/commit/35ad479) · `build/windows/installer/project.nsi`)
 
 ### Fixed
@@ -45,22 +45,21 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
   ([bf8d226](https://github.com/Adsryen/ConfScope/commit/bf8d226) · `src/components/ConnectionManager.tsx`)
 - **Nacos 3 服务列表永远空**：补上 pageItems 分页解析
   ([cc3c3f6](https://github.com/Adsryen/ConfScope/commit/cc3c3f6) · `internal/nacos/service.go`)
-- **MSE 密钥错误被说成「在打 Nacos 接口」**：InvalidAccessKeyId / SignatureDoesNotMatch 各自给出该改哪里，并排在 404 那条判断之前
+- **MSE 密钥错误被说成「在打 Nacos 接口」**：InvalidAccessKeyId 与 SignatureDoesNotMatch 各自给出该改哪里，并排在 404 那条判断之前
   ([d658d1b](https://github.com/Adsryen/ConfScope/commit/d658d1b) · `internal/app/service_diagnostics.go`)
-- **一条坏快照把备份页打成崩溃屏**：metadata 里 configs 为 
-ull 的快照按 0 配置渲染
+- **一条坏快照把备份页打成崩溃屏**：metadata 里 configs 取值为空（null）的快照按 0 配置渲染
   ([d658d1b](https://github.com/Adsryen/ConfScope/commit/d658d1b) · `src/lib/snapshot.ts`)
 
 ### 工程
-- **安装包自带两道自检**：仓库里的安装脚本必须保持手写形态（每用户安装、等程序退出、让位覆盖），编出来的安装包必须还能读到 `install.json` 与那两句中文提示
+- **安装包自带两道自检**：仓库里的安装脚本必须保持手写形态（每用户安装、等程序退出、让位覆盖），编出来的安装包必须还能读到 install.json 与那两句中文提示
   ([35ad479](https://github.com/Adsryen/ConfScope/commit/35ad479) · `scripts/check-installer-script.mjs`)
-- **MCP 页的无障碍与可复制口径补齐**：端点、连接名、详情、令牌放开选中（全文另挂 title），客户端配置补 	abIndex/ole/ria-label 与焦点环，滚动链收进容器
+- **MCP 页的无障碍与可复制口径补齐**：端点、连接名、详情、令牌放开选中（全文另挂 title），客户端配置可用 Tab 到达并画出焦点环，滚动链收进容器
   ([bf8d226](https://github.com/Adsryen/ConfScope/commit/bf8d226) · `src/styles.css`)
-- **日志流 smoke 套件退场**，
-ativeApp 探测改成读真实运行形态
+- **日志流 smoke 套件退场**：nativeApp 探测改成读真实运行形态
   ([9cdf904](https://github.com/Adsryen/ConfScope/commit/9cdf904) · `tests/smoke/env/nativeApp.ts`)
 - **UI.pen 设计稿与截图对照工具入库**：附一份逐屏形态清单，写清配色令牌、窗口骨架，以及各页的空、加载、错误与只读状态
   ([b4ed0c6](https://github.com/Adsryen/ConfScope/commit/b4ed0c6) · `docs/design/ui-real-states.md`)
+
 ## [1.13.1-beta-r5] - 2026-12-12
 
 ### Fixed
