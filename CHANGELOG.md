@@ -59,7 +59,7 @@ ull 的快照按 0 配置渲染
 - **日志流 smoke 套件退场**，
 ativeApp 探测改成读真实运行形态
   ([9cdf904](https://github.com/Adsryen/ConfScope/commit/9cdf904) · `tests/smoke/env/nativeApp.ts`)
-- **UI.pen 设计稿与真实测量工具入库**：附一份逐屏真实形态清单，写清配色令牌、窗口骨架，以及各页的空、加载、错误与只读状态
+- **UI.pen 设计稿与截图对照工具入库**：附一份逐屏形态清单，写清配色令牌、窗口骨架，以及各页的空、加载、错误与只读状态
   ([b4ed0c6](https://github.com/Adsryen/ConfScope/commit/b4ed0c6) · `docs/design/ui-real-states.md`)
 ## [1.13.1-beta-r5] - 2026-12-12
 
