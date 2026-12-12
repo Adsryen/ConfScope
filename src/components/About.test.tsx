@@ -104,6 +104,17 @@ function writeConnections() {
   );
 }
 
+/**
+ * 检查更新 → 自己点「下载并安装」。
+ *
+ * 轮152 起检查只报版本（谁触发都一样），下载与否由用户决定；只关心后半段的用例
+ * （交接面板、忙碌闸门、安装命令）用这个 helper 把两步串起来，别各写一遍。
+ */
+async function checkThenDownload() {
+  fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^下载并安装/ }));
+}
+
 /** Windows 安装版走到「下载完成」的交接面板，返回那颗「退出并安装」。 */
 async function readyInstallerHandoff(artifactPath = "C:\\Temp\\ConfScope-Setup.exe") {
   disableAutoUpdateCheck();
@@ -113,7 +124,7 @@ async function readyInstallerHandoff(artifactPath = "C:\\Temp\\ConfScope-Setup.e
   apiMocks.downloadUpdate.mockResolvedValue(artifactPath);
   renderAbout();
   await screen.findByText("v1.0.0");
-  fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+  await checkThenDownload();
   return screen.findByRole("button", { name: "退出并安装" });
 }
 
@@ -258,7 +269,7 @@ describe("About", () => {
     vi.restoreAllMocks();
   });
 
-  it("点一次检查更新就走完检查下载校验，不再要求人工点第二下", async () => {
+  it("检查更新只报版本与说明，下载与否由用户点", async () => {
     writeSettings("");
     stubWailsRuntime();
 
@@ -282,7 +293,14 @@ describe("About", () => {
         includePrerelease: false,
       });
     });
-    // 代理必须同时递给下载：检查通了、下载直连的人只会卡在最后一步
+
+    // 轮152 的口径：查到就先摆出来（版本号、来源、说明），不代用户下载
+    expect(await screen.findByText("发现新版本 v1.1.0")).toBeInTheDocument();
+    expect(screen.getByText("支持检查更新")).toBeInTheDocument();
+    expect(apiMocks.downloadUpdate).not.toHaveBeenCalled();
+
+    // 用户决定要更新，才走下载：代理必须与检查同源（查得到却下不动就卡在这一步）
+    fireEvent.click(screen.getByRole("button", { name: "下载并安装 v1.1.0" }));
     await waitFor(() => {
       expect(apiMocks.downloadUpdate).toHaveBeenCalledWith("https://download.example/ConfScope.exe", "abc", PROXY);
     });
@@ -299,7 +317,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
 
     await waitFor(() => expect(screen.getByRole("progressbar", { name: "下载中…" })).toBeInTheDocument());
     emitProgress({ downloaded: 10, total: 10, percent: 100, done: false, error: "" });
@@ -321,7 +339,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
     await waitFor(() => expect(screen.getByRole("progressbar", { name: "下载中…" })).toBeInTheDocument());
 
     emitProgress({ downloaded: 3, total: 10, percent: 30, done: false, error: "connection reset" });
@@ -359,7 +377,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
 
     expect(await screen.findByText('sudo apt install "/tmp/confscope.deb"')).toBeInTheDocument();
     await waitFor(() => expect(apiMocks.getUpdateInstallCommand).toHaveBeenCalledWith("/tmp/confscope-amd64.deb"));
@@ -375,7 +393,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
 
     expect(await screen.findByText("未能生成安装命令，请在终端手动安装该文件。")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "复制" })).not.toBeInTheDocument();
@@ -395,7 +413,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
 
     const quitButton = await screen.findByRole("button", { name: "退出并安装" });
 
@@ -529,7 +547,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
 
     fireEvent.click(await screen.findByRole("button", { name: "退出并安装" }));
 
@@ -545,7 +563,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
     fireEvent.click(await screen.findByRole("button", { name: "退出并安装" }));
 
     await waitFor(() => expect(apiMocks.launchUpdateInstaller).toHaveBeenCalled());
@@ -560,7 +578,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
 
     const reveal = await screen.findByRole("button", { name: "打开所在文件夹" });
     expect(screen.getByText(/请在文件夹里替换当前程序后重新启动。/)).toBeInTheDocument();
@@ -582,7 +600,7 @@ describe("About", () => {
 
     renderAbout();
     await screen.findByText("v1.0.0");
-    fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    await checkThenDownload();
 
     const mount = await screen.findByRole("button", { name: "挂载镜像" });
     expect(screen.getByText(/拖进「应用程序」覆盖旧版本。/)).toBeInTheDocument();
@@ -712,6 +730,7 @@ describe("About", () => {
     await screen.findByText("v1.0.0");
     fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
 
+
     expect(await screen.findByText("registry timeout")).toBeInTheDocument();
     expect(latestError()).toMatchObject({ title: "Update check failed", source: "App Updates" });
   });
@@ -724,6 +743,7 @@ describe("About", () => {
     await screen.findByText("v1.0.0");
     fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
 
+
     expect(await screen.findByText("network offline")).toBeInTheDocument();
     expect(latestError()).toMatchObject({ title: "Update check error", source: "App Updates" });
   });
@@ -735,6 +755,7 @@ describe("About", () => {
     renderAbout("en-US");
     await screen.findByText("v1.0.0");
     fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Download & install/i }));
 
     expect(await screen.findByText("download timeout")).toBeInTheDocument();
     expect(latestError()).toMatchObject({ title: "Update download failed", source: "App Updates" });

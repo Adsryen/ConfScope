@@ -248,11 +248,13 @@ export default function About({
     [t]
   );
 
-  // 检查更新。autoDownload 区分"人按了按钮"和"页面自己开局顺手查了一次"：
-  // 前者一路走到交接面板（用户要的就是这个），后者停在 updateAvailable——
-  // 被动触发就悄悄吃掉几十 MB 流量，是拿用户的账单替程序省事。
+  // 检查更新：只查、只报，不自己下载。
+  //
+  // 以前"人按了按钮"会一路下到交接面板，结果是用户还没看清是哪个版本、多大、改了什么，
+  // 几十 MB 已经开始走了（预览版轮转时更明显：一天好几个 r 号）。现在无论谁触发，
+  // 都停在 updateAvailable：把版本号、来源、发布说明摆出来，下载与否由用户点。
   const runUpdateCheck = useCallback(
-    async (options: { autoDownload?: boolean } = {}) => {
+    async () => {
       setUpdatePhase("checking");
       setUpdateResult(null);
       setErrorMessage("");
@@ -282,8 +284,6 @@ export default function About({
         } else if (result.hasUpdate) {
           if (!result.mandatory && settings.update.skipVersion === result.latestVersion) {
             setUpdatePhase("upToDate");
-          } else if (options.autoDownload && result.downloadUrl) {
-            await startDownload(result);
           } else {
             setUpdatePhase("updateAvailable");
           }
@@ -302,7 +302,8 @@ export default function About({
         });
       }
     },
-    [appInfo.updateSources, appInfo.version, startDownload, t]
+    // 依赖里不再需要 startDownload：检查本身不下手下载了。
+    [appInfo.updateSources, appInfo.version, t]
   );
 
   const skipVersion = useCallback(() => {
@@ -621,7 +622,7 @@ export default function About({
           checked={include}
           onChange={(e) => {
             updateUpdateSettings({ includePrerelease: e.target.checked });
-            void runUpdateCheck({ autoDownload: false });
+            void runUpdateCheck();
           }}
         />
         <span>{t("about.includePrerelease")}</span>
@@ -634,7 +635,7 @@ export default function About({
       case "idle":
         return (
           <>
-            <button className="btn btn-primary btn-sm" onClick={() => void runUpdateCheck({ autoDownload: true })}>
+            <button className="btn btn-primary btn-sm" onClick={() => void runUpdateCheck()}>
               {t("about.checkUpdate")}
             </button>
             {prereleaseToggle()}
@@ -656,7 +657,7 @@ export default function About({
                 {skippedVersion ? t("about.noUpdateIgnored", { version: skippedVersion }) : t("about.noUpdate")}
               </span>
             </div>
-            <button className="btn btn-ghost btn-sm" onClick={() => void runUpdateCheck({ autoDownload: true })}>
+            <button className="btn btn-ghost btn-sm" onClick={() => void runUpdateCheck()}>
               {t("about.checkUpdate")}
             </button>
           </>
@@ -716,7 +717,7 @@ export default function About({
               <span className="test-msg-text">{errorMessage}</span>
             </div>
             <div className="update-actions">
-              <button className="btn btn-primary btn-sm" onClick={() => void runUpdateCheck({ autoDownload: true })}>
+              <button className="btn btn-primary btn-sm" onClick={() => void runUpdateCheck()}>
                 {t("common.retry")}
               </button>
               {/* 用共享 CopyButton：复制成功/失败都有反馈（轮6 R51，原来是 fire-and-forget） */}
