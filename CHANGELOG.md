@@ -22,6 +22,45 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-12
+
+### Added
+- **MCP 服务页重做**：权限范围改成两张可选卡片（只读推荐 / 可写），每张写明代价；可访问连接支持过滤、全选、反选、取消全选并显示已选/总数；访问令牌默认打码，客户端配置整段可复制
+  ([f6ccdf4](https://github.com/Adsryen/ConfScope/commit/f6ccdf4) · `src/components/McpDiagnosticsPanel.tsx`)
+- **服务注册失败逐条交代**：每个端点路径与状态码分开列，并附服务端原文，不再只给一句「500」
+  ([52c3ad7](https://github.com/Adsryen/ConfScope/commit/52c3ad7) · `internal/app/service_diagnostics.go`)
+- **凭据来源可见**：get_storage_info 回报凭据是否在系统凭据库（只回布尔，不回值）
+  ([2288adf](https://github.com/Adsryen/ConfScope/commit/2288adf) · `internal/app/mcp_diag.go`)
+
+### Changed
+- **MCP 页面从「诊断通道」改名为「MCP 服务」**，并按真实使用顺序重排：状态条 → 权限范围 → 可访问连接 → 客户端配置
+  ([f6ccdf4](https://github.com/Adsryen/ConfScope/commit/f6ccdf4) · `src/locales/zh-CN.json`)
+- **检查更新只报不下载**：查到新版本先摆出版本号、来源与发布说明，下载与否由用户点；预览版轮转期不再悄悄吃掉几十 MB
+  ([93d42a9](https://github.com/Adsryen/ConfScope/commit/93d42a9) · `src/components/About.tsx`)
+- **安装包不再静默干等**：目标被占用时当场问「我已经关掉了 / 继续等 / 退出安装」，静默 /S 与自发的 /UPDATE 取默认继续等；仍然零终止，不代用户关任何进程
+  ([35ad479](https://github.com/Adsryen/ConfScope/commit/35ad479) · `build/windows/installer/project.nsi`)
+
+### Fixed
+- **删除连接确认文案的占位符没被替换**：按钮上真的显示「确定要删除连接「{name}」吗？」，现在显示卡片上的那个名字
+  ([bf8d226](https://github.com/Adsryen/ConfScope/commit/bf8d226) · `src/components/ConnectionManager.tsx`)
+- **Nacos 3 服务列表永远空**：补上 pageItems 分页解析
+  ([cc3c3f6](https://github.com/Adsryen/ConfScope/commit/cc3c3f6) · `internal/nacos/service.go`)
+- **MSE 密钥错误被说成「在打 Nacos 接口」**：InvalidAccessKeyId / SignatureDoesNotMatch 各自给出该改哪里，并排在 404 判据之前
+  ([d658d1b](https://github.com/Adsryen/ConfScope/commit/d658d1b) · `internal/app/service_diagnostics.go`)
+- **一条坏快照把备份页打成崩溃屏**：metadata 里 configs 为 
+ull 的快照按 0 配置渲染
+  ([d658d1b](https://github.com/Adsryen/ConfScope/commit/d658d1b) · `src/lib/snapshot.ts`)
+
+### 工程
+- **安装脚本身份两道闸门**：源码必须带 BOM 与手写特征（每用户安装 / 让位覆盖 / 零终止），产物必须解压缩块后读到 install.json、等待 ConfScope 退出、让位 三条指纹
+  ([35ad479](https://github.com/Adsryen/ConfScope/commit/35ad479) · `scripts/check-installer-script.mjs`)
+- **MCP 页的无障碍与可复制口径补齐**：端点、连接名、详情、令牌放开选中（全文另挂 title），客户端配置补 	abIndex/ole/ria-label 与焦点环，滚动链收进容器
+  ([bf8d226](https://github.com/Adsryen/ConfScope/commit/bf8d226) · `src/styles.css`)
+- **日志流 smoke 套件退场**，
+ativeApp 探测改成读真实运行形态
+  ([9cdf904](https://github.com/Adsryen/ConfScope/commit/9cdf904) · `tests/smoke/env/nativeApp.ts`)
+- **UI.pen 设计稿与真实测量脚本入库**：docs/design/ui-real-states.md 记令牌与逐屏状态，scripts/uimeasure + 	ests/uimeasure 复现量测
+  ([b4ed0c6](https://github.com/Adsryen/ConfScope/commit/b4ed0c6) · `docs/design/ui-real-states.md`)
 ## [1.13.1-beta-r5] - 2026-12-12
 
 ### Fixed
