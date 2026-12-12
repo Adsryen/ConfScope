@@ -3,11 +3,15 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"confscope/internal/mcpdiag"
+	"confscope/internal/nacos"
 	"confscope/internal/portabledata"
 	"confscope/internal/provider"
 )
@@ -432,6 +436,18 @@ func (a *App) diagnosticTools(level mcpdiag.Permission) []mcpdiag.Tool {
 			InputSchema: obj(nil),
 			Call: func(map[string]any) (any, error) {
 				return a.storageInfoForDiagnostics(), nil
+			},
+		},
+		{
+			Name:        "probe_nacos_endpoints",
+			Description: "对某连接的候选接口逐个发一次 GET，返回每条路径的状态码与响应前缀（排查「服务列表 404」用）。",
+			InputSchema: obj(map[string]any{
+				"connectionId": str("连接 ID"),
+				"paths":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "路径列表，留空则用内置候选"},
+				"query":        str("附加查询串，例如 namespaceId=xxx&groupName=DEFAULT_GROUP"),
+			}, "connectionId"),
+			Call: func(args map[string]any) (any, error) {
+				return a.probeNacosEndpoints(args)
 			},
 		},
 		{
@@ -904,4 +920,90 @@ func (a *App) allowedConnectionsFromSettings() []string {
 		return []string{}
 	}
 	return ids
+}
+
+// probeNacosEndpoints 直接打候选接口，把状态码与响应前缀原样返回。
+// 为什么不复用 ListServices：那里会把失败折叠成一句人话，排查时反而看不到每条路径的真实返回。
+func (a *App) probeNacosEndpoints(args map[string]any) (any, error) {
+	profile, err := a.profileForDiagnostics(stringArg(args, "connectionId"))
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{
+		"/v1/ns/service/list",
+		"/v2/ns/service/list",
+		"/v3/admin/ns/service/list",
+		"/v3/console/ns/service/list",
+		"/v1/ns/catalog/services",
+	}
+	if raw, ok := args["paths"].([]any); ok && len(raw) > 0 {
+		paths = paths[:0]
+		for _, item := range raw {
+			if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+				paths = append(paths, strings.TrimSpace(text))
+			}
+		}
+	}
+	query := stringArg(args, "query")
+	if query == "" {
+		query = "pageNo=1&pageSize=10"
+	}
+	base := strings.TrimRight(profile.BaseURL, "/")
+
+	// 有账号就登录一次拿 accessToken：Nacos 3 的 admin 接口需要它。
+	// 用户名在连接记录里，密码在系统凭据库（迁移后主数据里是空的）。
+	token := ""
+	username, password := a.connectionLogin(stringArg(args, "connectionId"))
+	if username != "" && password != "" {
+		client := nacos.NewClient()
+		if result, err := client.Login(base, username, password, profile.APIVersion); err == nil {
+			token = result.AccessToken
+		}
+	}
+
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	results := make([]map[string]any, 0, len(paths))
+	for _, path := range paths {
+		url := base + path + "?" + query
+		req, reqErr := http.NewRequest(http.MethodGet, url, nil)
+		if reqErr != nil {
+			results = append(results, map[string]any{"path": path, "error": reqErr.Error()})
+			continue
+		}
+		if token != "" {
+			req.Header.Set("accessToken", token)
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, doErr := httpClient.Do(req)
+		if doErr != nil {
+			results = append(results, map[string]any{"path": path, "error": doErr.Error()})
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 400))
+		resp.Body.Close()
+		results = append(results, map[string]any{
+			"path":     path,
+			"status":   resp.StatusCode,
+			"body":     string(body),
+			"hadToken": token != "",
+		})
+	}
+	return map[string]any{
+		"baseUrl":    maskURL(profile.BaseURL),
+		"loggedIn":   token != "",
+		"results":    results,
+		"apiVersion": profile.APIVersion,
+	}, nil
+}
+
+// connectionLogin 取连接的用户名与密码（密码优先从系统凭据库读）。
+func (a *App) connectionLogin(connectionID string) (string, string) {
+	for _, item := range a.readAppDataConnections() {
+		if item.ID != connectionID {
+			continue
+		}
+		password := a.secretOrField(item.ID, "password", item.Password)
+		return item.Username, password
+	}
+	return "", ""
 }

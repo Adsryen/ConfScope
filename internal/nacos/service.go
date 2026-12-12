@@ -100,6 +100,9 @@ func (c *Client) serviceGet(baseURL, accessToken string, version apiVersion, kin
 	var lastErr error
 	permissionDenied := false
 	triedPaths := make([]string, 0, len(ordered))
+	// 逐条记下状态码：只用「最后一条错误」报给用户时，前面那几条到底是 404 还是 501 完全看不见，
+	// 而排查 Nacos 3 恰恰全靠这个（v1 → 501、v2 → 404、admin → 403）。
+	attempts := make([]string, 0, len(ordered))
 	for _, path := range ordered {
 		triedPaths = append(triedPaths, path)
 		data, status, err := c.getJSONStatus(baseURL, path, query, accessToken, versionForPath(path, version))
@@ -107,6 +110,7 @@ func (c *Client) serviceGet(baseURL, accessToken string, version apiVersion, kin
 			c.servicePaths.Store(cacheKey, path)
 			return data, nil
 		}
+		attempts = append(attempts, fmt.Sprintf("%s → %d", path, status))
 		lastErr = err
 		switch status {
 		case http.StatusForbidden, http.StatusUnauthorized:
@@ -120,11 +124,11 @@ func (c *Client) serviceGet(baseURL, accessToken string, version apiVersion, kin
 		}
 	}
 	if permissionDenied {
-		return nil, fmt.Errorf("服务注册查询被拒绝（%s）：需要控制台/管理员权限。已尝试 %s；原始错误: %w",
-			kind, strings.Join(triedPaths, "、"), lastErr)
+		return nil, fmt.Errorf("服务注册查询被拒绝（%s）：需要控制台/管理员权限。逐条结果：%s；原始错误: %w",
+			kind, strings.Join(attempts, "；"), lastErr)
 	}
-	return nil, fmt.Errorf("服务注册查询失败（%s）：已尝试 %s；原始错误: %w",
-		kind, strings.Join(triedPaths, "、"), lastErr)
+	return nil, fmt.Errorf("服务注册查询失败（%s）：逐条结果：%s；原始错误: %w",
+		kind, strings.Join(attempts, "；"), lastErr)
 }
 
 // versionForPath 决定用哪一套响应约定去解：
