@@ -518,7 +518,8 @@
     "mcpConnections": "可用连接",
     "mcpRestrictConnections": "只允许勾选的连接被 MCP 使用",
     "mcpRestrictHint": "没勾的连接，MCP 里既看不到也调不动；令牌泄露时影响面就限制在这些连接内。",
-    "mcpNoConnections": "还没有连接，先去连接管理建一条。"
+    "mcpNoConnections": "还没有连接，先去连接管理建一条。",
+    "mcpFilterConnections": "按名称、主机、命名空间或 id 过滤"
   },
   "appDataBackup": {
     "title": "应用数据备份",

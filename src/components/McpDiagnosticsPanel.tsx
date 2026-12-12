@@ -202,6 +202,7 @@ export function McpDiagnosticsPanel() {
               type="text"
               className="search-input"
               placeholder={t("settings.mcpFilterConnections")}
+              aria-label={t("settings.mcpFilterConnections")}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               spellCheck={false}

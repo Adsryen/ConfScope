@@ -22,6 +22,34 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.1-beta-r3] - 2026-12-12
+
+### Fixed
+- **诊断通道看不到任何连接**：读连接时按「未安装」形态去解析数据根，装好的版本数据在
+  `%LOCALAPPDATA%\ConfScopeData`，两处不一致于是永远是空列表；现在用应用自己的运行形态解析
+  （[afe7be5](https://github.com/Adsryen/ConfScope/commit/afe7be5) · `internal/app/mcp_diag.go`）。
+- **重启通道会换令牌**：换端口或换权限都会重新生成令牌，客户端那条 Bearer 当场作废，
+  界面上还看不出原因。现在重启沿用上次令牌，只有点「重置令牌」才换
+  （[b6b8b52](https://github.com/Adsryen/ConfScope/commit/b6b8b52) · `internal/app/mcp_diag.go`）。
+- **绑 `0.0.0.0` 时客户端配置写的是 `127.0.0.1`**：别的机器照着粘就连到自己了；
+  改成给出本机可达地址
+  （[afe7be5](https://github.com/Adsryen/ConfScope/commit/afe7be5) · `internal/app/mcp_diag.go`）。
+
+### Changed
+- **可授权连接列表要能分辨**：每行在名称之外补上「来源类型 · 主机 · 命名空间 · 分组 · 环境角色」，
+  并加一个按名称/主机/命名空间/id 过滤的搜索框——`MSE`、`本地快照`、`云上公网` 这类重名一多，
+  只看名字根本选不对
+  （[b6b8b52](https://github.com/Adsryen/ConfScope/commit/b6b8b52) · `src/components/McpDiagnosticsPanel.tsx`）。
+- **新增只读工具 `get_storage_info`**：返回数据根、主数据文件是否存在、连接条数、白名单是否生效，
+  远端排查「看不到连接」时一眼定位
+  （[b6b8b52](https://github.com/Adsryen/ConfScope/commit/b6b8b52) · `internal/app/mcp_diag.go`）。
+### 工程
+- 诊断通道读取连接改为走应用自己的运行形态，安装版与便携版不会读到不同目录
+  （[afe7be5](https://github.com/Adsryen/ConfScope/commit/afe7be5) · `internal/app/app_data_root.go`）。
+- 补了两种回归：重启后令牌必须不变、绑 `0.0.0.0` 时客户端配置必须是可达地址
+  （[b6b8b52](https://github.com/Adsryen/ConfScope/commit/b6b8b52) · `internal/app/mcp_diag_test.go`）。
+
+
 ## [1.13.1-beta-r2] - 2026-12-12
 
 ### Added
@@ -49,6 +77,10 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
   （[fc24f24](https://github.com/Adsryen/ConfScope/commit/fc24f24) · `internal/provider/nacos.go`）。
 
 ### 工程
+- 诊断通道的读取路径改为「应用自己的运行形态」解析数据根，避免安装版与便携版读到不同目录
+  （[afe7be5](https://github.com/Adsryen/ConfScope/commit/afe7be5) · `internal/app/app_data_root.go`）。
+- 连接清单与搜索、`get_storage_info` 都补了回归，避免「列表空了还以为没勾」这类误判
+  （[b6b8b52](https://github.com/Adsryen/ConfScope/commit/b6b8b52) · `internal/app/mcp_diag_test.go`）。
 - 通道加了每分钟调用上限（超出 429）、`/mcp` 只收 POST、请求体上限 1MB
   （[85ad95f](https://github.com/Adsryen/ConfScope/commit/85ad95f) · `internal/mcpdiag/server.go`）。
 - 修掉 `Start` 里 goroutine 直接读可被置空的 `s.server` 导致的崩溃

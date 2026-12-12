@@ -518,7 +518,8 @@
     "mcpConnections": "Allowed connections",
     "mcpRestrictConnections": "Only allow the checked connections",
     "mcpRestrictHint": "Unchecked connections are invisible and unusable over MCP; a leaked token can only touch the checked ones.",
-    "mcpNoConnections": "No connections yet — create one in Connection manager first."
+    "mcpNoConnections": "No connections yet — create one in Connection manager first.",
+    "mcpFilterConnections": "Filter by name, host, namespace or id"
   },
   "appDataBackup": {
     "title": "App Data Backup",
