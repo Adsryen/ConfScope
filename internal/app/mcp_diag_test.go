@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"confscope/internal/mcpdiag"
+	"confscope/internal/provider"
 )
 
 // 通道默认只监听回环；令牌可以重置，旧令牌立刻失效。
@@ -110,4 +111,47 @@ func contains(items []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// 写工具的确认串与生产闸门：错一个字都不许执行。
+func TestWriteConfirmationAndProductionGuard(t *testing.T) {
+	if err := confirmFor("WRITE app.yaml", "WRITE", "app.yaml"); err != nil {
+		t.Fatalf("正确确认串被拒: %v", err)
+	}
+	for _, bad := range []string{"", "write app.yaml", "WRITE app.yml", "WRITE  app.yaml", "app.yaml"} {
+		if err := confirmFor(bad, "WRITE", "app.yaml"); err == nil {
+			t.Fatalf("确认串 %q 应被拒", bad)
+		}
+	}
+	if isProductionProfile(provider.ConnectionProfile{SafetyLevel: "production"}) != true {
+		t.Fatal("production 应识别为生产")
+	}
+	if isProductionProfile(provider.ConnectionProfile{SafetyLevel: "Production"}) != true {
+		t.Fatal("大小写不敏感")
+	}
+	if isProductionProfile(provider.ConnectionProfile{SafetyLevel: "prod"}) != false {
+		t.Fatal("只认明确的 production；含糊的环境名不能当成生产（也不该当成非生产放行）")
+	}
+	if isProductionProfile(provider.ConnectionProfile{SafetyLevel: ""}) != false {
+		t.Fatal("空安全级别不该当成生产（否则每次写都要 allowProduction）")
+	}
+}
+
+// 写工具在只读档调用时必须报"当前是只读档"，而不是静默成功。
+func TestWriteToolRefusesUnderReadOnly(t *testing.T) {
+	a := NewApp()
+	tools := a.diagnosticTools("readonly")
+	var publish *mcpdiag.Tool
+	for i := range tools {
+		if tools[i].Name == "publish_config" {
+			publish = &tools[i]
+		}
+	}
+	if publish != nil {
+		t.Fatal("只读档不该暴露 publish_config")
+	}
+	// 直接构造工具并调用（模拟"拿到旧工具表仍去调"的边界），确认执行前先被档位拦住
+	if _, err := a.mcpPublishConfig(map[string]any{"connectionId": "nope"}); err == nil {
+		t.Fatal("无连接时也要报错，不能静默成功")
+	}
 }

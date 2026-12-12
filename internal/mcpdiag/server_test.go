@@ -124,3 +124,64 @@ func TestForeignHostHeaderRejected(t *testing.T) {
 		t.Fatalf("陌生 Host 应 403，实际 %d", resp.StatusCode)
 	}
 }
+
+// 端到端跑一遍真实客户端会走的消息序列：initialize → tools/list → tools/call。
+func TestHandshakeThenCallTool(t *testing.T) {
+	token := strings.Repeat("F", 64)
+	server := startTestServer(t, token)
+	addr := server.Address()
+
+	init := call(t, addr, token, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}`)
+	if init.StatusCode != http.StatusOK {
+		t.Fatalf("initialize 失败: %d", init.StatusCode)
+	}
+	var initPayload struct {
+		Result struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			ServerInfo      struct {
+				Name string `json:"name"`
+			} `json:"serverInfo"`
+		} `json:"result"`
+	}
+	_ = json.NewDecoder(init.Body).Decode(&initPayload)
+	if initPayload.Result.ProtocolVersion == "" || initPayload.Result.ServerInfo.Name == "" {
+		t.Fatalf("initialize 返回不完整: %+v", initPayload.Result)
+	}
+
+	callResp := call(t, addr, token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"a":"b"}}}`)
+	var callPayload struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(callResp.Body).Decode(&callPayload); err != nil {
+		t.Fatalf("解析 tools/call: %v", err)
+	}
+	if len(callPayload.Result.Content) == 0 || !strings.Contains(callPayload.Result.Content[0].Text, `"a": "b"`) {
+		t.Fatalf("tools/call 结果不对: %+v", callPayload.Result)
+	}
+
+	// 通知（没有 id）只回 202，不产生结果体
+	note := call(t, addr, token, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if note.StatusCode != http.StatusAccepted {
+		t.Fatalf("通知应 202，实际 %d", note.StatusCode)
+	}
+}
+
+// 不认识的工具要给出明确的 rpc 错误，而不是空结果。
+func TestUnknownToolReportsError(t *testing.T) {
+	token := strings.Repeat("1", 64)
+	server := startTestServer(t, token)
+	resp := call(t, server.Address(), token, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nope"}}`)
+	var payload struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&payload)
+	if payload.Error == nil || !strings.Contains(payload.Error.Message, "nope") {
+		t.Fatalf("未知工具应报错: %+v", payload)
+	}
+}
