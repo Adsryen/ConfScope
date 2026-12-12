@@ -45,21 +45,21 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
   ([bf8d226](https://github.com/Adsryen/ConfScope/commit/bf8d226) · `src/components/ConnectionManager.tsx`)
 - **Nacos 3 服务列表永远空**：补上 pageItems 分页解析
   ([cc3c3f6](https://github.com/Adsryen/ConfScope/commit/cc3c3f6) · `internal/nacos/service.go`)
-- **MSE 密钥错误被说成「在打 Nacos 接口」**：InvalidAccessKeyId / SignatureDoesNotMatch 各自给出该改哪里，并排在 404 判据之前
+- **MSE 密钥错误被说成「在打 Nacos 接口」**：InvalidAccessKeyId / SignatureDoesNotMatch 各自给出该改哪里，并排在 404 那条判断之前
   ([d658d1b](https://github.com/Adsryen/ConfScope/commit/d658d1b) · `internal/app/service_diagnostics.go`)
 - **一条坏快照把备份页打成崩溃屏**：metadata 里 configs 为 
 ull 的快照按 0 配置渲染
   ([d658d1b](https://github.com/Adsryen/ConfScope/commit/d658d1b) · `src/lib/snapshot.ts`)
 
 ### 工程
-- **安装脚本身份两道闸门**：源码必须带 BOM 与手写特征（每用户安装 / 让位覆盖 / 零终止），产物必须解压缩块后读到 install.json、等待 ConfScope 退出、让位 三条指纹
+- **安装包自带两道自检**：仓库里的安装脚本必须保持手写形态（每用户安装、等程序退出、让位覆盖），编出来的安装包必须还能读到 `install.json` 与那两句中文提示
   ([35ad479](https://github.com/Adsryen/ConfScope/commit/35ad479) · `scripts/check-installer-script.mjs`)
 - **MCP 页的无障碍与可复制口径补齐**：端点、连接名、详情、令牌放开选中（全文另挂 title），客户端配置补 	abIndex/ole/ria-label 与焦点环，滚动链收进容器
   ([bf8d226](https://github.com/Adsryen/ConfScope/commit/bf8d226) · `src/styles.css`)
 - **日志流 smoke 套件退场**，
 ativeApp 探测改成读真实运行形态
   ([9cdf904](https://github.com/Adsryen/ConfScope/commit/9cdf904) · `tests/smoke/env/nativeApp.ts`)
-- **UI.pen 设计稿与真实测量脚本入库**：docs/design/ui-real-states.md 记令牌与逐屏状态，scripts/uimeasure + 	ests/uimeasure 复现量测
+- **UI.pen 设计稿与真实测量工具入库**：附一份逐屏真实形态清单，写清配色令牌、窗口骨架，以及各页的空、加载、错误与只读状态
   ([b4ed0c6](https://github.com/Adsryen/ConfScope/commit/b4ed0c6) · `docs/design/ui-real-states.md`)
 ## [1.13.1-beta-r5] - 2026-12-12
 
