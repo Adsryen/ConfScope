@@ -53,7 +53,8 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
   （[85ad95f](https://github.com/Adsryen/ConfScope/commit/85ad95f) · `internal/mcpdiag/server.go`）。
 - 修掉 `Start` 里 goroutine 直接读可被置空的 `s.server` 导致的崩溃
   （[5300414](https://github.com/Adsryen/ConfScope/commit/5300414) · `internal/mcpdiag/server.go`）。
-- 补协议端到端用例：`initialize → tools/list → tools/call`、通知只回 202、未知工具报错
+- 把「连一次真实客户端会走的那几步」钉成了回归：握手、列工具、调工具，以及通知类消息只回执不产生结果
+  （[9624661](https://github.com/Adsryen/ConfScope/commit/9624661) · `internal/mcpdiag/server_test.go`）。
   （[9624661](https://github.com/Adsryen/ConfScope/commit/9624661) · `internal/mcpdiag/server_test.go`）。
 
 ## [1.13.1-beta-r1] - 2026-12-12
