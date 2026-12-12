@@ -10725,3 +10725,23 @@ button.diff-workflow-step-btn:hover {
 .field-hint.warn {
   color: var(--amber-h);
 }
+
+/* MCP 权限档位：两档单选 + 一句当档说明，切档必须能看出风险差别。 */
+.mcp-permission {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 10px 0;
+}
+.mcp-permission legend {
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.mcp-permission label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 18px;
+  font-size: 12px;
+}

@@ -3,12 +3,14 @@ package app
 import (
 	"strings"
 	"testing"
+
+	"confscope/internal/mcpdiag"
 )
 
 // 通道默认只监听回环；令牌可以重置，旧令牌立刻失效。
 func TestMcpDiagnosticsLifecycle(t *testing.T) {
 	a := NewApp()
-	status, err := a.StartMcpDiagnostics("127.0.0.1", 0, "")
+	status, err := a.StartMcpDiagnostics("127.0.0.1", 0, "", "readonly")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -40,7 +42,7 @@ func TestMcpDiagnosticsLifecycle(t *testing.T) {
 // 任意地址不能被接受：只有回环与 0.0.0.0 两种。
 func TestMcpDiagnosticsRejectsArbitraryBind(t *testing.T) {
 	a := NewApp()
-	if _, err := a.StartMcpDiagnostics("192.168.1.10", 0, ""); err == nil {
+	if _, err := a.StartMcpDiagnostics("192.168.1.10", 0, "", "readonly"); err == nil {
 		t.Fatal("任意地址应被拒绝")
 	}
 }
@@ -57,4 +59,55 @@ func mcpTokenValid(token string) bool {
 		}
 	}
 	return true
+}
+
+// 只读档不挂写工具；全部权限档才挂，且权限要能从状态里看出来。
+func TestMcpPermissionGatesWriteTools(t *testing.T) {
+	a := NewApp()
+	status, err := a.StartMcpDiagnostics("127.0.0.1", 0, "", "readonly")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if status.Permission != "readonly" {
+		t.Fatalf("权限档位不对: %s", status.Permission)
+	}
+	readOnlyNames := toolNames(a.diagnosticTools("readonly"))
+	for _, banned := range []string{"publish_config", "delete_config"} {
+		if contains(readOnlyNames, banned) {
+			t.Fatalf("只读档不该有 %s: %v", banned, readOnlyNames)
+		}
+	}
+	a.StopMcpDiagnostics()
+
+	full, err := a.StartMcpDiagnostics("127.0.0.1", 0, "", "full")
+	if err != nil {
+		t.Fatalf("Start full: %v", err)
+	}
+	defer a.StopMcpDiagnostics()
+	if full.Permission != "full" {
+		t.Fatalf("权限档位不对: %s", full.Permission)
+	}
+	fullNames := toolNames(a.diagnosticTools("full"))
+	for _, want := range []string{"publish_config", "delete_config"} {
+		if !contains(fullNames, want) {
+			t.Fatalf("全部权限档缺 %s: %v", want, fullNames)
+		}
+	}
+}
+
+func toolNames(tools []mcpdiag.Tool) []string {
+	out := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		out = append(out, tool.Name)
+	}
+	return out
+}
+
+func contains(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }

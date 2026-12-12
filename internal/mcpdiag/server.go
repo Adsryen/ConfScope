@@ -41,25 +41,41 @@ type CallLog struct {
 	Note     string    `json:"note"`
 }
 
+// Permission 是工具的权限档位。只读档只给 get/list；全部权限档才挂写工具。
+//
+// 为什么要有档位而不是永远只读：调试配置与服务注册时，"读"就能定位九成问题；
+// 但真实运维也会想让助手代跑一次发布。把两件事拆成两档，用户点哪档就承担哪档的风险，
+// 而不是让所有人共用「全开」这一种状态。
+type Permission string
+
+const (
+	// PermissionReadOnly 只读：不能发布、不能删除。
+	PermissionReadOnly Permission = "readonly"
+	// PermissionFull 全部权限：额外挂发布与删除，且每次写都要 confirm 串 + 生产目标二次确认。
+	PermissionFull Permission = "full"
+)
+
 // Options 启动参数。
 type Options struct {
 	// Bind 只接受 "127.0.0.1" 或 "0.0.0.0"：前者只本机可达，后者才允许跨机（用户显式选择）。
-	Bind  string
-	Port  int
-	Token string
-	Tools []Tool
+	Bind       string
+	Port       int
+	Token      string
+	Permission Permission
+	Tools      []Tool
 }
 
 // Server MCP over HTTP（stateless）。零值不可用，必须经 New。
 type Server struct {
-	mu     sync.RWMutex
-	token  string
-	bind   string
-	port   int
-	tools  map[string]Tool
-	logs   []CallLog
-	server *http.Server
-	actual string
+	mu         sync.RWMutex
+	permission Permission
+	token      string
+	bind       string
+	port       int
+	tools      map[string]Tool
+	logs       []CallLog
+	server     *http.Server
+	actual     string
 }
 
 const maxLogs = 200
@@ -84,7 +100,14 @@ func New(opts Options) (*Server, error) {
 	for _, tool := range opts.Tools {
 		tools[tool.Name] = tool
 	}
-	return &Server{token: token, bind: bind, port: opts.Port, tools: tools}, nil
+	permission := opts.Permission
+	if permission == "" {
+		permission = PermissionReadOnly
+	}
+	if permission != PermissionReadOnly && permission != PermissionFull {
+		return nil, fmt.Errorf("权限档位只支持 readonly 或 full")
+	}
+	return &Server{token: token, bind: bind, port: opts.Port, tools: tools, permission: permission}, nil
 }
 
 // GenerateToken 生成 32 字节随机数的十六进制（64 字符）。
@@ -111,6 +134,13 @@ func IsValidToken(value string) bool {
 		}
 	}
 	return true
+}
+
+// Permission 返回当前权限档位。
+func (s *Server) Permission() Permission {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.permission
 }
 
 // Token 返回当前令牌（用于界面展示与复制）。
@@ -318,6 +348,13 @@ func (s *Server) dispatch(method string, params json.RawMessage, r *http.Request
 		if !ok {
 			return nil, &rpcError{Code: -32602, Message: "没有这个工具：" + payload.Name}, "tools/call:" + payload.Name
 		}
+		// 写工具只在「全部权限」档下存在；即便如此，调用方也必须带 confirm 串（由工具自己校验）。
+		if isWriteTool(payload.Name) && s.Permission() != PermissionFull {
+			return map[string]any{
+				"isError": true,
+				"content": []map[string]any{{"type": "text", "text": "当前是只读档，写工具不可用：请先在设置里把权限切到「全部权限」。"}},
+			}, nil, "tools/call:" + payload.Name
+		}
 		value, err := tool.Call(payload.Arguments)
 		if err != nil {
 			return map[string]any{
@@ -331,6 +368,11 @@ func (s *Server) dispatch(method string, params json.RawMessage, r *http.Request
 		}, nil, "tools/call:" + payload.Name
 	}
 	return nil, &rpcError{Code: -32601, Message: "不支持的方法：" + method}, method
+}
+
+// isWriteTool 用名字前缀判定写工具；读工具一律不带 publish_/delete_ 前缀。
+func isWriteTool(name string) bool {
+	return strings.HasPrefix(name, "publish_") || strings.HasPrefix(name, "delete_")
 }
 
 func (s *Server) appendLog(r *http.Request, tool string, ok bool, d time.Duration, note string) {

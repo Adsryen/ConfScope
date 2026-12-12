@@ -509,7 +509,12 @@
     "mcpCopyConfig": "Copy client config",
     "mcpAnyWarn": "With 0.0.0.0 anyone who can reach this machine can connect; the token is the only gate — don't paste it into a chat.",
     "mcpRunning": "Running: {address}",
-    "mcpStopped": "Not running"
+    "mcpStopped": "Not running",
+    "mcpPermission": "Permission",
+    "mcpPermissionReadonly": "Read-only (recommended)",
+    "mcpPermissionFull": "Full access",
+    "mcpPermissionReadonlyHint": "Read only: namespaces, config list and content, services and instances, call log. Publish/delete never appear in tools/list.",
+    "mcpPermissionFullHint": "Adds publish_config and delete_config: every write needs a confirm string (WRITE/DELETE <dataId>), production targets also need allowProduction=true, and both keep a before snapshot plus a read-back result."
   },
   "appDataBackup": {
     "title": "App Data Backup",

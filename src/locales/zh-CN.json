@@ -509,7 +509,12 @@
     "mcpCopyConfig": "复制客户端配置",
     "mcpAnyWarn": "切到 0.0.0.0 后，能访问这台机器的人都能连到这个通道；令牌是唯一凭据，别发到群里。",
     "mcpRunning": "运行中：{address}",
-    "mcpStopped": "未启动"
+    "mcpStopped": "未启动",
+    "mcpPermission": "权限档位",
+    "mcpPermissionReadonly": "只读（推荐）",
+    "mcpPermissionFull": "全部权限",
+    "mcpPermissionReadonlyHint": "只能查：命名空间、配置列表与正文、服务与实例、调用审计。tools/list 里不会出现发布与删除。",
+    "mcpPermissionFullHint": "额外挂 publish_config 与 delete_config：每次写都要 confirm 串（WRITE/DELETE <dataId>），生产目标还要 allowProduction=true，并会留下 before 快照与回读结果。"
   },
   "appDataBackup": {
     "title": "应用数据备份",

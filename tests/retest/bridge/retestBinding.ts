@@ -2276,16 +2276,17 @@ export function createRetestInvoke(): RetestInvoke {
           running: true,
           bind: String(args[0] ?? "127.0.0.1"),
           port: Number(args[1] ?? 17890) || 17890,
+          permission: String(args[3] ?? "readonly"),
           address: "127.0.0.1:17890",
           token: "RETESTTOKEN0000000000000000000000000000000000000000000000000000",
           clientConfig: '{"mcpServers":{"confscope-diagnostics":{"transport":"http","url":"http://127.0.0.1:17890/mcp"}}}',
         };
       }
       case "StopMcpDiagnostics": {
-        return { running: false, bind: "127.0.0.1", port: 17890, address: "", token: "", clientConfig: "" };
+        return { running: false, bind: "127.0.0.1", port: 17890, permission: "readonly", address: "", token: "", clientConfig: "" };
       }
       case "GetMcpDiagnosticsStatus": {
-        return { running: false, bind: "127.0.0.1", port: 17890, address: "", token: "", clientConfig: "" };
+        return { running: false, bind: "127.0.0.1", port: 17890, permission: "readonly", address: "", token: "", clientConfig: "" };
       }
       case "ListMcpDiagnosticsLogs": {
         return [];

@@ -20,7 +20,22 @@
 L2/L3 的工具面**完全相同**，只是传输不同。L3 存在的唯一理由是「远程助手要连过来」，
 因此必须同时满足：只绑 `127.0.0.1`、每次启动生成一次性 token、token 只显示一次、关闭窗口即失效。
 
-## 3. 工具面（只读，共 6 个）
+## 3. 工具面
+
+**权限两档，切档即切工具面**（`readonly` 默认 / `full` 显式选择）：
+
+| 档位 | 工具面 |
+|---|---|
+| `readonly`（默认） | 下面「读工具」表里的 10 个；`publish_*` / `delete_*` **在 tools/list 里根本不出现** |
+| `full` | 读工具 + `publish_config` / `delete_config` |
+
+写工具的两条硬约束（与 UI 的 ApplyPlan 流程同一条底线）：
+
+1. 必须带**手敲确认串**：`WRITE <dataId>` / `DELETE <dataId>`，写错一个字都不执行；
+2. 连接 `safetyLevel=production` 时必须 `allowProduction=true`，否则直接拒绝；
+3. 每次写都先取 **before 快照**、写完 **回读比对**，结果一起返回。
+
+### 3.1 读工具（10 个）
 
 | 工具 | 输入 | 输出 | 说明 |
 |---|---|---|---|
@@ -28,11 +43,20 @@ L2/L3 的工具面**完全相同**，只是传输不同。L3 存在的唯一理�
 | `diagnose_service_registry` | `connectionId, namespace, group` | 同 `DiagnoseServiceRegistry` 结构 | 主用工具：一次拿到「试了哪些路径、各自状态码、结论」 |
 | `list_services` | `connectionId, namespace, group, pageSize≤50` | `[{name, group}]` | 只读枚举 |
 | `get_service_detail` | `connectionId, namespace, group, serviceName` | 实例列表（IP 打码为 `10.*.*.41`） | 按段脱敏 |
+| `list_namespaces` | `connectionId` | 命名空间列表 | 配置侧能力 |
+| `list_configs` | `connectionId, namespace, group, dataId?, pageSize≤200` | 配置条目（不含正文） | |
+| `get_config` | `connectionId, namespace, group, dataId, limit≤20000` | 配置正文（默认截断 8000 字符） | 验配置就靠它 |
 | `get_app_info` | 无 | `{version, platform, runtimeMode}` | 用来判断「是不是还没更新到带 MSE 修复的版本」 |
 | `tail_audit_events` | `limit≤50` | 最近的本机审计事件（已脱敏） | 回答「刚才那次操作到底打了哪个地址」 |
 
-明确**不提供**：任何写操作（发布 / 删除 / 下线 / 改权重）、任何能读配置正文的工具、
-任何能导出凭据的工具、任意 URL 抓取（防止把 MCP 变成 SSRF 跳板）。
+### 3.2 写工具（仅 `full`）
+
+| 工具 | 输入 | 说明 |
+|---|---|---|
+| `publish_config` | `connectionId, namespace, group, dataId, content, confirm, allowProduction?` | 发布一份配置 |
+| `delete_config` | `connectionId, namespace, group, dataId, confirm, allowProduction?` | 删除一份配置 |
+
+明确**不提供**：下线/改权重、导出凭据的工具、任意 URL 抓取（防止 MCP 变 SSRF 跳板）。
 
 ## 4. 权限与生命周期
 

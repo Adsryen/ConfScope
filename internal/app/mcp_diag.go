@@ -13,11 +13,12 @@ import (
 
 // McpDiagStatus 是「本机诊断通道」的对外状态（不含令牌以外的秘密）。
 type McpDiagStatus struct {
-	Running bool   `json:"running"`
-	Bind    string `json:"bind"`
-	Port    int    `json:"port"`
-	Address string `json:"address"`
-	Token   string `json:"token"`
+	Running    bool   `json:"running"`
+	Bind       string `json:"bind"`
+	Port       int    `json:"port"`
+	Address    string `json:"address"`
+	Permission string `json:"permission"`
+	Token      string `json:"token"`
 	// ClientConfig 是可直接粘进 MCP 客户端的 JSON 片段。
 	ClientConfig string `json:"clientConfig"`
 }
@@ -33,16 +34,21 @@ var mcpDiag struct {
 //
 // bind 只接受 127.0.0.1 与 0.0.0.0：前者只本机可达；后者是用户明确选择「让别的机器连」，
 // 由调用方在界面上二次确认。令牌不给就现生成一个。
-func (a *App) StartMcpDiagnostics(bind string, port int, token string) (McpDiagStatus, error) {
+func (a *App) StartMcpDiagnostics(bind string, port int, token string, permission string) (McpDiagStatus, error) {
 	if mcpDiag.server != nil {
 		mcpDiag.server.Stop()
 		mcpDiag.server = nil
 	}
+	level := mcpdiag.Permission(permission)
+	if level != mcpdiag.PermissionFull {
+		level = mcpdiag.PermissionReadOnly
+	}
 	server, err := mcpdiag.New(mcpdiag.Options{
-		Bind:  bind,
-		Port:  port,
-		Token: token,
-		Tools: a.diagnosticTools(),
+		Bind:       bind,
+		Port:       port,
+		Token:      token,
+		Permission: level,
+		Tools:      a.diagnosticTools(level),
 	})
 	if err != nil {
 		return McpDiagStatus{}, err
@@ -108,11 +114,12 @@ func mcpDiagStatus() McpDiagStatus {
 		host = "127.0.0.1"
 	}
 	return McpDiagStatus{
-		Running: true,
-		Bind:    bind,
-		Port:    mcpDiag.port,
-		Address: addr,
-		Token:   token,
+		Running:    true,
+		Permission: string(mcpDiag.server.Permission()),
+		Bind:       bind,
+		Port:       mcpDiag.port,
+		Address:    addr,
+		Token:      token,
 		ClientConfig: fmt.Sprintf(`{
   "mcpServers": {
     "confscope-diagnostics": {
@@ -132,7 +139,7 @@ func parseInt(value string) (int, error) {
 }
 
 // diagnosticTools 是六个只读工具。刻意不提供任何写操作、读配置正文、任意 URL 抓取。
-func (a *App) diagnosticTools() []mcpdiag.Tool {
+func (a *App) diagnosticTools(level mcpdiag.Permission) []mcpdiag.Tool {
 	obj := func(props map[string]any, required ...string) map[string]any {
 		schema := map[string]any{"type": "object", "properties": props}
 		if len(required) > 0 {
@@ -142,7 +149,7 @@ func (a *App) diagnosticTools() []mcpdiag.Tool {
 	}
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 
-	return []mcpdiag.Tool{
+	tools := []mcpdiag.Tool{
 		{
 			Name:        "get_app_info",
 			Description: "返回 ConfScope 的版本与运行形态，用来判断是否已更新到带修复的版本。",
@@ -232,6 +239,143 @@ func (a *App) diagnosticTools() []mcpdiag.Tool {
 			},
 		},
 		{
+			Name:        "list_namespaces",
+			Description: "只读列出某连接的命名空间（配置侧的能力）。",
+			InputSchema: obj(map[string]any{"connectionId": str("连接 ID")}, "connectionId"),
+			Call: func(args map[string]any) (any, error) {
+				profile, err := a.profileForDiagnostics(stringArg(args, "connectionId"))
+				if err != nil {
+					return nil, err
+				}
+				items, err := a.ConfigCenterListNamespaces(profile)
+				if err != nil {
+					return nil, err
+				}
+				return items, nil
+			},
+		},
+		{
+			Name:        "list_configs",
+			Description: "只读列出某命名空间下的配置项（dataId / group / 更新时间），不含正文。",
+			InputSchema: obj(map[string]any{
+				"connectionId": str("连接 ID"),
+				"namespace":    str("命名空间"),
+				"group":        str("分组"),
+				"dataId":       str("按 dataId 过滤，可空"),
+				"pageSize":     map[string]any{"type": "number", "description": "最多 200"},
+			}, "connectionId"),
+			Call: func(args map[string]any) (any, error) {
+				profile, err := a.profileForDiagnostics(stringArg(args, "connectionId"))
+				if err != nil {
+					return nil, err
+				}
+				size := 50
+				if raw, ok := args["pageSize"].(float64); ok && raw > 0 {
+					size = int(raw)
+				}
+				if size > 200 {
+					size = 200
+				}
+				page, err := a.ConfigCenterListConfigs(profile, provider.ListConfigsRequest{
+					Namespace: stringArg(args, "namespace"),
+					Group:     stringArg(args, "group"),
+					DataID:    stringArg(args, "dataId"),
+					PageNo:    1,
+					PageSize:  int64(size),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return page, nil
+			},
+		},
+		{
+			Name:        "get_config",
+			Description: "只读读取一份配置的正文（默认截断到 8000 字符）。写操作的 before 快照也用这个。",
+			InputSchema: obj(map[string]any{
+				"connectionId": str("连接 ID"),
+				"namespace":    str("命名空间"),
+				"group":        str("分组"),
+				"dataId":       str("配置 dataId"),
+				"limit":        map[string]any{"type": "number", "description": "最多 20000 字符"},
+			}, "connectionId", "dataId"),
+			Call: func(args map[string]any) (any, error) {
+				profile, err := a.profileForDiagnostics(stringArg(args, "connectionId"))
+				if err != nil {
+					return nil, err
+				}
+				limit := 8000
+				if raw, ok := args["limit"].(float64); ok && raw > 0 {
+					limit = int(raw)
+				}
+				if limit > 20000 {
+					limit = 20000
+				}
+				doc, err := a.ConfigCenterGetConfig(profile, provider.ConfigRef{
+					Provider:     profile.Provider,
+					ConnectionID: profile.ID,
+					Namespace:    stringArg(args, "namespace"),
+					Group:        stringArg(args, "group"),
+					DataID:       stringArg(args, "dataId"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				content := doc.Content
+				truncated := false
+				if len(content) > limit {
+					content = content[:limit]
+					truncated = true
+				}
+				return map[string]any{
+					"dataId":    doc.Ref.DataID,
+					"group":     doc.Ref.Group,
+					"namespace": doc.Ref.Namespace,
+					"content":   content,
+					"truncated": truncated,
+					"charCount": len(doc.Content),
+					"version":   doc.Version,
+				}, nil
+			},
+		},
+		{
+			Name:        "publish_config",
+			Description: "【全部权限】发布一份配置。必须带 confirm=\"WRITE <dataId>\"；生产目标还要 allowProduction=true。返回 before 快照与写后回读结果。",
+			InputSchema: obj(map[string]any{
+				"connectionId":    str("连接 ID"),
+				"namespace":       str("命名空间"),
+				"group":           str("分组"),
+				"dataId":          str("配置 dataId"),
+				"content":         str("新的配置正文"),
+				"confirm":         str("写成 WRITE <dataId> 才执行"),
+				"allowProduction": map[string]any{"type": "boolean", "description": "目标是生产环境时必须显式 true"},
+			}, "connectionId", "dataId", "content", "confirm"),
+			Call: func(args map[string]any) (any, error) {
+				if level != mcpdiag.PermissionFull {
+					return nil, fmt.Errorf("当前是只读档，写工具不可用")
+				}
+				return a.mcpPublishConfig(args)
+			},
+		},
+		{
+			Name:        "delete_config",
+			Description: "【全部权限】删除一份配置。必须带 confirm=\"DELETE <dataId>\"；生产目标还要 allowProduction=true。",
+			InputSchema: obj(map[string]any{
+				"connectionId":    str("连接 ID"),
+				"namespace":       str("命名空间"),
+				"group":           str("分组"),
+				"dataId":          str("配置 dataId"),
+				"confirm":         str("写成 DELETE <dataId> 才执行"),
+				"allowProduction": map[string]any{"type": "boolean", "description": "目标是生产环境时必须显式 true"},
+			}, "connectionId", "dataId", "confirm"),
+			Call: func(args map[string]any) (any, error) {
+				if level != mcpdiag.PermissionFull {
+					return nil, fmt.Errorf("当前是只读档，写工具不可用")
+				}
+				return a.mcpDeleteConfig(args)
+			},
+		},
+		{
 			Name:        "tail_call_log",
 			Description: "返回本通道最近的调用审计（谁在什么时候调了什么）。",
 			InputSchema: obj(nil),
@@ -240,6 +384,18 @@ func (a *App) diagnosticTools() []mcpdiag.Tool {
 			},
 		},
 	}
+	if level == mcpdiag.PermissionFull {
+		return tools
+	}
+	// 只读档：把写工具整条摘掉，tools/list 里也不出现——权限不是"调用时拒绝"，而是根本不存在。
+	kept := make([]mcpdiag.Tool, 0, len(tools))
+	for _, tool := range tools {
+		if strings.HasPrefix(tool.Name, "publish_") || strings.HasPrefix(tool.Name, "delete_") {
+			continue
+		}
+		kept = append(kept, tool)
+	}
+	return kept
 }
 
 func stringArg(args map[string]any, key string) string {
@@ -383,4 +539,105 @@ func metadataKeys(metadata map[string]string) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+// confirmFor 校验「手敲串」：写工具都必须带一串把动作与对象连起来的确认词。
+func confirmFor(value, verb, dataID string) error {
+	want := verb + " " + dataID
+	if strings.TrimSpace(value) != want {
+		return fmt.Errorf("确认串不对：应写成 %q", want)
+	}
+	return nil
+}
+
+// isProductionProfile 用连接上显式声明的安全级别判断，不猜环境名。
+func isProductionProfile(profile provider.ConnectionProfile) bool {
+	return strings.EqualFold(profile.SafetyLevel, "production")
+}
+
+// mcpPublishConfig 是「全部权限」档下的发布：先取 before 快照，再写，再回读比对。
+//
+// 为什么不照搬 ApplyPlan 的整套流程：MCP 是给运维临时动手用的，没有 UI 的 dry-run 会话。
+// 但底线必须一样——before 快照、生产目标二次确认、写后回读、调用审计，一个都不省。
+func (a *App) mcpPublishConfig(args map[string]any) (any, error) {
+	profile, err := a.profileForDiagnostics(stringArg(args, "connectionId"))
+	if err != nil {
+		return nil, err
+	}
+	dataID := stringArg(args, "dataId")
+	if err := confirmFor(stringArg(args, "confirm"), "WRITE", dataID); err != nil {
+		return nil, err
+	}
+	allowProduction, _ := args["allowProduction"].(bool)
+	if isProductionProfile(profile) && !allowProduction {
+		return nil, fmt.Errorf("目标是生产环境（safetyLevel=production）：需要 allowProduction=true 才允许写入")
+	}
+	ref := provider.ConfigRef{
+		Provider:     profile.Provider,
+		ConnectionID: profile.ID,
+		Namespace:    stringArg(args, "namespace"),
+		Group:        stringArg(args, "group"),
+		DataID:       dataID,
+	}
+	before, beforeErr := a.ConfigCenterGetConfig(profile, ref)
+	if err := a.ConfigCenterPublishConfigFromApplyPlan(profile, provider.PublishConfigRequest{
+		Ref:     ref,
+		Content: stringArg(args, "content"),
+		Format:  "",
+	}); err != nil {
+		return nil, err
+	}
+	after, afterErr := a.ConfigCenterGetConfig(profile, ref)
+	result := map[string]any{
+		"dataId": dataID,
+		"before": map[string]any{"found": beforeErr == nil, "version": before.Version},
+		"after":  map[string]any{"readable": afterErr == nil, "version": after.Version},
+	}
+	if beforeErr == nil {
+		result["beforeContentPreview"] = preview(before.Content, 400)
+	}
+	if afterErr == nil {
+		result["afterMatches"] = after.Content == stringArg(args, "content")
+		result["afterContentPreview"] = preview(after.Content, 400)
+	}
+	return result, nil
+}
+
+// mcpDeleteConfig 同上，只是动词换成 DELETE。
+func (a *App) mcpDeleteConfig(args map[string]any) (any, error) {
+	profile, err := a.profileForDiagnostics(stringArg(args, "connectionId"))
+	if err != nil {
+		return nil, err
+	}
+	dataID := stringArg(args, "dataId")
+	if err := confirmFor(stringArg(args, "confirm"), "DELETE", dataID); err != nil {
+		return nil, err
+	}
+	allowProduction, _ := args["allowProduction"].(bool)
+	if isProductionProfile(profile) && !allowProduction {
+		return nil, fmt.Errorf("目标是生产环境（safetyLevel=production）：需要 allowProduction=true 才允许删除")
+	}
+	ref := provider.ConfigRef{
+		Provider:     profile.Provider,
+		ConnectionID: profile.ID,
+		Namespace:    stringArg(args, "namespace"),
+		Group:        stringArg(args, "group"),
+		DataID:       dataID,
+	}
+	before, beforeErr := a.ConfigCenterGetConfig(profile, ref)
+	if err := a.ConfigCenterDeleteConfigFromApplyPlan(profile, ref); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"dataId":  dataID,
+		"deleted": true,
+		"before":  map[string]any{"found": beforeErr == nil, "version": before.Version},
+	}, nil
+}
+
+func preview(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return text[:limit] + "…"
 }

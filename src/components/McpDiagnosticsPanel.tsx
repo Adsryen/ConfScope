@@ -5,6 +5,7 @@ import { PORT_MAX, PORT_MIN } from "../lib/ports";
 import { errorText } from "../lib/errorText";
 import { reportError } from "../lib/errorCenter";
 import {
+  type McpPermission,
   getMcpDiagnosticsStatus,
   resetMcpDiagnosticsToken,
   startMcpDiagnostics,
@@ -24,6 +25,7 @@ export function McpDiagnosticsPanel() {
   const [status, setStatus] = useState<McpDiagnosticsStatus | null>(null);
   const [bind, setBind] = useState<McpBind>("127.0.0.1");
   const [port, setPort] = useState(17890);
+  const [permission, setPermission] = useState<McpPermission>("readonly");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -74,6 +76,35 @@ export function McpDiagnosticsPanel() {
         </label>
       </div>
 
+      <fieldset className="mcp-permission">
+        <legend>{t("settings.mcpPermission")}</legend>
+        <label>
+          <input
+            type="radio"
+            name="mcp-permission"
+            value="readonly"
+            checked={permission === "readonly"}
+            disabled={status?.running || busy}
+            onChange={() => setPermission("readonly")}
+          />
+          <span>{t("settings.mcpPermissionReadonly")}</span>
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="mcp-permission"
+            value="full"
+            checked={permission === "full"}
+            disabled={status?.running || busy}
+            onChange={() => setPermission("full")}
+          />
+          <span>{t("settings.mcpPermissionFull")}</span>
+        </label>
+        <p className="field-hint">
+          {permission === "full" ? t("settings.mcpPermissionFullHint") : t("settings.mcpPermissionReadonlyHint")}
+        </p>
+      </fieldset>
+
       {bind === "0.0.0.0" && <p className="field-hint warn">{t("settings.mcpAnyWarn")}</p>}
 
       <div className="mcp-actions">
@@ -85,7 +116,7 @@ export function McpDiagnosticsPanel() {
           <button
             className="btn btn-primary btn-sm"
             disabled={busy}
-            onClick={() => void run(() => startMcpDiagnostics(bind, port))}
+            onClick={() => void run(() => startMcpDiagnostics(bind, port, permission))}
           >
             {t("settings.mcpStart")}
           </button>

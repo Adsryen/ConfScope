@@ -76,11 +76,12 @@ type GoApp = {
   ConfigCenterGetHistoryDetail(profile: any, ref: any, id: string): Promise<any>;
   ConfigCenterTestConnection(profile: any): Promise<void>;
   ConfigCenterServiceCapability(profile: any): Promise<boolean>;
-  StartMcpDiagnostics(bind: string, port: number, token: string): Promise<{
+  StartMcpDiagnostics(bind: string, port: number, token: string, permission: string): Promise<{
     running: boolean;
     bind: string;
     port: number;
     address: string;
+    permission: string;
     token: string;
     clientConfig: string;
   }>;
@@ -89,6 +90,7 @@ type GoApp = {
     bind: string;
     port: number;
     address: string;
+    permission: string;
     token: string;
     clientConfig: string;
   }>;
@@ -97,6 +99,7 @@ type GoApp = {
     bind: string;
     port: number;
     address: string;
+    permission: string;
     token: string;
     clientConfig: string;
   }>;
@@ -105,6 +108,7 @@ type GoApp = {
     bind: string;
     port: number;
     address: string;
+    permission: string;
     token: string;
     clientConfig: string;
   }>;
@@ -625,8 +629,8 @@ export const ConfigCenterGetHistoryDetail = (profile: any, ref: any, id: string)
 export const ConfigCenterTestConnection = (profile: any) => call("ConfigCenterTestConnection", profile);
 
 // 服务发现（只读）：能力探测 + 服务列表 + 服务详情（实例与保护阈值合并一次返回）。
-export const StartMcpDiagnostics = (bind: string, port: number, token: string) =>
-  call("StartMcpDiagnostics", bind, port, token);
+export const StartMcpDiagnostics = (bind: string, port: number, token: string, permission: string) =>
+  call("StartMcpDiagnostics", bind, port, token, permission);
 export const StopMcpDiagnostics = () => call("StopMcpDiagnostics");
 export const ResetMcpDiagnosticsToken = () => call("ResetMcpDiagnosticsToken");
 export const GetMcpDiagnosticsStatus = () => call("GetMcpDiagnosticsStatus");

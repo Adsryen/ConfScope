@@ -14,11 +14,19 @@ import {
 
 export type McpBind = "127.0.0.1" | "0.0.0.0";
 
+/**
+ * 权限档位：
+ *  - readonly：只有查（列连接/配置/服务、读正文、看审计），写工具在 tools/list 里根本不出现；
+ *  - full：额外挂 publish_config / delete_config，但每次写都要 confirm 串，生产目标还要 allowProduction。
+ */
+export type McpPermission = "readonly" | "full";
+
 export interface McpDiagnosticsStatus {
   running: boolean;
   bind: string;
   port: number;
   address: string;
+  permission: string;
   token: string;
   clientConfig: string;
 }
@@ -32,8 +40,13 @@ export interface McpCallLog {
   note: string;
 }
 
-export function startMcpDiagnostics(bind: McpBind, port: number, token = ""): Promise<McpDiagnosticsStatus> {
-  return StartMcpDiagnostics(bind, port, token);
+export function startMcpDiagnostics(
+  bind: McpBind,
+  port: number,
+  permission: McpPermission,
+  token = ""
+): Promise<McpDiagnosticsStatus> {
+  return StartMcpDiagnostics(bind, port, token, permission);
 }
 
 export function stopMcpDiagnostics(): Promise<McpDiagnosticsStatus> {
