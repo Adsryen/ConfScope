@@ -1621,7 +1621,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
                               askOrRemove(c.id);
                             }}
                           >
-                            {t("connection.deleteConfirm")}
+                            {t("connection.deleteConfirm", { name: sourceLabel(c, t) })}
                           </button>
                         ) : (
                           <button

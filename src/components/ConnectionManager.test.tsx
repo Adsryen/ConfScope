@@ -548,9 +548,9 @@ describe("ConnectionManager", () => {
     const item = within(connectionList()).getByText("云上内网").closest(".conn-item")!;
     fireEvent.click(within(item as HTMLElement).getByTitle("删除"));
 
-    expect(within(item as HTMLElement).getByRole("button", { name: "确定要删除连接「{name}」吗？" })).toBeInTheDocument();
+    expect(within(item as HTMLElement).getByRole("button", { name: "确定要删除连接「云上内网」吗？" })).toBeInTheDocument();
 
-    fireEvent.click(within(item as HTMLElement).getByRole("button", { name: "确定要删除连接「{name}」吗？" }));
+    fireEvent.click(within(item as HTMLElement).getByRole("button", { name: "确定要删除连接「云上内网」吗？" }));
 
     expect(screen.queryByText("dev")).not.toBeInTheDocument();
   });

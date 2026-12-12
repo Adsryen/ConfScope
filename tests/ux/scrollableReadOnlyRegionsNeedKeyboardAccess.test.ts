@@ -160,6 +160,9 @@ const LEGACY_NON_PRE_CLASSES = new Set([
   "log-detail-expanded",
   "log-viewer",
   "message-list",
+  // MCP 服务页的连接白名单：每一行都是 <label> 包着 checkbox，Tab 逐个跳过去时
+  // 浏览器会把行滚进视口，容器本身不需要再挂 tabIndex。
+  "mcp-conn-scroll",
   "modal",
   "modal-body",
   "sel-menu",
@@ -234,6 +237,7 @@ const FOCUS_RING_CLASSES = [
   "diff-body",
   "udiff",
   "diff-workflow-card",
+  "mcp-config",
 ];
 
 /** 该类的 :focus-visible 里有没有真的画 outline（值为 none 等于没画）。 */
