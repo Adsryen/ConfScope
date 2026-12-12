@@ -56,6 +56,8 @@ export type UpdateHandoff = "installer" | "reveal" | "command" | "image" | "page
 
 export interface UpdateCheckResult {
   currentVersion: string;
+  /** 选择说明：例如"预发布通道不可用"——否则用户只看到「已是最新」，不知道为什么。 */
+  selectionNote?: string;
   latestVersion: string;
   hasUpdate: boolean;
   sourceName: string;

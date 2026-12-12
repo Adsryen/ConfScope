@@ -152,6 +152,59 @@ type ProgressCallback func(DownloadProgress)
 // prereleaseAPIURL 是「列出全部 Release」的接口地址；测试里可以替换成假服务。
 var prereleaseAPIURL = "https://api.github.com/repos/Adsryen/ConfScope/releases?per_page=30"
 
+// prereleaseAtomURL 是 Release 的 atom 订阅：**不需要令牌、不计入 API 限额**。
+// 实测未认证 API 每小时只有 60 次，被别的工具打满之后「检查预览版」永远失败，
+// 而用户看到的是「已是最新」——所以默认先读 atom，再退回 API。
+var prereleaseAtomURL = "https://github.com/Adsryen/ConfScope/releases.atom"
+
+// prereleaseAssetURL 按 tag 拼出 update.json 的下载地址（与 CI 的资产名一致）。
+func prereleaseAssetURL(tag string) string {
+	return fmt.Sprintf("https://github.com/Adsryen/ConfScope/releases/download/%s/update.json", tag)
+}
+
+// latestPrereleaseTagFromAtom 从 atom 条目里挑版本号最高的 tag。
+func latestPrereleaseTagFromAtom(body string) string {
+	pattern := regexp.MustCompile(`<title>([^<]+)</title>`)
+	bestTag := ""
+	for _, match := range pattern.FindAllStringSubmatch(body, -1) {
+		tag := strings.TrimSpace(match[1])
+		if !strings.HasPrefix(tag, "v") {
+			continue
+		}
+		version := strings.TrimPrefix(tag, "v")
+		if bestTag == "" || CompareVersions(version, strings.TrimPrefix(bestTag, "v")) > 0 {
+			bestTag = tag
+		}
+	}
+	return bestTag
+}
+
+// prereleaseManifestViaAtom 用 atom 订阅找预发布通道的 update.json 地址。
+func prereleaseManifestViaAtom(ctx context.Context, client *http.Client) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, prereleaseAtomURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "ConfScope")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("读取 Release 订阅失败：HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return "", err
+	}
+	tag := latestPrereleaseTagFromAtom(string(body))
+	if tag == "" {
+		return "", fmt.Errorf("订阅里没有可用的版本标签")
+	}
+	return prereleaseAssetURL(tag), nil
+}
+
 // prereleaseManifestURL 找出预发布通道里版本号最高的那条 Release，返回它的 update.json 地址。
 //
 // 为什么要走 API：releases/latest 按 GitHub 的定义**永远**跳过 prerelease，
@@ -163,6 +216,7 @@ func prereleaseManifestURL(ctx context.Context, client *http.Client) (string, er
 		return "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "ConfScope")
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -234,10 +288,19 @@ func Check(ctx context.Context, req Request) Result {
 	// 「包含预览版」打开时，先问一次预发布通道；拿到地址就排在稳定源前面，
 	// 拿不到则照旧用稳定源（失败不阻断，记在 Result 的 SelectionNote 里）。
 	if req.IncludePrerelease {
-		if url, err := prereleaseManifestURL(ctx, client); err == nil {
+		url, atomErr := prereleaseManifestViaAtom(ctx, client)
+		if atomErr != nil {
+			// atom 不行再试 API；两条都失败才记下原因。
+			if apiURL, apiErr := prereleaseManifestURL(ctx, client); apiErr == nil {
+				url, atomErr = apiURL, nil
+			} else {
+				atomErr = fmt.Errorf("%v；%v", atomErr, apiErr)
+			}
+		}
+		if atomErr == nil {
 			sources = append([]Source{{Name: "预发布通道", URL: url}}, sources...)
 		} else {
-			result.SelectionNote = "预发布通道不可用：" + err.Error()
+			result.SelectionNote = "预发布通道不可用：" + atomErr.Error()
 		}
 	}
 
@@ -562,8 +625,11 @@ func semverCandidate(raw string) string {
 }
 
 func comparePrerelease(a string, b string) int {
-	as := strings.Split(a, ".")
-	bs := strings.Split(b, ".")
+	// 预发布标识按 semver 的规则比：先按 . 拆，再按 - 拆，纯数字段按数值比。
+	// 原来的实现只按 . 拆，于是 `beta-r10` 与 `beta-r9` 会走字典序（r10 < r9），
+	// 轮转到两位数时「检查更新」就会认为新版本更旧。
+	as := splitIdentifiers(a)
+	bs := splitIdentifiers(b)
 	for i := 0; i < len(as) || i < len(bs); i++ {
 		if i >= len(as) {
 			return -1
@@ -582,12 +648,61 @@ func comparePrerelease(a string, b string) int {
 			}
 			continue
 		}
-		if as[i] > bs[i] {
+		// 数字段永远比非数字段「小」（semver：numeric identifiers 先行）。
+		if aErr == nil {
+			return -1
+		}
+		if bErr == nil {
 			return 1
 		}
-		if as[i] < bs[i] {
-			return -1
+		if cmp := compareIdentifier(as[i], bs[i]); cmp != 0 {
+			return cmp
 		}
 	}
 	return 0
+}
+
+// compareIdentifier 比两个非纯数字的标识：`r10` 与 `r9` 要按尾巴上的数字比，
+// 不能直接字典序（那样 r10 会排在 r9 前面，"检查更新"就会把新版本当旧版本）。
+func compareIdentifier(a string, b string) int {
+	ap, an := splitAlphaNumeric(a)
+	bp, bn := splitAlphaNumeric(b)
+	if ap != bp {
+		if ap > bp {
+			return 1
+		}
+		return -1
+	}
+	if an != bn {
+		if an > bn {
+			return 1
+		}
+		return -1
+	}
+	return 0
+}
+
+// splitAlphaNumeric 把 `r10` 拆成 ("r", 10)；没有数字尾巴时返回 (原文, -1)。
+func splitAlphaNumeric(value string) (string, int) {
+	index := len(value)
+	for i := 0; i < len(value); i++ {
+		if value[i] >= '0' && value[i] <= '9' {
+			index = i
+			break
+		}
+	}
+	if index == len(value) {
+		return value, -1
+	}
+	number, err := strconv.Atoi(value[index:])
+	if err != nil {
+		return value, -1
+	}
+	return value[:index], number
+}
+
+// splitIdentifiers 把预发布串拆成可比较的段：`beta-r10` → [beta r10]。
+func splitIdentifiers(value string) []string {
+	fields := strings.FieldsFunc(value, func(r rune) bool { return r == '.' || r == '-' || r == '_' })
+	return fields
 }

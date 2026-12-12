@@ -43,6 +43,15 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 - **新增只读工具 `get_storage_info`**：返回数据根、主数据文件是否存在、连接条数、白名单是否生效，
   远端排查「看不到连接」时一眼定位
   （[b6b8b52](https://github.com/Adsryen/ConfScope/commit/b6b8b52) · `internal/app/mcp_diag.go`）。
+### Fixed
+- **勾了「包含预览版」却查不到新预览**：读 Release 列表走的是 GitHub API，未认证每小时只有
+  60 次，被别的工具打满之后预发布通道静默失败、界面只显示「已是最新」。现在先读不需要令牌
+  的 Release 订阅（atom），失败才退回 API，并把失败原因显示在界面上
+  （[6dbe622](https://github.com/Adsryen/ConfScope/commit/6dbe622) · `internal/updatecheck/checker.go`）。
+- **轮转版本比大小错**：`beta-r10` 会被判成比 `beta-r9` 旧（按字典序比），轮转到两位数后
+  就再也升不上去；现在按 semver 比数字尾巴
+  （[6dbe622](https://github.com/Adsryen/ConfScope/commit/6dbe622) · `internal/updatecheck/checker.go`）。
+
 ### 工程
 - 诊断通道读取连接改为走应用自己的运行形态，安装版与便携版不会读到不同目录
   （[afe7be5](https://github.com/Adsryen/ConfScope/commit/afe7be5) · `internal/app/app_data_root.go`）。

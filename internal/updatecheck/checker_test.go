@@ -350,6 +350,10 @@ func TestPrereleaseFailureFallsBackToStable(t *testing.T) {
 	oldAPI := prereleaseAPIURL
 	prereleaseAPIURL = api.URL
 	defer func() { prereleaseAPIURL = oldAPI }()
+	// atom 也要指到同一个会失败的服务：否则它会去打真网络，测试就不稳定了。
+	oldAtom := prereleaseAtomURL
+	prereleaseAtomURL = api.URL
+	defer func() { prereleaseAtomURL = oldAtom }()
 
 	manifest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"version":"1.13.0","notes":"x","publishedAt":"2026-12-11T00:00:00Z","platforms":{"linux-amd64":{"downloadUrl":"https://example.com/a.deb","sha256":"aa","fileName":"a.deb"}}}`))
@@ -367,5 +371,46 @@ func TestPrereleaseFailureFallsBackToStable(t *testing.T) {
 	}
 	if !strings.Contains(result.SelectionNote, "预发布通道不可用") {
 		t.Fatalf("说明里要写清回落原因: %q", result.SelectionNote)
+	}
+}
+
+// atom 订阅里取版本号最高的 tag：不依赖 GitHub API 限额。
+func TestLatestPrereleaseTagFromAtom(t *testing.T) {
+	body := `<feed>
+	<entry><title>v1.13.1-beta-r2</title></entry>
+	<entry><title>v1.13.1-beta-r10</title></entry>
+	<entry><title>v1.12.0</title></entry>
+	</feed>`
+	if got := latestPrereleaseTagFromAtom(body); got != "v1.13.1-beta-r10" {
+		t.Fatalf("应挑 r10（不是字典序最大的 r2）: %s", got)
+	}
+}
+
+// 未认证 API 会被打满（实测 60 次/小时）；atom 失败时不能把整次检查搞挂。
+func TestPrereleaseDiscoveryFallsBackWhenAtomFails(t *testing.T) {
+	atom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer atom.Close()
+	oldAtom := prereleaseAtomURL
+	prereleaseAtomURL = atom.URL
+	defer func() { prereleaseAtomURL = oldAtom }()
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"tag_name":"v1.13.1-beta-r9","assets":[{"name":"update.json","browser_download_url":"https://example.com/u.json"}]}]`))
+	}))
+	defer api.Close()
+	oldAPI := prereleaseAPIURL
+	prereleaseAPIURL = api.URL
+	defer func() { prereleaseAPIURL = oldAPI }()
+
+	url, err := prereleaseManifestViaAtom(context.Background(), atom.Client())
+	if err == nil {
+		t.Fatal("atom 失败应报错")
+	}
+	_ = url
+	apiURL, apiErr := prereleaseManifestURL(context.Background(), api.Client())
+	if apiErr != nil || !strings.Contains(apiURL, "u.json") {
+		t.Fatalf("API 兜底应可用: %v %s", apiErr, apiURL)
 	}
 }
