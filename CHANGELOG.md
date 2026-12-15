@@ -22,6 +22,28 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-15
+
+### Added
+- **服务列表每行显示健康实例数与实例总数**：Nacos catalog、Nacos 3 分页与 MSE OpenAPI 的计数随列表一起带回，如 6/6
+  ([736985d](https://github.com/Adsryen/ConfScope/commit/736985d) · `internal/provider/types.go`)
+- **服务行悬停提示「6/6 健康」**：接口没给计数时不显示，不会编出 0/0
+  ([736985d](https://github.com/Adsryen/ConfScope/commit/736985d) · `src/components/ServiceRegistryPane.tsx`)
+
+### Fixed
+- **变更计划生成失败「cs.applyPlans exceeded the quota」**：全量计划快照改存主数据文档，不受浏览器 5MB 配额限制
+  ([2140beb](https://github.com/Adsryen/ConfScope/commit/2140beb) · `src/store/applyPlans.ts`)
+- **localStorage 只保留体积预算内的最近镜像**（约 4MB），写缓存时不再撞配额；全量计划仍保留最近 100 份
+  ([2140beb](https://github.com/Adsryen/ConfScope/commit/2140beb) · `src/store/applyPlans.ts`)
+- **启动回写不再冲掉旧计划**：缓存比文件新时先并入文件里的全量计划再回写；恢复备份也不整包写进 localStorage
+  ([2140beb](https://github.com/Adsryen/ConfScope/commit/2140beb) · `src/lib/appDataDoc.ts`)
+- **Nacos 服务计数解析**：catalog 与 Nacos 3 的 pageItems 读取 healthyInstanceCount / ipCount，MSE 一路映射到列表
+  ([736985d](https://github.com/Adsryen/ConfScope/commit/736985d) · `internal/nacos/service.go`)
+
+### 工程
+- **设计稿补 MCP 服务两帧**：按 1.13.1 实机截图画「运行中 · 只读」与「客户端接入」，并更新逐屏形态清单
+  ([812584f](https://github.com/Adsryen/ConfScope/commit/812584f) · `docs/design/ui-real-states.md`)
+
 ## [1.13.1] - 2026-12-12
 
 ### Added
