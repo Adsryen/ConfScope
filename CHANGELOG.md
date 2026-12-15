@@ -25,8 +25,8 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 ## [1.13.2] - 2026-12-15
 
 ### Added
-- **服务列表每行显示健康实例数与实例总数**：Nacos catalog、Nacos 3 分页与 MSE OpenAPI 的计数随列表一起带回，如 6/6
-  ([736985d](https://github.com/Adsryen/ConfScope/commit/736985d) · `internal/provider/types.go`)
+- **服务列表每行显示健康实例数与实例总数**（issue #6：优化支持显示命名空间下的服务注册情况与列表）：Nacos catalog、Nacos 3 分页与 MSE OpenAPI 的计数随列表一起带回，如 6/6
+  ([#6](https://github.com/Adsryen/ConfScope/issues/6) · [736985d](https://github.com/Adsryen/ConfScope/commit/736985d) · `internal/provider/types.go`)
 - **服务行悬停提示「6/6 健康」**：接口没给计数时不显示，不会编出 0/0
   ([736985d](https://github.com/Adsryen/ConfScope/commit/736985d) · `src/components/ServiceRegistryPane.tsx`)
 
