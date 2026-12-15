@@ -81,6 +81,32 @@ func i(obj map[string]any, key string) int64 {
 	}
 }
 
+// intPtr 读取一个可选整数字段：字段缺失或解析失败时返回 nil。
+// 计数类字段用指针表达「接口没给」与「真的是 0」的差别，界面据此决定显不显示摘要。
+func intPtr(obj map[string]any, keys ...string) *int {
+	for _, key := range keys {
+		raw, ok := obj[key]
+		if !ok || raw == nil {
+			continue
+		}
+		switch x := raw.(type) {
+		case float64:
+			v := int(x)
+			return &v
+		case json.Number:
+			if n, err := x.Int64(); err == nil {
+				v := int(n)
+				return &v
+			}
+		case string:
+			if n, err := strconv.Atoi(strings.TrimSpace(x)); err == nil {
+				return &n
+			}
+		}
+	}
+	return nil
+}
+
 // boolValue 读取对象中的布尔字段，缺失或类型不匹配时返回 false。
 func boolValue(obj map[string]any, key string) bool {
 	if obj == nil {

@@ -409,8 +409,8 @@ func TestListServicesIncludesCustomGroups(t *testing.T) {
 	server := newServiceTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/ns/catalog/services" {
 			_, _ = w.Write([]byte(`{"count":2,"serviceList":[
-				{"name":"order-service","groupName":"DEFAULT_GROUP"},
-				{"name":"billing-service","groupName":"CUSTOM_GROUP"}]}`))
+				{"name":"order-service","groupName":"DEFAULT_GROUP","ipCount":3,"healthyInstanceCount":2},
+				{"name":"billing-service","groupName":"CUSTOM_GROUP","ipCount":1,"healthyInstanceCount":0}]}`))
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -430,6 +430,14 @@ func TestListServicesIncludesCustomGroups(t *testing.T) {
 	}
 	if groups["billing-service"] != "CUSTOM_GROUP" {
 		t.Fatalf("自定义分组没解析出来: %+v", page.Entries)
+	}
+	// 服务列表行右侧的「健康/总数」来自 catalog 的 healthyInstanceCount / ipCount
+	if page.Entries[0].HealthyCount == nil || *page.Entries[0].HealthyCount != 2 ||
+		page.Entries[0].InstanceCount == nil || *page.Entries[0].InstanceCount != 3 {
+		t.Fatalf("实例摘要没解析出来: %+v", page.Entries[0])
+	}
+	if page.Entries[1].HealthyCount == nil || *page.Entries[1].HealthyCount != 0 {
+		t.Fatalf("0 也是一个有效计数: %+v", page.Entries[1])
 	}
 }
 
@@ -484,6 +492,11 @@ func TestListServicesParsesV3PageItems(t *testing.T) {
 	}
 	if page.Entries[1].Group != "CUSTOM_GROUP" {
 		t.Fatalf("分组没解出来: %+v", page.Entries)
+	}
+	// Nacos 3 的 pageItems 也带 healthyInstanceCount / ipCount：列表行要显示「健康/总数」
+	if page.Entries[1].HealthyCount == nil || *page.Entries[1].HealthyCount != 1 ||
+		page.Entries[1].InstanceCount == nil || *page.Entries[1].InstanceCount != 2 {
+		t.Fatalf("v3 pageItems 的实例摘要没解析出来: %+v", page.Entries[1])
 	}
 }
 

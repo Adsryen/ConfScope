@@ -207,10 +207,13 @@ type ServiceNamePage struct {
 	Entries []ServiceEntry
 }
 
-// ServiceEntry 一个服务：名字 + 分组（分组非默认时界面要标出来）。
+// ServiceEntry 一个服务：名字 + 分组（分组非默认时界面要标出来）+ 实例摘要。
+// 实例摘要（健康数 / 总数）只有 catalog 与 Nacos 3 的 pageItems 会给，按组列的回退路径没有，留 nil。
 type ServiceEntry struct {
-	Name  string
-	Group string
+	Name          string
+	Group         string
+	HealthyCount  *int
+	InstanceCount *int
 }
 
 // Instance 单个注册实例。
@@ -298,7 +301,12 @@ func (c *Client) ListServices(baseURL, accessToken, apiVersion, namespace, group
 			group = "DEFAULT_GROUP"
 		}
 		page.Names = append(page.Names, name)
-		page.Entries = append(page.Entries, ServiceEntry{Name: name, Group: group})
+		page.Entries = append(page.Entries, ServiceEntry{
+			Name:          name,
+			Group:         group,
+			HealthyCount:  intPtr(entry, "healthyInstanceCount", "healthyCount"),
+			InstanceCount: intPtr(entry, "ipCount", "instanceCount"),
+		})
 	}
 	if total := i(obj, "totalCount"); total > page.Count {
 		page.Count = total
@@ -499,7 +507,12 @@ func (c *Client) listServicesViaCatalog(baseURL, accessToken string, version api
 			group = "DEFAULT_GROUP"
 		}
 		page.Names = append(page.Names, name)
-		page.Entries = append(page.Entries, ServiceEntry{Name: name, Group: group})
+		page.Entries = append(page.Entries, ServiceEntry{
+			Name:          name,
+			Group:         group,
+			HealthyCount:  intPtr(entry, "healthyInstanceCount", "healthyCount"),
+			InstanceCount: intPtr(entry, "ipCount", "instanceCount"),
+		})
 	}
 	return page, nil
 }

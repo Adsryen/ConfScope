@@ -42,6 +42,9 @@ export function ServiceRegistryPane({
   const [services, setServices] = useState<string[]>([]);
   // 服务所属分组：非 DEFAULT_GROUP 时列表要标出来，查实例也要用它。
   const [serviceGroups, setServiceGroups] = useState<Record<string, string>>({});
+  // 列表行右侧的「健康/总数」摘要：Nacos catalog 与 MSE OpenAPI 会随服务列表一起带回。
+  // 按组列的老接口没有这两项，此时不显示（而不是显示 0/0）。
+  const [serviceCounts, setServiceCounts] = useState<Record<string, { healthy: number; total: number }>>({});
   const [selectedGroup, setSelectedGroup] = useState("");
   const [serviceTotal, setServiceTotal] = useState(0);
   const [truncated, setTruncated] = useState(false);
@@ -68,10 +71,15 @@ export function ServiceRegistryPane({
       if (seq !== requestSeq.current) return;
       setServices(page.names);
       const nextGroups: Record<string, string> = {};
+      const nextCounts: Record<string, { healthy: number; total: number }> = {};
       (page.entries ?? []).forEach((entry) => {
         nextGroups[entry.name] = entry.group;
+        if (typeof entry.healthyCount === "number" && typeof entry.instanceCount === "number") {
+          nextCounts[entry.name] = { healthy: entry.healthyCount, total: entry.instanceCount };
+        }
       });
       setServiceGroups(nextGroups);
+      setServiceCounts(nextCounts);
       setServiceTotal(page.totalCount);
       setTruncated(page.truncated);
       setLastLoadedAt(Date.now());
@@ -79,6 +87,8 @@ export function ServiceRegistryPane({
       if (seq !== requestSeq.current) return;
       const message = errorText(error);
       setServices([]);
+      setServiceGroups({});
+      setServiceCounts({});
       setListError(message);
       // 403 之类要留痕迹，而不是静默变成空列表。
       reportError({
@@ -258,6 +268,17 @@ export function ServiceRegistryPane({
                 {serviceGroups[name] && serviceGroups[name] !== "DEFAULT_GROUP" ? (
                   <span className="svc-chip" title={serviceGroups[name]}>
                     {serviceGroups[name]}
+                  </span>
+                ) : null}
+                {serviceCounts[name] ? (
+                  <span
+                    className="svc-row-count mono"
+                    title={t("serviceRegistry.instanceSummary", {
+                      healthy: serviceCounts[name].healthy,
+                      total: serviceCounts[name].total,
+                    })}
+                  >
+                    {serviceCounts[name].healthy}/{serviceCounts[name].total}
                   </span>
                 ) : null}
               </button>

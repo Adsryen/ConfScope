@@ -36,6 +36,10 @@ export interface ServiceEntry {
   name: string;
   /** 分组；非 DEFAULT_GROUP 时列表要标出来，点进去也用这个分组查实例。 */
   group: string;
+  /** 健康实例数；列表接口没给时（按组列的老接口）为 undefined，界面据此不显示摘要。 */
+  healthyCount?: number;
+  /** 实例总数（Nacos 的 ipCount / MSE 的 IpCount）；与 healthyCount 成对出现。 */
+  instanceCount?: number;
 }
 
 export interface ServicePage {
@@ -121,10 +125,18 @@ export async function listServices(
   const totalCount = asNumber(raw?.totalCount, names.length);
   const rawEntries = Array.isArray(raw?.entries) ? (raw.entries as Record<string, unknown>[]) : [];
   const entries: ServiceEntry[] = rawEntries
-    .map((item) => ({
-      name: asString(item?.name),
-      group: asString(item?.group) || "DEFAULT_GROUP",
-    }))
+    .map((item) => {
+      const entry: ServiceEntry = {
+        name: asString(item?.name),
+        group: asString(item?.group) || "DEFAULT_GROUP",
+      };
+      // 计数只在接口同时给出两个数时才带：缺一个就不显示，免得把「没给」显示成 0/0。
+      if (typeof item?.healthyCount === "number" && typeof item?.instanceCount === "number") {
+        entry.healthyCount = item.healthyCount;
+        entry.instanceCount = item.instanceCount;
+      }
+      return entry;
+    })
     .filter((item) => item.name !== "");
   return {
     totalCount,

@@ -52,6 +52,10 @@ func TestListServicesMarksTruncation(t *testing.T) {
 	if !page.Truncated {
 		t.Fatal("count 5 > 返回 2 条，必须标 Truncated")
 	}
+	// 按组列的回退接口只有名字，没有实例计数：留 nil，不能编成 0/0
+	if page.Entries[0].HealthyCount != nil || page.Entries[0].InstanceCount != nil {
+		t.Fatalf("回退路径不该有实例计数: %+v", page.Entries[0])
+	}
 }
 
 func TestGetServiceMergesInstancesAndProtectThreshold(t *testing.T) {
@@ -242,7 +246,7 @@ func TestMSEUsesOpenAPIForServiceList(t *testing.T) {
 		q := r.URL.Query()
 		if q.Get("Action") == "ListAnsServices" {
 			mseHits++
-			_, _ = w.Write([]byte(`{"Success":true,"TotalCount":1,"Data":[{"Name":"order-service","GroupName":"CUSTOM_GROUP","IpCount":1,"HealthyInstanceCount":1,"ClusterCount":1}]}`))
+			_, _ = w.Write([]byte(`{"Success":true,"TotalCount":1,"Data":[{"Name":"order-service","GroupName":"CUSTOM_GROUP","IpCount":3,"HealthyInstanceCount":2,"ClusterCount":1}]}`))
 			return
 		}
 		nacosHits++
@@ -271,6 +275,11 @@ func TestMSEUsesOpenAPIForServiceList(t *testing.T) {
 	}
 	if len(page.Names) != 1 || page.Entries[0].Group != "CUSTOM_GROUP" {
 		t.Fatalf("结果不对: %+v", page)
+	}
+	// MSE 的 IpCount / HealthyInstanceCount 要一路带到列表行：健康 2 / 总 3
+	if page.Entries[0].HealthyCount == nil || *page.Entries[0].HealthyCount != 2 ||
+		page.Entries[0].InstanceCount == nil || *page.Entries[0].InstanceCount != 3 {
+		t.Fatalf("MSE 实例摘要不对: %+v", page.Entries[0])
 	}
 }
 

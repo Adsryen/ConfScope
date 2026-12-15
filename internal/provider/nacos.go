@@ -304,7 +304,10 @@ func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServices
 		entries := make([]ServiceEntry, 0, len(page.Items))
 		names := make([]string, 0, len(page.Items))
 		for _, item := range page.Items {
-			entries = append(entries, ServiceEntry{Name: item.Name, Group: item.Group})
+			// MSE 的 ListAnsServices 直接带 IpCount / HealthyInstanceCount：列表行右侧显示「健康/总数」
+			healthy := int(item.HealthyInstanceCount)
+			total := int(item.IPCount)
+			entries = append(entries, ServiceEntry{Name: item.Name, Group: item.Group, HealthyCount: &healthy, InstanceCount: &total})
 			names = append(names, item.Name)
 		}
 		return ServicePage{TotalCount: page.Total, Names: names, Entries: entries, Truncated: page.Total > int64(len(names))}, nil
@@ -334,7 +337,12 @@ func (p *NacosProvider) ListServices(profile ConnectionProfile, req ListServices
 	entries := make([]ServiceEntry, 0, len(page.Names))
 	if len(page.Entries) > 0 {
 		for _, item := range page.Entries {
-			entries = append(entries, ServiceEntry{Name: item.Name, Group: item.Group})
+			entries = append(entries, ServiceEntry{
+				Name:          item.Name,
+				Group:         item.Group,
+				HealthyCount:  item.HealthyCount,
+				InstanceCount: item.InstanceCount,
+			})
 		}
 	} else {
 		// 回退路径（/ns/service/list）只有名字，分组就是请求里那一个。

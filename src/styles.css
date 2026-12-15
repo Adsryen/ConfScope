@@ -10599,6 +10599,14 @@ button.diff-workflow-step-btn:hover {
 .svc-row.active { background: var(--bg-active); color: var(--text-hi); }
 .svc-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .svc-row-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 服务行尾的「健康/总数」（设计稿 · 列1 服务列表）：只读摘要，靠右对齐，数字等宽。 */
+.svc-row-count {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
 .svc-row-meta { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .svc-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .svc-dot.ok { background: var(--green); }

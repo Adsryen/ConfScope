@@ -274,6 +274,10 @@ type ListServicesRequest struct {
 type ServiceEntry struct {
 	Name  string `json:"name"`
 	Group string `json:"group"`
+	// 健康实例数 / 实例总数：服务列表一次带回的摘要（Nacos catalog、MSE OpenAPI 都给）。
+	// 按组列的老接口没有这两个字段，此时保持 nil（前端据此不显示「健康/总数」）。
+	HealthyCount  *int `json:"healthyCount,omitempty"`
+	InstanceCount *int `json:"instanceCount,omitempty"`
 }
 
 type ServicePage struct {

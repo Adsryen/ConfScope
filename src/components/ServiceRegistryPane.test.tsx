@@ -120,6 +120,29 @@ describe("服务注册三列", () => {
     expect(screen.getByText(/只读：本页不提供下线、改权重与改元数据/)).toBeTruthy();
   });
 
+  it("服务行尾显示「健康/总数」，接口没给就不显示", async () => {
+    api.listServicesForConnection.mockResolvedValue({
+      totalCount: 2,
+      names: ["order-service", "gateway-service"],
+      entries: [
+        { name: "order-service", group: "DEFAULT_GROUP", healthyCount: 1, instanceCount: 2 },
+        { name: "gateway-service", group: "DEFAULT_GROUP" },
+      ],
+      truncated: false,
+    });
+    const { container } = render(<I18nProvider><ServiceRegistryPane conn={conn} namespace="public" supported /></I18nProvider>);
+
+    await waitFor(() => expect(container.querySelector(".svc-row-count")).toBeTruthy());
+    const summary = container.querySelector(".svc-row-count") as HTMLElement;
+    expect(summary.textContent).toBe("1/2");
+    expect(summary.getAttribute("title")).toBe("1/2 健康");
+
+    const gatewayRow = Array.from(container.querySelectorAll(".svc-row")).find((row) =>
+      row.textContent?.includes("gateway-service")
+    );
+    expect(gatewayRow?.querySelector(".svc-row-count")).toBeNull();
+  });
+
   it("截断时把总数与已加载条数都写出来", async () => {
     api.listServicesForConnection.mockResolvedValue({
       totalCount: 1200,

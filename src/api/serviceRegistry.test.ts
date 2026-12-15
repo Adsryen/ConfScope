@@ -61,6 +61,22 @@ describe("服务发现的字段口径", () => {
     expect(page.totalCount).toBe(5);
   });
 
+  it("服务条目带出健康数/总数：缺一项就不带，避免显示成 0/0", async () => {
+    goApp.ConfigCenterListServices.mockResolvedValue({
+      totalCount: 2,
+      names: ["a", "b"],
+      entries: [
+        { name: "a", group: "DEFAULT_GROUP", healthyCount: 1, instanceCount: 2 },
+        { name: "b", group: "DEFAULT_GROUP", healthyCount: 1 },
+      ],
+      truncated: false,
+    });
+    const page = await listServices(profile, { namespace: "public", group: "", pageNo: 1, pageSize: 500 });
+    expect(page.entries[0]).toMatchObject({ name: "a", healthyCount: 1, instanceCount: 2 });
+    expect(page.entries[1].healthyCount).toBeUndefined();
+    expect(page.entries[1].instanceCount).toBeUndefined();
+  });
+
   it("老后端没给 truncated 时按 count 与条数自行判断", async () => {
     goApp.ConfigCenterListServices.mockResolvedValue({ totalCount: 9, names: ["a"] });
     const page = await listServices(profile, { namespace: "", group: "", pageNo: 1, pageSize: 500 });
