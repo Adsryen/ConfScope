@@ -12,7 +12,7 @@ import {
 } from "../../src/lib/appDataDoc";
 import { restoreAppDataBackupPayload, validateAppDataBackupPayload } from "../../src/lib/appDataBackup";
 import { loadAppDataBackupState } from "../../src/store/appDataBackup";
-import { loadApplyPlans } from "../../src/store/applyPlans";
+import { APPLY_PLANS_SIZE_BUDGET, loadApplyPlans } from "../../src/store/applyPlans";
 import { loadApplyVerifications } from "../../src/store/applyVerifications";
 import { loadConnections } from "../../src/store/connections";
 import { loadOperationHistory } from "../../src/store/operationHistory";
@@ -332,6 +332,34 @@ describe("main data document (app-data/confscope-data.json)", () => {
 
     const reloaded = JSON.parse(localStorage.getItem("cs.applyPlans") as string);
     expect(reloaded[0].items[0].afterValue.value).toBe(hugeContent);
+  });
+
+  it("hydrates a document whose apply plans exceed the localStorage budget without losing any plan", () => {
+    const huge = "y".repeat(450 * 1024);
+    const bigPlans = Array.from({ length: 5 }, (_, i) => ({
+      ...legacyApplyPlan,
+      id: `big-${i}`,
+      createdAt: `2026-07-0${i + 1}T00:00:00.000Z`,
+      items: [
+        {
+          ...legacyApplyPlan.items[0],
+          afterValue: { ...legacyApplyPlan.items[0].afterValue, value: huge },
+        },
+      ],
+    }));
+    const doc = docFromBackupPayload(legacyAppDataBackupPayload);
+    doc.data.applyPlans = bigPlans;
+
+    hydrateStorageFromDocument(doc);
+
+    // localStorage 只放体积预算内的最近镜像，不会把整份文档挤爆 5MB 配额
+    const raw = localStorage.getItem("cs.applyPlans") ?? "";
+    expect(raw.length).toBeLessThanOrEqual(APPLY_PLANS_SIZE_BUDGET);
+    expect(JSON.parse(raw).length).toBeLessThan(5);
+    // 全量计划仍在：从内存镜像可完整读到最新 5 份
+    const reloaded = loadApplyPlans();
+    expect(reloaded).toHaveLength(5);
+    expect(reloaded.map((plan) => plan.id)).toEqual(["big-4", "big-3", "big-2", "big-1", "big-0"]);
   });
 
   it("rehydrates the cache from the file after a cache clear", async () => {

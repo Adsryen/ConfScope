@@ -12,6 +12,7 @@ import { reportError } from "./errorCenter";
 import { wailsAppBindings } from "./wailsAppBindings";
 import { translate } from "../locales";
 import { errorText } from "./errorText";
+import { loadApplyPlans, mergeApplyPlansFromCache, seedApplyPlans } from "../store/applyPlans";
 
 export const APP_DATA_DOC_SCHEMA_VERSION = 2;
 export const APP_DATA_DOC_FILE_NAME = "confscope-data.json";
@@ -196,7 +197,8 @@ export function collectAppDataDocument(): AppDataDocument {
       sshProfiles: asArray(readJson("cs.sshProfiles", [])),
       settings: readJson("cs.settings", {}),
       operationHistory: asArray(readJson("cs.operationHistory", [])),
-      applyPlans: asArray(readJson("cs.applyPlans", [])),
+      // 全量计划在内存镜像里（由数据文件水合 / store 写入）；localStorage 只有体积预算内的最近镜像。
+      applyPlans: loadApplyPlans(),
       applyVerifications: asArray(readJson("cs.applyVerifications", [])),
       diffViewPreferences: readJson("cs.diffViewPreferences", {}),
       ui: readJson("cs.ui", {}),
@@ -226,7 +228,8 @@ export function hydrateStorageFromDocument(document: AppDataDocument): void {
   rawSetItem("cs.sshProfiles", JSON.stringify(asArray(d.sshProfiles)));
   rawSetItem("cs.settings", JSON.stringify(d.settings ?? {}));
   rawSetItem("cs.operationHistory", JSON.stringify(asArray(d.operationHistory)));
-  rawSetItem("cs.applyPlans", JSON.stringify(asArray(d.applyPlans)));
+  // 全量计划进内存镜像；localStorage 只写体积预算内的最近镜像（5MB 配额放不下全量）。
+  rawSetItem("cs.applyPlans", seedApplyPlans(asArray(d.applyPlans)));
   rawSetItem("cs.applyVerifications", JSON.stringify(asArray(d.applyVerifications)));
   rawSetItem("cs.diffViewPreferences", JSON.stringify(d.diffViewPreferences ?? {}));
   rawSetItem("cs.ui", JSON.stringify(d.ui ?? {}));
@@ -350,6 +353,10 @@ export async function bootstrapAppDataDoc(): Promise<{ mode: "native" | "web"; s
     const st = storage();
     const storageEmpty = st ? APP_DATA_DOC_KEYS.every((key) => st.getItem(key) === null) : true;
     if (localWriteNewerThan(document.savedAt)) {
+      // 计划全文在文件里：先把文件里的计划放进内存镜像，再并入 localStorage 里上次没来得及
+      // 落盘的最近镜像（同 id 以缓存为准），否则这里回写文件会把文件里较旧的计划冲掉。
+      seedApplyPlans(asArray(document.data.applyPlans));
+      mergeApplyPlansFromCache();
       await pushAppDataDocument({ report: false });
       return { mode: "native", status };
     }

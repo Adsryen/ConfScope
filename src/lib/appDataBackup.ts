@@ -1,6 +1,6 @@
 // 应用数据备份 payload 合同：统一收集、校验、摘要和恢复本地应用数据。
 import { loadAppDataBackupState } from "../store/appDataBackup";
-import { loadApplyPlans } from "../store/applyPlans";
+import { loadApplyPlans, replaceApplyPlans } from "../store/applyPlans";
 import { loadApplyVerifications } from "../store/applyVerifications";
 import { loadConnections } from "../store/connections";
 import { loadOperationHistory } from "../store/operationHistory";
@@ -308,7 +308,8 @@ export function restoreAppDataBackupPayload(value: unknown): AppDataBackupPayloa
   localStorage.setItem("cs.sshProfiles", JSON.stringify(payload.data.sshProfiles));
   localStorage.setItem("cs.settings", JSON.stringify(payload.data.settings));
   localStorage.setItem("cs.operationHistory", JSON.stringify(payload.data.operationHistory));
-  localStorage.setItem("cs.applyPlans", JSON.stringify(payload.data.applyPlans));
+  // 全量计划回到内存镜像，localStorage 只写体积预算内的镜像（payload 可能超过 5MB 配额）
+  replaceApplyPlans(payload.data.applyPlans);
   localStorage.setItem("cs.applyVerifications", JSON.stringify(payload.data.applyVerifications));
   localStorage.setItem(UI_KEY, JSON.stringify(payload.data.ui));
   localStorage.setItem(LOCALE_KEY, payload.data.locale);

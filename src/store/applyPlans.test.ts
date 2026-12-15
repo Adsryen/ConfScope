@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApplyPlan, type ApplyPlan, type BuildApplyPlanInput } from "../lib/applyPlan";
-import { clearApplyPlans, deleteApplyPlan, getApplyPlan, loadApplyPlans, saveApplyPlan } from "./applyPlans";
+import { APPLY_PLANS_SIZE_BUDGET, clearApplyPlans, deleteApplyPlan, getApplyPlan, loadApplyPlans, saveApplyPlan } from "./applyPlans";
 
 class MemoryStorage implements Storage {
   private store = new Map<string, string>();
@@ -132,6 +132,33 @@ describe("applyPlans store", () => {
     saveApplyPlan(updated);
 
     expect(loadApplyPlans()).toEqual([updated]);
+  });
+
+  it("keeps all plans in memory while localStorage only mirrors the recent window within budget", () => {
+    // 每份计划带两段 450k 字的配置正文 → 单份 JSON 约 90 万码元，三份就超过 200 万码元的预算
+    const size = 450_000;
+    const plans = [0, 1, 2, 3, 4].map((i) => {
+      const plan = makePlan(`p${i + 1}`, `2026-07-06T0${i}:00:00.000Z`);
+      plan.items[0].sourceValue.value = "a".repeat(size);
+      plan.items[0].targetValue.value = "b".repeat(size);
+      return plan;
+    });
+
+    plans.forEach((plan) => saveApplyPlan(plan));
+
+    const raw = localStorage.getItem("cs.applyPlans") ?? "";
+    expect(raw.length).toBeLessThanOrEqual(APPLY_PLANS_SIZE_BUDGET);
+    const mirror = JSON.parse(raw) as ApplyPlan[];
+    expect(mirror.length).toBeGreaterThan(0);
+    expect(mirror.length).toBeLessThan(plans.length);
+    expect(mirror[0].id).toBe("p5");
+    // 镜像保留的是连续的最新窗口：p5, p4, …
+    expect(mirror.map((plan) => plan.id)).toEqual(
+      Array.from({ length: mirror.length }, (_, i) => `p${plans.length - i}`)
+    );
+
+    // 全量计划不丢：全量在内存镜像里（随文档落盘），localStorage 只是体积预算内的缓存
+    expect(loadApplyPlans().map((plan) => plan.id)).toEqual(["p5", "p4", "p3", "p2", "p1"]);
   });
 
   it("deletes one plan and clears all plans", () => {
