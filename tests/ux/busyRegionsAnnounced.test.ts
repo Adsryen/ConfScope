@@ -91,13 +91,13 @@ const SITES: Site[] = [
   },
   {
     file: "src/components/BackupView.tsx",
-    marker: 'className="page-surface data-page backup-view"',
+    marker: 'className="page-surface data-page backup-view dm-redesign"',
     count: 1,
     spread: "{...busyProps(loading)}",
   },
   {
     file: "src/components/OperationHistoryView.tsx",
-    marker: 'className="page-surface data-page history-page"',
+    marker: 'className="page-surface data-page history-page dm-redesign"',
     count: 1,
     spread: "{...busyProps(loading)}",
   },

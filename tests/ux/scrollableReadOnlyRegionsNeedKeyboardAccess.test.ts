@@ -124,6 +124,8 @@ const NON_PRE_REGISTRY: Record<string, { accessible: number; total: number }> = 
   // 它们身上的 aria-label），而这里是 <nav>，导航地标自带可访问名，再套 role="region" 反而把地标降级成
   // 正文区块。别为了凑成 1 去改角色。
   "src/components/DiffWorkflowCard.tsx|diff-workflow-card": { accessible: 0, total: 1 },
+  // 远端备份抽屉：内含表单输入与按钮，容器自己挂 tabIndex={0} + role="region" + aria-labelledby。
+  "src/components/BackupView.tsx|backup-drawer": { accessible: 1, total: 1 },
 };
 
 /**

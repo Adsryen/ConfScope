@@ -355,7 +355,7 @@ export default function OperationHistoryView({ connections, onStartApply, focusR
     selectedCenterConn && !supportsCenterHistory(selectedCenterConn) ? t("history.centerHistoryUnsupported") : centerEmptyNote;
 
   return (
-    <div className="page-surface data-page history-page" {...busyProps(loading)}>
+    <div className="page-surface data-page history-page dm-redesign" {...busyProps(loading)}>
       <div className="page-header">
         <div>
           <h3>{t("app.history")}</h3>
@@ -512,6 +512,51 @@ export default function OperationHistoryView({ connections, onStartApply, focusR
                       </div>
                       <CopyButton text={JSON.stringify(selectedVisibleRecord, null, 2)} label={t("operationHistory.copyRecord")} />
                     </div>
+                    {!rollbackAvailable && rollbackReason && (
+                      <div className="history-rollback-callout unavailable" role="note">
+                        <strong>{t("operationHistory.rollbackUnavailableTitle")}</strong>
+                        <span>{t(rollbackReason)}</span>
+                      </div>
+                    )}
+                    {(rollbackAvailable || followupRecord) && onStartApply && (
+                      <div className="history-followup-panel">
+                        {rollbackAvailable && <strong className="history-rollback-callout-title">{t("operationHistory.rollbackAvailableTitle")}</strong>}
+                        {followupRecord && !followupSucceeded && (
+                          <div className="field-hint">{t("operationHistory.partialFailureFollowupHint")}</div>
+                        )}
+                        <div className="history-detail-actions">
+                          {rollbackAvailable && (
+                            <button
+                              className="btn btn-primary btn-sm"
+                              type="button"
+                              onClick={() => startRollbackDryRun(selectedVisibleRecord)}
+                              disabled={rollbackBusy}
+                            >
+                              {rollbackBusy
+                                ? t("operationHistory.generatingFollowup")
+                                : t(rollback.actionLabelKey || "operationHistory.generateRollbackPlan")}
+                            </button>
+                          )}
+                          {followupRecord && followupSucceeded && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              type="button"
+                              onClick={() => void markSandboxVerified(selectedVisibleRecord)}
+                              disabled={verifyBusy}
+                            >
+                              {verifyBusy
+                                ? t("operationHistory.generatingFollowup")
+                                : verification
+                                  ? t("operationHistory.remarkSandboxVerified")
+                                  : t("operationHistory.markSandboxVerified")}
+                            </button>
+                          )}
+                        </div>
+                        {visibleFollowupError && (
+                          <InlineError title={t("operationHistory.followupFailed")} message={visibleFollowupError} />
+                        )}
+                      </div>
+                    )}
                     <div className="data-info-grid">
                       <div className="info-row">
                         <span className="info-label">{t("operationHistory.operationType")}:</span>
@@ -563,12 +608,6 @@ export default function OperationHistoryView({ connections, onStartApply, focusR
                           {rollbackAvailable ? t("operationHistory.rollbackable") : t("operationHistory.notRollbackable")}
                         </span>
                       </div>
-                      {!rollbackAvailable && rollbackReason && (
-                        <div className="info-row">
-                          <span className="info-label">{t("operationHistory.rollbackReason")}:</span>
-                          <span className="info-value">{t(rollbackReason)}</span>
-                        </div>
-                      )}
                       {/*
                        * 沙箱验证状态是记录级事实（一枚状态戳 + 验证时的目标指纹），不是写操作入口：
                        * 历史页只留「验过没有」这一行读数，
@@ -589,44 +628,6 @@ export default function OperationHistoryView({ connections, onStartApply, focusR
                         </div>
                       )}
                     </div>
-                    {(rollbackAvailable || followupRecord) && onStartApply && (
-                      <div className="history-followup-panel">
-                        {followupRecord && !followupSucceeded && (
-                          <div className="field-hint">{t("operationHistory.partialFailureFollowupHint")}</div>
-                        )}
-                        <div className="history-detail-actions">
-                          {rollbackAvailable && (
-                            <button
-                              className="btn btn-primary btn-sm"
-                              type="button"
-                              onClick={() => startRollbackDryRun(selectedVisibleRecord)}
-                              disabled={rollbackBusy}
-                            >
-                              {rollbackBusy
-                                ? t("operationHistory.generatingFollowup")
-                                : t(rollback.actionLabelKey || "operationHistory.generateRollbackPlan")}
-                            </button>
-                          )}
-                          {followupRecord && followupSucceeded && (
-                            <button
-                              className="btn btn-ghost btn-sm"
-                              type="button"
-                              onClick={() => void markSandboxVerified(selectedVisibleRecord)}
-                              disabled={verifyBusy}
-                            >
-                              {verifyBusy
-                                ? t("operationHistory.generatingFollowup")
-                                : verification
-                                  ? t("operationHistory.remarkSandboxVerified")
-                                  : t("operationHistory.markSandboxVerified")}
-                            </button>
-                          )}
-                        </div>
-                        {visibleFollowupError && (
-                          <InlineError title={t("operationHistory.followupFailed")} message={visibleFollowupError} />
-                        )}
-                      </div>
-                    )}
                     {/*
                      * 「本次改动」（轮75 E1）：批量写入的记录里正文一块都不存在（`buildApplyOperationHistoryInput`
                      * 不写 content，`beforeContent` 只在单条时才带），用户想知道改了什么只能先生成一份计划跳走看——

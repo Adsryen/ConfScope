@@ -234,7 +234,7 @@ export default function LogViewer() {
   const expandAll = (count: number) => setOpenEvents(new Set(Array.from({ length: count }, (_unused, index) => index)));
 
   return (
-    <div className="page-surface data-page log-viewer">
+    <div className="page-surface data-page log-viewer dm-redesign">
       <div className="page-header">
         <div>
           <h3>{t("app.logViewer")}</h3>

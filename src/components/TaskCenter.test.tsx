@@ -142,4 +142,33 @@ describe("TaskCenter", () => {
     expect(await screen.findByText("download denied")).toBeDefined();
     expect(screen.getByRole("button", { name: "复制错误" })).toBeDefined();
   });
+
+  it("失败任务显示失败横幅与结果摘要卡", async () => {
+    renderWithI18n(<TaskCenter />);
+    await act(async () => {
+      const manager = getTaskManager();
+      const task = manager.createTask("恢复快照 · 失败样例", "restore");
+      manager.startTask(task.id);
+      manager.updateProgress(task.id, 2, 4, 6);
+      manager.completeTask(task.id, false, "4 items rejected");
+    });
+    expect(await screen.findByText("任务未完成：4 项失败，2 项已完成")).toBeDefined();
+    expect(screen.getByText("已完成: 2")).toBeDefined();
+    expect(screen.getByText("失败: 4")).toBeDefined();
+    expect(screen.getByText("总计: 6")).toBeDefined();
+  });
+
+  it("成功任务显示结果摘要卡而不显示失败横幅", async () => {
+    renderWithI18n(<TaskCenter />);
+    await act(async () => {
+      const manager = getTaskManager();
+      const task = manager.createTask("导出配置 · 成功样例", "export");
+      manager.startTask(task.id);
+      manager.updateProgress(task.id, 2, 0, 2);
+      manager.completeTask(task.id, true);
+    });
+    expect(await screen.findByText("已完成: 2")).toBeDefined();
+    expect(screen.getByText("总计: 2")).toBeDefined();
+    expect(screen.queryByText(/任务未完成/)).toBeNull();
+  });
 });

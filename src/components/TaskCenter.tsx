@@ -83,7 +83,7 @@ export default function TaskCenter({ onNavigateToTask }: Props) {
   };
 
   return (
-    <div className="page-surface data-page task-center">
+    <div className="page-surface data-page task-center dm-redesign">
       <div className="page-header">
         <div>
           <h3>{t("app.tasks")}</h3>
@@ -198,6 +198,11 @@ export default function TaskCenter({ onNavigateToTask }: Props) {
                 </div>
               </div>
               <div className="task-detail-actions">
+                {selectedTask.cancellable && (selectedTask.status === "running" || selectedTask.status === "pending") && (
+                  <button className="btn btn-ghost btn-sm task-detail-cancel" onClick={() => handleCancel(selectedTask.id)}>
+                    {t("tasks.cancelTask")}
+                  </button>
+                )}
                 {onNavigateToTask && (
                   <button className="btn btn-ghost btn-sm" onClick={() => onNavigateToTask(selectedTask.id)}>
                     {t("tasks.openDetail")}
@@ -206,6 +211,13 @@ export default function TaskCenter({ onNavigateToTask }: Props) {
                 <CopyButton text={JSON.stringify(selectedTask, null, 2)} label={t("tasks.copyTask")} />
               </div>
             </div>
+
+            {selectedTask.status === "failed" && (
+              <div className="task-failure-banner" role="status">
+                <strong>{t("tasks.failedBanner", { failed: selectedTask.failed, completed: selectedTask.completed })}</strong>
+                <span>{t("tasks.failedBannerHint")}</span>
+              </div>
+            )}
 
             <div className="data-info-grid task-detail-info">
               <div className="info-row">
@@ -259,6 +271,26 @@ export default function TaskCenter({ onNavigateToTask }: Props) {
               )}
             </div>
 
+            {selectedTask.status !== "running" && selectedTask.total > 0 && (
+              <div className={`task-detail-progress task-detail-result ${selectedTask.status}`}>
+                <div
+                  className="progress-bar large"
+                  role="progressbar"
+                  aria-label={t("tasks.progress")}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={selectedTask.progress}
+                >
+                  <div className="progress-fill" style={{ width: `${selectedTask.progress}%` }} />
+                </div>
+                <div className="progress-stats">
+                  <span>{t("tasks.completedStat", { count: selectedTask.completed })}</span>
+                  <span>{t("tasks.failedStat", { count: selectedTask.failed })}</span>
+                  <span>{t("tasks.totalStat", { count: selectedTask.total })}</span>
+                </div>
+              </div>
+            )}
+
             {selectedTask.status === "running" && (
               <div className="task-detail-progress">
                 <div
@@ -278,6 +310,7 @@ export default function TaskCenter({ onNavigateToTask }: Props) {
                 </div>
               </div>
             )}
+            {selectedTask.status === "running" && <div className="task-detail-hint">{t("tasks.cancelHint")}</div>}
           </div>
         ) : (
           <div className="data-detail task-detail">

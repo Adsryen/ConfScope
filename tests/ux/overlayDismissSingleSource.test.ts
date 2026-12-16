@@ -34,6 +34,7 @@ const OVERLAY_TOKEN = "modal-overlay";
 const SITES: Record<string, number> = {
   "src/components/About.tsx": 1,
   "src/components/AlertModal.tsx": 1,
+  "src/components/BackupView.tsx": 1,
   "src/components/ConfigBrowser.tsx": 2,
   "src/components/ConfigEditor.tsx": 1,
   "src/components/ConfirmModal.tsx": 1,
@@ -42,7 +43,7 @@ const SITES: Record<string, number> = {
   "src/components/EditorDialog.tsx": 1,
   "src/components/ErrorDialog.tsx": 1,
 };
-const EXPECTED_TOTAL = 10; // r136 起含长文本编辑弹层外壳 EditorDialog
+const EXPECTED_TOTAL = 11; // r136 起含长文本编辑弹层外壳 EditorDialog
 
 /** 从 `<div` 的尖括号起取到开标签结束（带括号深度与引号状态，别被 JSX 表达式里的 `>` 截断）。 */
 function openingTagAt(source: string, start: number): string | null {

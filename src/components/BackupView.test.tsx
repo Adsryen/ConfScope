@@ -315,7 +315,7 @@ describe("BackupView", () => {
 
     renderWithI18n(<BackupView />);
 
-    await screen.findByText("Config snapshot sync");
+    fireEvent.click(await screen.findByRole("button", { name: "Remote backup" }));
     fireEvent.change(screen.getByLabelText("WebDAV URL"), { target: { value: " https://dav.example.com " } });
     fireEvent.change(screen.getByLabelText("WebDAV username"), { target: { value: "ops" } });
     fireEvent.change(screen.getByLabelText("WebDAV password"), { target: { value: "dav-secret" } });
@@ -362,7 +362,7 @@ describe("BackupView", () => {
 
     renderWithI18n(<BackupView />);
 
-    await screen.findByText("Config snapshot sync");
+    fireEvent.click(await screen.findByRole("button", { name: "Remote backup" }));
     fireEvent.change(screen.getByLabelText("WebDAV password"), { target: { value: "replacement-secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Save WebDAV target" }));
 
@@ -424,20 +424,28 @@ describe("BackupView", () => {
 
     renderWithI18n(<BackupView />);
 
-    await screen.findByText("Config snapshot sync");
+    // 连接设置收进了「Remote backup」抽屉
+    fireEvent.click(await screen.findByRole("button", { name: "Remote backup" }));
     fireEvent.change(screen.getByLabelText("WebDAV URL"), { target: { value: "https://dav.example.com" } });
-    fireEvent.change(screen.getByLabelText("Snapshot package password"), { target: { value: "package-pass" } });
     fireEvent.click(screen.getByRole("button", { name: "Save WebDAV target" }));
-    fireEvent.click(screen.getByRole("button", { name: "Upload selected snapshot" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close remote backup" }));
+    // 上传时才在弹层里输入打包密码
+    fireEvent.click(await screen.findByRole("button", { name: "Upload selected snapshot" }));
+    fireEvent.change(screen.getByLabelText("Snapshot package password"), { target: { value: "package-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start upload" }));
 
     await waitFor(() => expect(snapshotWebDAV.uploadSnapshotWebDAVPackage).toHaveBeenCalledWith(expect.anything(), "snap-1", "package-pass"));
     expect(localStorage.getItem("cs.snapshotWebDAV")).not.toContain("package-pass");
 
+    fireEvent.click(screen.getByRole("button", { name: "Remote backup" }));
     fireEvent.click(screen.getByRole("button", { name: "Refresh remote snapshots" }));
     expect(await screen.findByText("snap.cssnapshot")).toBeInTheDocument();
     expect(screen.queryByText("app.csbackup")).toBeNull();
 
+    // 导入是新的独立弹层，打包密码要重新输入
     fireEvent.click(screen.getByRole("button", { name: "Import snap.cssnapshot" }));
+    fireEvent.change(screen.getByLabelText("Snapshot package password"), { target: { value: "package-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start import" }));
 
     await waitFor(() =>
       expect(snapshotWebDAV.importSnapshotWebDAVPackage).toHaveBeenCalledWith(expect.anything(), "/snapshots/snap.cssnapshot", "package-pass")
@@ -475,7 +483,7 @@ describe("BackupView", () => {
 
     renderWithI18n(<BackupView />);
 
-    await screen.findByText("Config snapshot sync");
+    fireEvent.click(await screen.findByRole("button", { name: "Remote backup" }));
     fireEvent.click(screen.getByRole("button", { name: "Refresh remote snapshots" }));
 
     const meta = await screen.findByText(`nacos · 1 configs · ${formatBytes(2097152)} · ${formatDateTime("Thu, 22 Oct 2026 09:42:16 GMT")}`);
@@ -524,7 +532,8 @@ describe("BackupView", () => {
 
   it("快照包密码不进记忆层，切回来要重输（R27）", async () => {
     const first = renderWithI18n(<BackupView />);
-    // 加载完成后会自动选中第一个快照，详情里的 WebDAV 面板随之出现
+    // 加载完成后会自动选中第一个快照；打包密码只在「上传当前快照」弹层里出现
+    fireEvent.click(await screen.findByRole("button", { name: "上传当前快照" }));
     const passwordInput = await screen.findByLabelText("快照包密码");
     fireEvent.change(passwordInput, { target: { value: "s3cret" } });
     expect(readViewState<Snapshot>("backup.selectedSnapshot")?.id).toBe("snap-1");
@@ -538,6 +547,7 @@ describe("BackupView", () => {
     first.unmount();
 
     const second = renderWithI18n(<BackupView />);
+    fireEvent.click(await screen.findByRole("button", { name: "上传当前快照" }));
     await second.findByLabelText("快照包密码");
     expect((second.container.querySelector(".backup-item") as HTMLElement).className).toContain("active");
     expect((screen.getByLabelText("快照包密码") as HTMLInputElement).value).toBe("");

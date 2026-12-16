@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRememberedState, useScrollMemory } from "../lib/viewState";
 import { busyProps } from "../lib/busyRegion";
 import { formatBytes } from "../lib/formatBytes";
@@ -25,6 +25,9 @@ import CopyButton from "./CopyButton";
 import InlineError from "./InlineError";
 import PasswordField from "./PasswordField";
 import { errorText } from "../lib/errorText";
+import { useDialogFocus } from "../lib/useDialogFocus";
+import { useOverlayDismiss } from "../lib/useOverlayDismiss";
+import { EscapePriority, useEscape } from "../lib/useEscape";
 
 export interface BackupDiffJumpParams {
   snapshot: Snapshot;
@@ -44,6 +47,7 @@ interface Props {
 
 const DOCUMENT_KEY = "__document";
 type SnapshotWebDAVBusy = "test" | "upload" | "list" | "import" | null;
+type BackupPackageDialog = { kind: "upload" } | { kind: "import"; remote: RemoteSnapshotWebDAVPackage };
 
 function snapshotSourceNamespace(snapshot: Pick<Snapshot, "source">): string {
   return snapshot.source.namespace || snapshot.source.namespaceId || "public";
@@ -115,6 +119,9 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
   const [selectedSnapshot, setSelectedSnapshot] = useRememberedState<Snapshot | null>("backup.selectedSnapshot", null);
   const listScroll = useScrollMemory("backup.scroll.list", snapshots.length);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [webdavDrawerOpen, setWebdavDrawerOpen] = useState(false);
+  const [packageDialog, setPackageDialog] = useState<BackupPackageDialog | null>(null);
   const [snapshotWebDAV, setSnapshotWebDAV] = useState(() => loadSnapshotWebDAVState().webdav);
   const [packagePassword, setPackagePassword] = useState("");
   const [remoteSnapshots, setRemoteSnapshots] = useState<RemoteSnapshotWebDAVPackage[]>([]);
@@ -271,10 +278,10 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
     }
   };
 
-  const uploadSelectedSnapshot = async () => {
-    if (!selectedSnapshot) return;
+  const uploadSelectedSnapshot = async (): Promise<boolean> => {
+    if (!selectedSnapshot) return false;
     const target = requireSnapshotWebDAVTarget();
-    if (!target || !requirePackagePassword()) return;
+    if (!target || !requirePackagePassword()) return false;
     setSnapshotWebDAVBusy("upload");
     setSnapshotWebDAVError(null);
     try {
@@ -283,19 +290,21 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
       recordSnapshotWebDAVActivity({ type: "upload", status: "success", target: remote.path, message: t("backup.snapshotUploaded") });
       setSnapshotWebDAVStatus(t("backup.snapshotUploaded"));
       toast(t("backup.snapshotUploaded"), "success");
+      return true;
     } catch (e) {
       const message = errorText(e);
       recordSnapshotWebDAVActivity({ type: "upload", status: "failure", target: selectedSnapshot.id, message });
       setSnapshotWebDAVError(message);
       reportError({ title: t("backup.webdavOperationFailed"), message, detail: message });
+      return false;
     } finally {
       setSnapshotWebDAVBusy(null);
     }
   };
 
-  const importRemoteSnapshot = async (remote: RemoteSnapshotWebDAVPackage) => {
+  const importRemoteSnapshot = async (remote: RemoteSnapshotWebDAVPackage): Promise<boolean> => {
     const target = requireSnapshotWebDAVTarget();
-    if (!target || !requirePackagePassword()) return;
+    if (!target || !requirePackagePassword()) return false;
     setSnapshotWebDAVBusy("import");
     setSnapshotWebDAVError(null);
     try {
@@ -305,15 +314,54 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
       toast(t("backup.snapshotImported"), "success");
       await loadSnapshots();
       setSelectedSnapshot(imported);
+      return true;
     } catch (e) {
       const message = errorText(e);
       recordSnapshotWebDAVActivity({ type: "import", status: "failure", target: remote.path, message });
       setSnapshotWebDAVError(message);
       reportError({ title: t("backup.webdavOperationFailed"), message, detail: message });
+      return false;
     } finally {
       setSnapshotWebDAVBusy(null);
     }
   };
+
+  const packageBusy = snapshotWebDAVBusy === "upload" || snapshotWebDAVBusy === "import";
+
+  const openUploadDialog = () => {
+    if (!selectedSnapshot) return;
+    setPackagePassword("");
+    setSnapshotWebDAVError(null);
+    setPackageDialog({ kind: "upload" });
+  };
+
+  const openImportDialog = (remote: RemoteSnapshotWebDAVPackage) => {
+    setPackagePassword("");
+    setSnapshotWebDAVError(null);
+    setPackageDialog({ kind: "import", remote });
+  };
+
+  const closePackageDialog = () => {
+    if (packageBusy) return;
+    setPackageDialog(null);
+    setPackagePassword("");
+    setSnapshotWebDAVError(null);
+  };
+
+  const confirmPackageDialog = async () => {
+    if (!packageDialog) return;
+    const ok = packageDialog.kind === "upload" ? await uploadSelectedSnapshot() : await importRemoteSnapshot(packageDialog.remote);
+    if (ok) {
+      setPackageDialog(null);
+      setPackagePassword("");
+      setSnapshotWebDAVError(null);
+    }
+  };
+
+  const packageModalRef = useRef<HTMLDivElement>(null);
+  const packageOverlayDismiss = useOverlayDismiss(closePackageDialog);
+  useDialogFocus({ active: packageDialog !== null, containerRef: packageModalRef });
+  useEscape(packageDialog !== null, closePackageDialog, EscapePriority.confirm);
 
   const selectedStats = selectedSnapshot ? getSnapshotStats(selectedSnapshot) : null;
   const jumpToDiff = (snapshot: Snapshot, config: ConfigSnapshot) => {
@@ -333,8 +381,23 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
     onStartApply?.(buildBackupApplyPayload(snapshot, config));
   };
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleSnapshots = normalizedQuery
+    ? snapshots.filter((snap) => {
+        const haystack = [
+          formatSnapshotName(snap),
+          snap.source?.connectionName ?? "",
+          snap.source?.namespace ?? "",
+          snap.source?.namespaceId ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(normalizedQuery);
+      })
+    : snapshots;
+
   return (
-    <div className="page-surface data-page backup-view" {...busyProps(loading)}>
+    <div className="page-surface data-page backup-view dm-redesign" {...busyProps(loading)}>
       <div className="page-header">
         <div>
           <h3>{t("app.backup")}</h3>
@@ -343,6 +406,9 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
           </div>
         </div>
         <div className="page-actions data-summary">
+          <button type="button" className="btn btn-ghost btn-sm backup-webdav-open" onClick={() => setWebdavDrawerOpen(true)}>
+            {t("backup.webdavEntry")}
+          </button>
           <span className="data-pill">
             {t("backup.totalConfigs", { count: snapshots.reduce((sum, snap) => sum + (snap.configs?.length ?? 0), 0) })}
           </span>
@@ -370,7 +436,25 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
       {snapshots.length > 0 && (
         <div className="data-split backup-content">
           <div className="data-list backup-list" ref={listScroll.ref} onScroll={listScroll.onScroll}>
-            {snapshots.map((snap) => {
+            <div className="backup-search-row">
+              <input
+                type="text"
+                className="backup-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t("backup.searchPlaceholder")}
+                aria-label={t("backup.searchPlaceholder")}
+              />
+            </div>
+            {visibleSnapshots.length === 0 && (
+              <div className="backup-search-empty" role="status">
+                <span>{t("backup.searchEmpty")}</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSearchQuery("")}>
+                  {t("backup.clearSearch")}
+                </button>
+              </div>
+            )}
+            {visibleSnapshots.map((snap) => {
               const stats = getSnapshotStats(snap);
               const isActive = selectedSnapshot?.id === snap.id;
               return (
@@ -413,156 +497,38 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
             <div className="data-detail backup-detail">
               <div className="data-detail-header backup-detail-header">
                 <div>
-                  <h3 className="data-detail-title backup-detail-title">{formatSnapshotName(selectedSnapshot)}</h3>
+                  <div className="backup-detail-title-row">
+                    <h3 className="data-detail-title backup-detail-title">{formatSnapshotName(selectedSnapshot)}</h3>
+                    <span className="backup-local-chip">{t("backup.localChip")}</span>
+                  </div>
                   <div className="data-detail-subtitle">
                     {snapshotSourceLabel(selectedSnapshot)}
                   </div>
                 </div>
-                <CopyButton text={JSON.stringify(selectedSnapshot, null, 2)} label={t("backup.copySnapshot")} />
-              </div>
-
-              <div className="data-info-grid backup-detail-info">
-                <div className="info-row">
-                  <span className="info-label">{t("backup.sourceConnection")}:</span>
-                  <span className="info-value">{selectedSnapshot.source.connectionName}</span>
-                </div>
-                <div className="info-row">
-                  <span className="info-label">{t("backup.namespace")}:</span>
-                  <span className="info-value">{snapshotSourceNamespace(selectedSnapshot)}</span>
-                </div>
-                <div className="info-row">
-                  <span className="info-label">{t("backup.createdAt")}:</span>
-                  <span className="info-value">{formatTime(selectedSnapshot.createdAt)}</span>
-                </div>
-                <div className="info-row">
-                  <span className="info-label">{t("backup.configTotal")}:</span>
-                  <span className="info-value">{selectedStats?.totalConfigs ?? selectedSnapshot.configs?.length ?? 0}</span>
+                <div className="backup-detail-actions">
+                  <button type="button" className="btn btn-ghost btn-sm backup-detail-upload" onClick={openUploadDialog}>
+                    {t("backup.uploadSelectedSnapshot")}
+                  </button>
+                  <CopyButton text={JSON.stringify(selectedSnapshot, null, 2)} label={t("backup.copySnapshot")} />
                 </div>
               </div>
 
-              <div className="backup-webdav-panel" aria-labelledby="backup-webdav-title">
-                <div className="data-section-head backup-webdav-head">
-                  <div>
-                    <h4 id="backup-webdav-title">{t("backup.webdavTitle")}</h4>
-                    <span>{t("backup.webdavHint")}</span>
-                  </div>
-                  {snapshotWebDAVStatus && <span className="backup-webdav-status">{snapshotWebDAVStatus}</span>}
+              <div className="backup-metrics backup-detail-info">
+                <div className="backup-metric">
+                  <span>{t("backup.configTotal")}</span>
+                  <strong>{selectedStats?.totalConfigs ?? selectedSnapshot.configs?.length ?? 0}</strong>
                 </div>
-
-                {snapshotWebDAVError && (
-                  <InlineError
-                    title={t("backup.webdavOperationFailed")}
-                    message={snapshotWebDAVError}
-                    extraClassName="backup-webdav-error"
-                  />
-                )}
-
-                <div className="backup-webdav-grid">
-                  <label className="field">
-                    <span>{t("backup.webdavUrl")}</span>
-                    <input
-                      type="text"
-                      className="search-input"
-                      value={snapshotWebDAV.url}
-                      onChange={(e) => setSnapshotWebDAV((current) => ({ ...current, url: e.target.value }))}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{t("backup.webdavUsername")}</span>
-                    <input
-                      type="text"
-                      className="search-input"
-                      value={snapshotWebDAV.username}
-                      onChange={(e) => setSnapshotWebDAV((current) => ({ ...current, username: e.target.value }))}
-                    />
-                  </label>
-                  <PasswordField
-                    label={t("backup.webdavPassword")}
-                    value={snapshotWebDAV.password}
-                    name="snapshot-webdav-login-password"
-                    autoComplete="current-password"
-                    className="search-input"
-                    onChange={(v) => setSnapshotWebDAV((current) => ({ ...current, password: v }))}
-                  />
-                  <label className="field">
-                    <span>{t("backup.remoteFolder")}</span>
-                    <input
-                      type="text"
-                      className="search-input"
-                      value={snapshotWebDAV.rootPath}
-                      onChange={(e) => setSnapshotWebDAV((current) => ({ ...current, rootPath: e.target.value }))}
-                    />
-                  </label>
-                  <PasswordField
-                    label={t("backup.packagePassword")}
-                    value={packagePassword}
-                    name="snapshot-package-password"
-                    autoComplete="new-password"
-                    className="search-input"
-                    onChange={setPackagePassword}
-                    labelClassName="backup-webdav-package-password"
-                  />
+                <div className="backup-metric">
+                  <span>{t("backup.groupsCount")}</span>
+                  <strong>{selectedStats?.totalGroups ?? 0}</strong>
                 </div>
-
-                <div className="backup-webdav-actions">
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={saveSnapshotWebDAVTarget}>
-                    {t("backup.saveWebdavTarget")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => void testSnapshotWebDAVTarget()}
-                    disabled={snapshotWebDAVBusy === "test"}
-                  >
-                    {snapshotWebDAVBusy === "test" ? t("backup.testingWebdav") : t("backup.testWebdav")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => void uploadSelectedSnapshot()}
-                    disabled={snapshotWebDAVBusy === "upload"}
-                  >
-                    {snapshotWebDAVBusy === "upload" ? t("backup.uploadingSnapshot") : t("backup.uploadSelectedSnapshot")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => void refreshRemoteSnapshots()}
-                    disabled={snapshotWebDAVBusy === "list"}
-                  >
-                    {snapshotWebDAVBusy === "list" ? t("backup.refreshingRemote") : t("backup.refreshRemoteSnapshots")}
-                  </button>
+                <div className="backup-metric">
+                  <span>{t("backup.createdAt")}</span>
+                  <strong className="backup-metric-small">{formatTime(selectedSnapshot.createdAt)}</strong>
                 </div>
-
-                <div className="backup-remote-list">
-                  {remoteSnapshots.length === 0 ? (
-                    <div className="settings-empty">{t("backup.noRemoteSnapshots")}</div>
-                  ) : (
-                    remoteSnapshots.map((remote) => (
-                      <div key={remote.path} className="backup-remote-item">
-                        <div className="backup-remote-main">
-                          <strong>{remote.name}</strong>
-                          <span>
-                            {/* 轮67 R67-WP4：原先直出「2097152 字节 · Thu, 22 Oct 2026 ... GMT」 */}
-                            {t("backup.remoteSnapshotMeta", {
-                              provider: remote.provider || "-",
-                              configCount: remote.configCount,
-                              size: formatBytes(remote.size),
-                              modifiedAt: formatDateTime(remote.modifiedAt, { fallback: "—" }),
-                            })}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => void importRemoteSnapshot(remote)}
-                          disabled={snapshotWebDAVBusy === "import"}
-                        >
-                          {t("backup.importRemoteSnapshot", { name: remote.name })}
-                        </button>
-                      </div>
-                    ))
-                  )}
+                <div className="backup-metric">
+                  <span>{t("backup.sourceConnection")}</span>
+                  <strong className="backup-metric-small">{selectedSnapshot.source.connectionName} · {snapshotSourceNamespace(selectedSnapshot)}</strong>
                 </div>
               </div>
 
@@ -605,10 +571,206 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
         </div>
       )}
 
+      {webdavDrawerOpen && (
+        <div className="backup-drawer-layer">
+          <button type="button" className="backup-drawer-scrim" aria-label={t("backup.webdavCloseScrim")} onClick={() => setWebdavDrawerOpen(false)} />
+          <aside className="backup-drawer" role="region" aria-labelledby="backup-webdav-drawer-title" tabIndex={0}>
+            <div className="backup-drawer-head">
+              <div>
+                <h4 id="backup-webdav-drawer-title" className="backup-drawer-title">{t("backup.webdavDrawerTitle")}</h4>
+                <span className="backup-drawer-subtitle">{t("backup.webdavDrawerSubtitle")}</span>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm backup-drawer-close" onClick={() => setWebdavDrawerOpen(false)} aria-label={t("backup.webdavClose")}>
+                ✕
+              </button>
+            </div>
+
+            <div className="backup-webdav-panel">
+              <div className="data-section-head backup-webdav-head">
+                <div>
+                  <h4>{t("backup.webdavSettingsTitle")}</h4>
+                </div>
+                {snapshotWebDAVStatus && <span className="backup-webdav-status">{snapshotWebDAVStatus}</span>}
+              </div>
+
+              {snapshotWebDAVError && (
+                <InlineError
+                  title={t("backup.webdavOperationFailed")}
+                  message={snapshotWebDAVError}
+                  extraClassName="backup-webdav-error"
+                />
+              )}
+
+              <div className="backup-webdav-grid">
+                <label className="field">
+                  <span>{t("backup.webdavUrl")}</span>
+                  <input
+                    type="text"
+                    className="search-input"
+                    value={snapshotWebDAV.url}
+                    onChange={(e) => setSnapshotWebDAV((current) => ({ ...current, url: e.target.value }))}
+                  />
+                </label>
+                <label className="field">
+                  <span>{t("backup.webdavUsername")}</span>
+                  <input
+                    type="text"
+                    className="search-input"
+                    value={snapshotWebDAV.username}
+                    onChange={(e) => setSnapshotWebDAV((current) => ({ ...current, username: e.target.value }))}
+                  />
+                </label>
+                <PasswordField
+                  label={t("backup.webdavPassword")}
+                  value={snapshotWebDAV.password}
+                  name="snapshot-webdav-login-password"
+                  autoComplete="current-password"
+                  className="search-input"
+                  onChange={(v) => setSnapshotWebDAV((current) => ({ ...current, password: v }))}
+                />
+                <label className="field">
+                  <span>{t("backup.remoteFolder")}</span>
+                  <input
+                    type="text"
+                    className="search-input"
+                    value={snapshotWebDAV.rootPath}
+                    onChange={(e) => setSnapshotWebDAV((current) => ({ ...current, rootPath: e.target.value }))}
+                  />
+                </label>
+              </div>
+
+              <div className="backup-webdav-actions">
+                <button type="button" className="btn btn-ghost btn-sm" onClick={saveSnapshotWebDAVTarget}>
+                  {t("backup.saveWebdavTarget")}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void testSnapshotWebDAVTarget()}
+                  disabled={snapshotWebDAVBusy === "test"}
+                >
+                  {snapshotWebDAVBusy === "test" ? t("backup.testingWebdav") : t("backup.testWebdav")}
+                </button>
+              </div>
+
+              <div className="data-section-head backup-webdav-head backup-webdav-remote-head">
+                <div>
+                  <h4>{t("backup.webdavListTitle")}</h4>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void refreshRemoteSnapshots()}
+                  disabled={snapshotWebDAVBusy === "list"}
+                >
+                  {snapshotWebDAVBusy === "list" ? t("backup.refreshingRemote") : t("backup.refreshRemoteSnapshots")}
+                </button>
+              </div>
+
+              <div className="backup-remote-list">
+                {remoteSnapshots.length === 0 ? (
+                  <div className="settings-empty">{t("backup.noRemoteSnapshots")}</div>
+                ) : (
+                  remoteSnapshots.map((remote) => (
+                    <div key={remote.path} className="backup-remote-item">
+                      <div className="backup-remote-main">
+                        <strong>{remote.name}</strong>
+                        <span>
+                          {t("backup.remoteSnapshotMeta", {
+                            provider: remote.provider || "-",
+                            configCount: remote.configCount,
+                            size: formatBytes(remote.size),
+                            modifiedAt: formatDateTime(remote.modifiedAt, { fallback: "—" }),
+                          })}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => openImportDialog(remote)}
+                        disabled={snapshotWebDAVBusy === "import"}
+                      >
+                        {t("backup.importRemoteSnapshot", { name: remote.name })}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {packageDialog && (
+        <div className="modal-overlay backup-package-overlay" {...packageOverlayDismiss}>
+          <div ref={packageModalRef} className="modal backup-package-modal" role="dialog" aria-modal="true" aria-labelledby="backup-package-dialog-title">
+            <div className="modal-header">
+              <h4 id="backup-package-dialog-title">
+                {packageDialog.kind === "upload" ? t("backup.packageDialogUploadTitle") : t("backup.packageDialogImportTitle")}
+              </h4>
+              <button type="button" className="modal-x" onClick={closePackageDialog} aria-label={t("common.close")}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body backup-package-body">
+              <p className="backup-package-desc">
+                {packageDialog.kind === "upload" ? t("backup.packageDialogUploadDesc") : t("backup.packageDialogImportDesc")}
+              </p>
+              <div className="backup-package-summary">
+                {packageDialog.kind === "upload" && selectedSnapshot ? (
+                  <>
+                    <strong>
+                      {formatSnapshotName(selectedSnapshot)} · {t("backup.configCount", { count: selectedStats?.totalConfigs ?? 0 })}
+                    </strong>
+                    <span>
+                      {t("backup.packageDialogUploadTarget", {
+                        path: `${(snapshotWebDAV.rootPath || "/confscope/snapshots").replace(/\/+$/, "")}/${selectedSnapshot.name || selectedSnapshot.id}.cssnapshot`,
+                      })}
+                    </span>
+                  </>
+                ) : packageDialog.kind === "import" ? (
+                  <>
+                    <strong>{packageDialog.remote.name}</strong>
+                    <span>{t("backup.packageDialogImportTarget", { path: packageDialog.remote.path })}</span>
+                  </>
+                ) : null}
+              </div>
+              <div className="backup-package-field">
+                <PasswordField
+                  label={t("backup.packagePassword")}
+                  value={packagePassword}
+                  name="snapshot-package-password"
+                  autoComplete="new-password"
+                  className="search-input"
+                  onChange={setPackagePassword}
+                />
+              </div>
+              {snapshotWebDAVError && <InlineError title={t("backup.webdavOperationFailed")} message={snapshotWebDAVError} />}
+              <p className="backup-package-hint">{t("backup.packageDialogPasswordHint")}</p>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-ghost" onClick={closePackageDialog} disabled={packageBusy}>
+                {t("common.cancel")}
+              </button>
+              <button type="button" className="btn btn-primary backup-package-confirm" onClick={() => void confirmPackageDialog()} disabled={packageBusy}>
+                {packageDialog.kind === "upload"
+                  ? snapshotWebDAVBusy === "upload"
+                    ? t("backup.uploadingSnapshot")
+                    : t("backup.packageDialogUploadConfirm")
+                  : snapshotWebDAVBusy === "import"
+                    ? t("backup.importingSnapshot")
+                    : t("backup.packageDialogImportConfirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showDeleteConfirm && (
         <ConfirmModal
-          title={t("backup.delete")}
+          title={t("backup.deleteDialogTitle")}
           message={t("backup.deleteConfirm")}
+          details={[t("backup.deleteDetailAffected"), t("backup.deleteDetailHistory"), t("backup.deleteDetailUnaffected")]}
           confirmLabel={t("common.delete")}
           cancelLabel={t("common.cancel")}
           onConfirm={() => handleDelete(showDeleteConfirm)}

@@ -32,6 +32,8 @@ interface Panel {
 const REGISTERED: string[] = [
   "src/components/About.tsx#modal about-modal",
   "src/components/AlertModal.tsx#modal modal-sm",
+  // 备份快照：上传 / 导入共用同一个打包密码弹层（焦点陷阱 + dialog 语义）。
+  "src/components/BackupView.tsx#modal backup-package-modal",
   "src/components/ConfirmModal.tsx#modal modal-sm",
   "src/components/ConfigBrowser.tsx#modal modal-md browser-replace-modal",
   "src/components/ConfigBrowser.tsx#modal modal-md browser-target-modal",
