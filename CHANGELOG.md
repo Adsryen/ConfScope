@@ -22,6 +22,24 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.4] - 2026-12-16
+
+### Added
+- **SSH 隧道页首次进入自动选中第一条已有档案**：左侧高亮、右侧立即回显配置，经系统凭据库保存的密码也一起读回并计入基线，不会被误判成已修改
+  ([c1d437a](https://github.com/Adsryen/ConfScope/commit/c1d437a) · `src/components/SSHManagerView.tsx`)
+- **档案列表搜索**：按档案名称、主机、用户名或 user@host:port 过滤，无匹配时给出「没有匹配的 SSH 档案」并可一键清空搜索
+  ([c1d437a](https://github.com/Adsryen/ConfScope/commit/c1d437a) · `src/components/SSHManagerView.tsx`)
+- **未保存修改提醒与确认**：表单改动后头部亮起「有未保存的修改」，此时切换其它档案或点「新建 SSH 档案」先弹确认，取消保留现场、放弃才丢弃；保存成功后基线刷新
+  ([c1d437a](https://github.com/Adsryen/ConfScope/commit/c1d437a) · `src/components/SSHManagerView.tsx`)
+
+### Changed
+- **未引用档案删除前先确认**：弹窗写明将移除档案、本地配置与它保存在系统凭据库里的 SSH 凭据且不可恢复；被引用档案仍在点击时直接拦截并展示引用列表，删除图标改为 ×
+  ([c1d437a](https://github.com/Adsryen/ConfScope/commit/c1d437a) · `src/components/SSHManagerView.tsx`)
+- **测试 SSH / 保存动作条吸底常驻**：长表单或较矮窗口滚动时按钮仍贴在底部，不再需要滚到表单末尾；引用关系列表改用琥珀色提示，不再用报错红
+  ([c1d437a](https://github.com/Adsryen/ConfScope/commit/c1d437a) · `src/styles.css`)
+- **SSH 页中英文案同步**：新增搜索占位与空态、删除确认、未保存徽标与放弃确认等文案
+  ([c1d437a](https://github.com/Adsryen/ConfScope/commit/c1d437a) · `src/locales/zh-CN.json`)
+
 ## [1.13.3] - 2026-12-16
 
 ### Added
