@@ -22,6 +22,24 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.13.3] - 2026-12-16
+
+### Added
+- **备份快照：远端备份抽屉 + 打包密码弹层**：WebDAV 连接设置从每份快照详情移到页头「远端备份」抽屉；上传与导入各自在弹层里输入打包密码，仅本次使用、不保存；删除确认补充会受影响与不受影响说明
+  ([3f3397b](https://github.com/Adsryen/ConfScope/commit/3f3397b) · `src/components/BackupView.tsx`)
+- **备份快照：列表搜索与真实指标卡**：快照列表支持按名称、来源连接、命名空间搜索，无匹配时可一键清空；详情展示配置数量、分组数、创建时间与来源连接四张真实指标卡，并用「本地快照」标记说明存储位置
+  ([3f3397b](https://github.com/Adsryen/ConfScope/commit/3f3397b) · `src/components/BackupView.tsx`)
+- **任务中心：详情取消、失败横幅与结果摘要**：运行中或待执行且可取消的任务在详情头部即可取消；失败任务显示「任务未完成：N 项失败，M 项已完成」与错误详情；结束的任务用摘要卡展示已完成、失败与总计
+  ([3f3397b](https://github.com/Adsryen/ConfScope/commit/3f3397b) · `src/components/TaskCenter.tsx`)
+- **操作历史：回退提示条分层**：可回退记录在标题下给绿色提示条与回退/沙箱按钮，不可回退记录给琥珀色提示条并说明具体原因
+  ([3f3397b](https://github.com/Adsryen/ConfScope/commit/3f3397b) · `src/components/OperationHistoryView.tsx`)
+
+### Changed
+- **数据管理四页统一新版视觉**：备份快照、操作历史、任务中心、审计日志统一页头、胶囊徽标、卡片化主从区与选中态、居中空态卡、等宽事件类型；备份详情改用真实指标卡（配置数量、分组数、创建时间、来源连接）
+  ([3f3397b](https://github.com/Adsryen/ConfScope/commit/3f3397b) · `src/styles.css`)
+- **设计与业务状态文档同步**：设计稿新增改版设计帧与旧版对照，业务状态文档补齐状态盘点与落地口径
+  ([3f3397b](https://github.com/Adsryen/ConfScope/commit/3f3397b) · `docs/design/ui-real-states.md`)
+
 ## [1.13.2] - 2026-12-15
 
 ### Added
