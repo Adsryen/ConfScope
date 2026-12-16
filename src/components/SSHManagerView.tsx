@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { probeSSHHostKey, testSSHConnection, trustSSHHostKey, type HostKeyStatus } from "../api/ssh";
 import { useTranslation } from "../i18n";
 import type { Connection, SSHConfig } from "../store/connections";
@@ -50,6 +50,11 @@ const emptyDraft = (): Draft => ({
   },
 });
 
+/** 判断「用户改没改过」的基线指纹：只看名称与配置，不含凭据回读快照等辅助字段。 */
+function draftFingerprint(draft: Pick<Draft, "name" | "config">): string {
+  return JSON.stringify({ name: draft.name, config: normalizeSSHConfig(draft.config) });
+}
+
 function fallbackLatencyText(startedAt: number): string {
   return `${Math.max(1, Date.now() - startedAt)}ms`;
 }
@@ -86,6 +91,10 @@ export default function SSHManagerView({ connections }: Props) {
   // 主机密钥裁决未通过时挂起确认/阻断弹层。config 用探测那一刻的快照：
   // 确认并连接时再走完整流程，不会读到用户在弹层里改动的草稿（弹层有焦点陷阱，实际上改不到）。
   const [hostKeyPrompt, setHostKeyPrompt] = useState<{ status: HostKeyStatus; config: SSHConfig } | null>(null);
+  const [pendingDeleteProfile, setPendingDeleteProfile] = useState<SSHProfile | null>(null);
+  const [profileQuery, setProfileQuery] = useState("");
+  const [pendingDiscard, setPendingDiscard] = useState<{ kind: "new" } | { kind: "profile"; profile: SSHProfile } | null>(null);
+  const baselineRef = useRef<string>(draftFingerprint(emptyDraft()));
 
   const referencedProfileIds = new Set(connections.map((conn) => conn.sshProfileId).filter(Boolean));
   const referencedProfiles = profiles.filter((profile) => referencedProfileIds.has(profile.id)).length;
@@ -98,6 +107,15 @@ export default function SSHManagerView({ connections }: Props) {
   const storedSecretLabels = SSH_SECRET_FIELDS.filter((field) => draft.secretRefs?.[field]?.status === "stored").map(
     (field) => t(SSH_SECRET_LABEL_KEYS[field])
   );
+  const normalizedProfileQuery = profileQuery.trim().toLowerCase();
+  const visibleProfiles = normalizedProfileQuery
+    ? profiles.filter((profile) => {
+        const haystack = [profile.name, profile.config.host, profile.config.username, `${profile.config.username}@${profile.config.host}:${profile.config.port || 22}`]
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(normalizedProfileQuery);
+      })
+    : profiles;
   const currentTestKey = sshTestKey(draft.config);
   const testingCurrent = testingKey === currentTestKey;
 
@@ -108,9 +126,40 @@ export default function SSHManagerView({ connections }: Props) {
 
   const refresh = () => setProfiles(loadSSHProfiles());
 
-  const newProfile = () => {
-    setDraft(emptyDraft());
+  const isDraftDirty = () => draftFingerprint(draft) !== baselineRef.current;
+
+  const resetToNewProfile = () => {
+    const fresh = emptyDraft();
+    baselineRef.current = draftFingerprint(fresh);
+    setDraft(fresh);
     clearTransient();
+  };
+
+  const newProfile = () => {
+    if (isDraftDirty()) {
+      setPendingDiscard({ kind: "new" });
+      return;
+    }
+    resetToNewProfile();
+  };
+
+  const requestOpenProfile = (profile: SSHProfile) => {
+    if (isDraftDirty()) {
+      setPendingDiscard({ kind: "profile", profile });
+      return;
+    }
+    void openProfile(profile);
+  };
+
+  const confirmDiscard = () => {
+    const pending = pendingDiscard;
+    if (!pending) return;
+    setPendingDiscard(null);
+    if (pending.kind === "new") {
+      resetToNewProfile();
+      return;
+    }
+    void openProfile(pending.profile);
   };
 
   const setConfig = (patch: Partial<SSHConfig>) => {
@@ -128,13 +177,15 @@ export default function SSHManagerView({ connections }: Props) {
    */
   const openProfile = async (profile: SSHProfile) => {
     const snapshot = await loadSSHSecretsForEdit(profile.config, profile.sshSecretRefs);
-    setDraft({
+    const nextDraft: Draft = {
       id: profile.id,
       name: profile.name,
       config: normalizeSSHConfig({ ...profile.config, ...snapshot.values }),
       secretRefs: profile.sshSecretRefs,
       secretBaseline: snapshot.baseline,
-    });
+    };
+    baselineRef.current = draftFingerprint(nextDraft);
+    setDraft(nextDraft);
     clearTransient();
     const secretFields = (names: string[]) => names.map((field) => t(SSH_SECRET_LABEL_KEYS[field as SSHSecretField])).join(" / ");
     if (snapshot.unavailable.length > 0) {
@@ -147,9 +198,15 @@ export default function SSHManagerView({ connections }: Props) {
     }
   };
 
-  const edit = (profile: SSHProfile) => {
-    void openProfile(profile);
-  };
+  const autoSelectedRef = useRef(false);
+  useEffect(() => {
+    if (autoSelectedRef.current) return;
+    autoSelectedRef.current = true;
+    const list = loadSSHProfiles();
+    if (list.length > 0) void openProfile(list[0]);
+    // 只在首次挂载时自动选中第一条已有档案；之后切换由用户主动触发（带未保存修改确认）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 端口非法的唯一判据（R24）：与输入框下的行内错误、保存按钮的禁用与 title 同源，不再各写一套
   const portBlock = sshPortIssues(draft.config, {
@@ -213,7 +270,9 @@ export default function SSHManagerView({ connections }: Props) {
       sshSecretRefs: secretRefs,
     });
     // 表单继续显示用户刚填的值（明文只在内存这一份），落盘的那份该清的已经清了。
-    setDraft({ id: saved.id, name: saved.name, config, secretRefs, secretBaseline });
+    const savedDraft: Draft = { id: saved.id, name: saved.name, config, secretRefs, secretBaseline };
+    baselineRef.current = draftFingerprint(savedDraft);
+    setDraft(savedDraft);
     refresh();
     const savedText = t("settings.sshProfileSaved");
     setMessage({ ok: !settleFailed, text: settleFailed ? `${savedText}｜${settleFailed}` : savedText });
@@ -230,12 +289,19 @@ export default function SSHManagerView({ connections }: Props) {
       setMessage({ ok: false, text: t('settings.sshProfileDeleteBlocked').replace("{count}", String(refs.length)) });
       return;
     }
+    setPendingDeleteProfile(profile);
+  };
+
+  const confirmRemoveProfile = () => {
+    const profile = pendingDeleteProfile;
+    if (!profile) return;
     deleteSSHProfile(profile.id);
-    if (draft.id === profile.id) newProfile();
+    if (draft.id === profile.id) resetToNewProfile();
     refresh();
     setMessage({ ok: true, text: t('settings.sshProfileDeleted') });
     setBlockedRefs([]);
     setPendingSaveImpact(false);
+    setPendingDeleteProfile(null);
   };
 
   // 探测先行（r104）：先问主机密钥裁决，trusted 才真正拨号；
@@ -403,15 +469,35 @@ export default function SSHManagerView({ connections }: Props) {
             <h4>{t('settings.sshProfiles')}</h4>
             <p>{t('ssh.profileListSubtitle')}</p>
           </div>
+          {profiles.length > 0 && (
+            <div className="ssh-profile-search-row">
+              <input
+                type="text"
+                className="ssh-profile-search-input"
+                value={profileQuery}
+                onChange={(e) => setProfileQuery(e.target.value)}
+                placeholder={t('ssh.searchPlaceholder')}
+                aria-label={t('ssh.searchPlaceholder')}
+              />
+            </div>
+          )}
           <div className="ssh-profile-list">
             {profiles.length === 0 && <div className="settings-empty">{t('settings.noSSHProfiles')}</div>}
-            {profiles.map((profile) => {
+            {profiles.length > 0 && visibleProfiles.length === 0 && (
+              <div className="ssh-profile-search-empty" role="status">
+                <span>{t('ssh.searchEmpty')}</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setProfileQuery("")}>
+                  {t('ssh.clearSearch')}
+                </button>
+              </div>
+            )}
+            {visibleProfiles.map((profile) => {
               const refs = listSSHProfileReferences(profile.id, t);
               // 端点一行摆三个字段，窄列表里必然截断 → title 用同一段文本兜住全文
               const endpoint = `${profile.config.username}@${profile.config.host}:${profile.config.port || 22}`;
               return (
                 <div className={`ssh-profile-item${draft.id === profile.id ? " active" : ""}`} key={profile.id}>
-                  <button className="ssh-profile-main" onClick={() => edit(profile)}>
+                  <button className="ssh-profile-main" onClick={() => requestOpenProfile(profile)}>
                     <span className="ssh-profile-name" title={profile.name}>
                       {profile.name}
                     </span>
@@ -429,7 +515,7 @@ export default function SSHManagerView({ connections }: Props) {
                     aria-label={t("common.delete")}
                     onClick={() => void remove(profile)}
                   >
-                    x
+                    ×
                   </button>
                 </div>
               );
@@ -446,6 +532,7 @@ export default function SSHManagerView({ connections }: Props) {
             <div className="ssh-detail-badges">
               <span>{draft.config.authType === "key" ? t('connection.keyAuth') : t('connection.passwordAuth')}</span>
               <span>{selectedRefs.length ? t('ssh.referenceCount').replace("{count}", String(selectedRefs.length)) : t('ssh.noReferencesShort')}</span>
+              {draftFingerprint(draft) !== baselineRef.current && <span className="ssh-unsaved-badge">{t('ssh.unsavedBadge')}</span>}
             </div>
           </div>
 
@@ -621,6 +708,28 @@ export default function SSHManagerView({ connections }: Props) {
           </div>
         </section>
 
+        {pendingDiscard && (
+          <ConfirmModal
+            title={t('ssh.discardTitle')}
+            message={pendingDiscard.kind === "new" ? t('ssh.discardNewMessage') : t('ssh.discardOpenMessage', { name: pendingDiscard.profile.name })}
+            confirmLabel={t('ssh.discardConfirm')}
+            cancelLabel={t('common.cancel')}
+            danger
+            onConfirm={confirmDiscard}
+            onCancel={() => setPendingDiscard(null)}
+          />
+        )}
+        {pendingDeleteProfile && (
+          <ConfirmModal
+            title={t('ssh.deleteTitle')}
+            message={t('ssh.deleteConfirm', { name: pendingDeleteProfile.name })}
+            confirmLabel={t('common.delete')}
+            cancelLabel={t('common.cancel')}
+            danger
+            onConfirm={confirmRemoveProfile}
+            onCancel={() => setPendingDeleteProfile(null)}
+          />
+        )}
         {/* 首次未知主机：四条事实进 details（主机:端口 / 算法 / SHA256 指纹 / 记录文件），
             指纹是纯文本要点，word-break 折行不截断，天然可选中复制。 */}
         {hostKeyPrompt && hostKeyPrompt.status.status === "hostKeyUnknown" && (

@@ -12130,3 +12130,53 @@ button.diff-workflow-step-btn:hover {
   font-weight: 600;
   color: var(--green);
 }
+/* SSH 隧道页：档案列表搜索、未引用档案删除确认、引用关系用琥珀提示而非报错红。 */
+.ssh-profile-search-row {
+  padding: 10px 10px 0;
+}
+.ssh-profile-search-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 12px;
+}
+.ssh-profile-search-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.ssh-profile-search-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 10px;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-align: center;
+}
+.settings-ref-list.ssh-ref-list {
+  border-color: rgba(215, 186, 125, 0.4);
+  background: rgba(215, 186, 125, 0.1);
+  color: var(--amber);
+}
+/* SSH 隧道：动作条在长表单里吸底，「有未保存的修改」用琥珀徽标提示。 */
+.page-surface.ssh-manager-page .ssh-form-column > .conn-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  margin-top: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg2);
+  box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.28);
+}
+.ssh-detail-badges .ssh-unsaved-badge {
+  color: var(--amber);
+  border-color: rgba(215, 186, 125, 0.4);
+  background: rgba(215, 186, 125, 0.1);
+}

@@ -338,6 +338,20 @@ describe("SSHManagerView", () => {
       expect(goApp.DeleteLargeSecret).toHaveBeenCalledWith({ namespace: "ssh-profile", ownerId: "ssh-prod", field: "password" });
       expect(storedProfiles()[0].sshSecretRefs).toBeUndefined();
     });
+
+  it("自动回显凭据库密码后不算已修改：点新建不弹放弃确认", async () => {
+    seedMigratedProfile();
+    renderSSHManager();
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(inputByLabel("SSH 密码")).toHaveValue("vault-secret");
+    expect(screen.queryByText("有未保存的修改")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "新建 SSH 档案" }));
+    expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
+    expect(inputByLabel("档案名称")).toHaveValue("");
+  });
   });
 
   it("tests SSH profiles and shows latency", async () => {
@@ -561,5 +575,123 @@ describe("SSHManagerView", () => {
     await flushPromises();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(goApp.TestSSHConnection).not.toHaveBeenCalled();
+  });
+
+  function seedProfiles() {
+    const base = { port: 22, authType: "password", password: "secret", createdAt: "2026-06-29T00:00:00Z", updatedAt: "2026-06-29T00:00:00Z" };
+    localStorage.setItem("cs.sshProfiles", JSON.stringify([
+      { id: "ssh-prod", name: "生产跳板机", config: { ...base, host: "jump.example.com", username: "ops" } },
+      { id: "ssh-test", name: "测试跳板机", config: { ...base, host: "test.example.com", username: "tester" } },
+      { id: "ssh-corp", name: "公司堡垒机", config: { ...base, host: "10.0.0.5", username: "admin" } },
+    ]));
+  }
+
+  it("未引用档案删除前弹确认：取消保留，确认才移除", async () => {
+    seedProfiles();
+    renderSSHManager();
+    expect(screen.getByText("生产跳板机")).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByTitle("删除")[0]);
+    expect(screen.getByText("删除 SSH 档案？")).toBeInTheDocument();
+    expect(screen.getByText(/将移除档案「生产跳板机」/)).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("cs.sshProfiles") || "[]")).toHaveLength(3);
+
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    expect(JSON.parse(localStorage.getItem("cs.sshProfiles") || "[]")).toHaveLength(3);
+    expect(screen.queryByText("删除 SSH 档案？")).toBeNull();
+
+    fireEvent.click(screen.getAllByTitle("删除")[0]);
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "删除" }));
+    });
+    expect(JSON.parse(localStorage.getItem("cs.sshProfiles") || "[]").map((item: { name: string }) => item.name)).toEqual(["测试跳板机", "公司堡垒机"]);
+    expect(screen.getByText("SSH 配置档案已删除")).toBeInTheDocument();
+  });
+
+  it("档案列表可按名称、主机或用户名筛选，无匹配时可清空搜索", () => {
+    seedProfiles();
+    renderSSHManager();
+    const search = screen.getByLabelText("搜索档案名称 / 主机 / 用户名");
+
+    fireEvent.change(search, { target: { value: "test.example" } });
+    expect(screen.getByText("测试跳板机")).toBeInTheDocument();
+    expect(screen.queryByText("生产跳板机")).toBeNull();
+
+    fireEvent.change(search, { target: { value: "ops" } });
+    expect(screen.getByText("生产跳板机")).toBeInTheDocument();
+    expect(screen.queryByText("测试跳板机")).toBeNull();
+    expect(screen.queryByText("公司堡垒机")).toBeNull();
+
+    fireEvent.change(search, { target: { value: "no-such-host" } });
+    expect(screen.getByText("没有匹配的 SSH 档案")).toBeInTheDocument();
+    expect(screen.queryByText("生产跳板机")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+    expect(screen.getByText("生产跳板机")).toBeInTheDocument();
+    expect(screen.getByText("测试跳板机")).toBeInTheDocument();
+    expect(screen.getByText("公司堡垒机")).toBeInTheDocument();
+  });
+
+  it("首次进入自动选中第一条已有 SSH 档案", async () => {
+    seedProfiles();
+    renderSSHManager();
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(inputByLabel("档案名称")).toHaveValue("生产跳板机");
+    expect(inputByLabel("SSH 服务器地址")).toHaveValue("jump.example.com");
+    expect(screen.queryByText("有未保存的修改")).toBeNull();
+    expect(document.querySelector(".ssh-profile-item.active")?.textContent).toContain("生产跳板机");
+  });
+
+  it("有未保存修改时切换档案先确认：取消保留改动，放弃后才打开目标档案", async () => {
+    seedProfiles();
+    renderSSHManager();
+    await act(async () => {
+      await flushPromises();
+    });
+    fireEvent.change(inputByLabel("SSH 服务器地址"), { target: { value: "changed.example.com" } });
+    expect(screen.getByText("有未保存的修改")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("测试跳板机"));
+    expect(screen.getByText("放弃未保存的修改？")).toBeInTheDocument();
+    expect(screen.getByText(/打开档案「测试跳板机」会丢弃当前表单里尚未保存的修改/)).toBeInTheDocument();
+    expect(inputByLabel("SSH 服务器地址")).toHaveValue("changed.example.com");
+
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
+    expect(inputByLabel("SSH 服务器地址")).toHaveValue("changed.example.com");
+
+    fireEvent.click(screen.getByText("测试跳板机"));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "放弃修改" }));
+      await flushPromises();
+    });
+    expect(inputByLabel("档案名称")).toHaveValue("测试跳板机");
+    expect(inputByLabel("SSH 服务器地址")).toHaveValue("test.example.com");
+    expect(screen.queryByText("有未保存的修改")).toBeNull();
+  });
+
+  it("有未保存修改时点新建先确认：取消保留表单，放弃后回到空白新建", async () => {
+    seedProfiles();
+    renderSSHManager();
+    await act(async () => {
+      await flushPromises();
+    });
+    fireEvent.change(inputByLabel("档案名称"), { target: { value: "临时修改的跳板机" } });
+    expect(screen.getByText("有未保存的修改")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "新建 SSH 档案" }));
+    expect(screen.getByText("放弃未保存的修改？")).toBeInTheDocument();
+    expect(screen.getByText("新建档案会丢弃当前表单里尚未保存的修改。")).toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    expect(inputByLabel("档案名称")).toHaveValue("临时修改的跳板机");
+
+    fireEvent.click(screen.getByRole("button", { name: "新建 SSH 档案" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "放弃修改" }));
+    expect(inputByLabel("档案名称")).toHaveValue("");
+    expect(inputByLabel("SSH 服务器地址")).toHaveValue("");
+    expect(screen.queryByText("有未保存的修改")).toBeNull();
   });
 });
