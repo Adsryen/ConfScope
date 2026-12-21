@@ -33,6 +33,9 @@ import { clearToken, listNamespaces, probeServiceForConnection, testConnection, 
 import { selectLocalSnapshotDirectory, validateLocalSnapshotDirectory, type LocalSnapshotValidation } from "../api/app";
 import { useTranslation } from "../i18n";
 import { localizeDefaultName, sourceLabel } from "../lib/defaultNameCopy";
+import { ignorePresetOptions } from "../lib/ignoreKeyPresets";
+import { openIgnorePresetSettings } from "../lib/ignorePresetNavigation";
+import { useSettings } from "../lib/useSettings";
 import CopyButton from "./CopyButton";
 import NumberField from "./NumberField";
 import { PORT_MAX, PORT_MIN, SSH_DEFAULT_PORT, portIssue, sshPortIssues } from "../lib/ports";
@@ -233,7 +236,14 @@ function looksLikeConfigCenterResponse(message: string): boolean {
     text.includes("invalid access key") ||
     text.includes("invalid signature") ||
     text.includes("forbidden") ||
-    text.includes("unauthorized")
+    text.includes("unauthorized") ||
+    // MSE 的鉴权拒绝已由 Go 侧翻译成面向用户的错误（不是原始英文报文）：
+    // 能拿到这句话说明请求已经穿过隧道并被配置中心回应，不能归因成 SSH/本地转发失败。
+    text.includes("accesskey 鉴权未通过") ||
+    text.includes("mse 连接缺少 accesskey") ||
+    text.includes("accesskeyid can't be null") ||
+    text.includes("invalid access key") ||
+    text.includes("check signature failed")
   );
 }
 
@@ -377,6 +387,20 @@ function connectionLabelMeta(conn: Pick<Connection, "name" | "sourceName">): str
   return label && label !== sourceName ? label : "";
 }
 
+function normalizedConnSearchText(value: string): string {
+  return value.toLowerCase().normalize("NFKC");
+}
+
+/** 模糊匹配的加分项：查询词按字符顺序散落在文本里也算命中（如「阿里中服」匹配「阿里云-中间件服务器」）。 */
+function isOrderedSubsequence(needle: string, haystack: string): boolean {
+  let index = 0;
+  for (const ch of haystack) {
+    if (ch === needle[index]) index += 1;
+    if (index === needle.length) return true;
+  }
+  return needle.length === 0;
+}
+
 function copyLabel(value: string | undefined, fallback: string, suffix: string): string {
   const base = value?.trim() || fallback;
   return base.includes(suffix) ? base : `${base}${suffix}`;
@@ -463,6 +487,8 @@ function SshLockIcon() {
 
 export default function ConnectionManager({ onClose, onChange, embedded = false }: Props) {
   const { t } = useTranslation();
+  // 忽略键预设是全局设置：挂载读一次 + 订阅更新，保证设置页改完预设后这里立刻跟上。
+  const settings = useSettings();
   const defaultNewEnvironment = t("connection.environmentDev");
   // 轮47 R47-02：惰性初值。原来 useState(loadConnections()) 每次渲染都解析一遍磁盘再丢弃
   // （实测每轮 5.8 µs，60 条连接时 69.8 µs）——React 只消费首帧返回值，其余全是白读。
@@ -488,6 +514,9 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [activeProject, setActiveProject] = useState(emptyDraft(defaultNewEnvironment).projectName ?? DEFAULT_PROJECT_NAME);
+  // 项目文件夹默认全部折叠：只记「当前已展开」的项目名；新建 / 保存 / 打开连接时会自动加入展开集合。
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
+  const [connectionSearch, setConnectionSearch] = useState("");
   const [activeEnvironment, setActiveEnvironment] = useState(emptyDraft(defaultNewEnvironment).environmentName ?? defaultNewEnvironment);
   const [creatingProject, setCreatingProject] = useState(false);
   const [renamingProject, setRenamingProject] = useState<{ oldName: string; value: string } | null>(null);
@@ -554,6 +583,12 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
       password: distribution === "aliyun-mse" ? "" : d.password,
     }));
   };
+
+  const presetOptions = ignorePresetOptions(settings);
+  const globalPresetName = presetOptions.find((opt) => opt.isGlobalDefault)?.name ?? t("ignorePresets.managerTitle");
+  const draftPresetId = draft.defaultIgnorePresetId ?? "";
+  // 被删除/未知的引用：保留原值并补一个占位项，避免原生 select 落到空选中且控制台告警。
+  const draftPresetMissing = draftPresetId !== "" && !presetOptions.some((opt) => opt.id === draftPresetId);
 
   const setSSH = (patch: Partial<SSHConfig>) => {
     setDraft((d) => ({
@@ -666,7 +701,34 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     setShowSSHConfig(true);
   };
 
-  const groupedConnections = list.reduce<{ project: string; environments: { environment: string; connections: Connection[] }[] }[]>(
+  const connSearchTokens = normalizedConnSearchText(connectionSearch.trim()).split(/\s+/).filter(Boolean);
+  const connectionMatchesSearch = (conn: Connection): boolean => {
+    if (connSearchTokens.length === 0) return true;
+    const haystack = normalizedConnSearchText(
+      [
+        sourceLabel(conn, t),
+        connectionLabelMeta(conn),
+        conn.name,
+        conn.sourceName,
+        conn.projectName,
+        connectionProjectName(conn),
+        conn.environmentName,
+        connectionEnvironmentName(conn),
+        localizeDefaultName(connectionEnvironmentName(conn), t),
+        sourceAddress(conn),
+        conn.provider ?? "",
+        conn.sourceType ?? "",
+        conn.defaultNamespace ?? "",
+        conn.defaultGroup ?? "",
+        conn.username ?? "",
+        ...(conn.tags ?? []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+    );
+    return connSearchTokens.every((token) => haystack.includes(token) || (token.length >= 2 && isOrderedSubsequence(token, haystack)));
+  };
+  const allGroupedConnections = list.reduce<{ project: string; environments: { environment: string; connections: Connection[] }[] }[]>(
     (projects, conn) => {
       const project = connectionProjectName(conn);
       const environment = connectionEnvironmentName(conn);
@@ -685,7 +747,20 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     },
     []
   );
-  const projectOptions = groupedConnections.map((project) => project.project);
+  const projectOptions = allGroupedConnections.map((project) => project.project);
+  const groupedConnections =
+    connSearchTokens.length === 0
+      ? allGroupedConnections
+      : allGroupedConnections
+          .map((project) => ({
+            project: project.project,
+            environments: project.environments
+              .map((env) => ({ environment: env.environment, connections: env.connections.filter(connectionMatchesSearch) }))
+              .filter((env) => env.connections.length > 0),
+          }))
+          .filter((project) => project.environments.length > 0);
+  // 搜索时临时忽略折叠状态，保证命中项一定可见；清空搜索后恢复各项目原来的折叠/展开。
+  const isProjectCollapsed = (projectName: string) => connSearchTokens.length === 0 && !expandedProjects.has(projectName);
   const environmentPresets = [
     t("connection.environmentDev"),
     t("connection.environmentTest"),
@@ -838,6 +913,24 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
   const storedSSHSecretLabels = (fields: readonly SSHSecretField[]) =>
     fields.filter((field) => draft.sshSecretRefs?.[field]?.status === "stored").map((field) => t(SSH_SECRET_LABEL_KEYS[field]));
 
+  const expandProject = (projectName: string) => {
+    setExpandedProjects((current) => {
+      if (current.has(projectName)) return current;
+      const next = new Set(current);
+      next.add(projectName);
+      return next;
+    });
+  };
+
+  const toggleProjectExpanded = (projectName: string) => {
+    setExpandedProjects((current) => {
+      const next = new Set(current);
+      if (next.has(projectName)) next.delete(projectName);
+      else next.add(projectName);
+      return next;
+    });
+  };
+
   const startNew = (projectName = activeProject, environmentName = activeEnvironment) => {
     openSeqRef.current += 1;
     const next = {
@@ -847,6 +940,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     };
     setActiveProject(next.projectName ?? DEFAULT_PROJECT_NAME);
     setActiveEnvironment(next.environmentName ?? defaultNewEnvironment);
+    expandProject(next.projectName ?? DEFAULT_PROJECT_NAME);
     setDraft(next);
     setCreatingProject(!projectOptions.includes((next.projectName ?? "").trim()));
     setTestMsg(null);
@@ -869,6 +963,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
       loadSSHSecretsForEdit(c.sshConfig, c.sshSecretRefs),
     ]);
     if (openSeqRef.current !== seq) return;
+    expandProject(connectionProjectName(c));
     setActiveProject(connectionProjectName(c));
     setActiveEnvironment(connectionEnvironmentName(c));
     setDraft({
@@ -1015,6 +1110,12 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     }
   };
 
+  /** 点击项目文件夹整行：选中上下文，同时像文件夹一样展开 / 收起；搜索态下结果已强制展开，不再切换。 */
+  const handleProjectTitleClick = (projectName: string) => {
+    selectContext(projectName);
+    if (connSearchTokens.length === 0) toggleProjectExpanded(projectName);
+  };
+
   const commitProjectRename = () => {
     if (!renamingProject) return;
     const nextName = renamingProject.value.trim();
@@ -1026,6 +1127,14 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     setList(next);
     onChange(next);
     if (activeProject === renamingProject.oldName) setActiveProject(nextName);
+    // 重命名只是换了文件夹名：原本展开的继续保持展开（默认折叠后尤其不能把正在看的项目藏起来）。
+    setExpandedProjects((current) => {
+      if (!current.has(renamingProject.oldName)) return current;
+      const updated = new Set(current);
+      updated.delete(renamingProject.oldName);
+      updated.add(nextName);
+      return updated;
+    });
     setDraft((d) => ({
       ...d,
       projectName: (d.projectName ?? DEFAULT_PROJECT_NAME) === renamingProject.oldName ? nextName : d.projectName,
@@ -1221,6 +1330,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     const savedEnvironment = connectionEnvironmentName(saved);
     setActiveProject(savedProject);
     setActiveEnvironment(savedEnvironment);
+    expandProject(savedProject);
     setCreatingProject(false); // 刚落盘的项目必然已经在名册里
     setDraft({
       ...saved,
@@ -1472,14 +1582,65 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
           <button className="btn btn-primary btn-sm conn-create-btn" onClick={() => startNew()}>
             {t("connection.addSource")}
           </button>
+          {list.length > 0 && (
+            <div className="conn-search-row">
+              <input
+                type="text"
+                className="conn-search-input"
+                value={connectionSearch}
+                onChange={(e) => setConnectionSearch(e.target.value)}
+                placeholder={t("connection.searchPlaceholder")}
+                aria-label={t("connection.searchPlaceholder")}
+              />
+              {connectionSearch && (
+                <button
+                  type="button"
+                  className="conn-search-clear"
+                  title={t("connection.clearSearch")}
+                  aria-label={t("connection.clearSearch")}
+                  onClick={() => setConnectionSearch("")}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
           {list.length === 0 && <div className="conn-empty">{t("connection.noConnections")}</div>}
+          {list.length > 0 && groupedConnections.length === 0 && (
+            <div className="conn-search-empty" role="status">
+              <span>{t("connection.searchEmpty")}</span>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConnectionSearch("")}>
+                {t("connection.resetSearch")}
+              </button>
+            </div>
+          )}
           {groupedConnections.map((project) => (
             <div className="conn-group" key={project.project}>
               <div
                 className={`conn-group-title${activeProject === project.project ? " active" : ""}`}
-                onClick={() => selectContext(project.project)}
-                {...clickableRowProps(() => selectContext(project.project), { role: "group", selected: activeProject === project.project })}
+                onClick={() => handleProjectTitleClick(project.project)}
+                {...clickableRowProps(() => handleProjectTitleClick(project.project), { role: "group", selected: activeProject === project.project })}
               >
+                {connSearchTokens.length === 0 && renamingProject?.oldName !== project.project && (
+                  <button
+                    type="button"
+                    className="conn-tree-btn conn-tree-toggle"
+                    aria-expanded={!isProjectCollapsed(project.project)}
+                    aria-label={t(isProjectCollapsed(project.project) ? "connection.expandProject" : "connection.collapseProject", {
+                      name: project.project,
+                    })}
+                    title={t(isProjectCollapsed(project.project) ? "connection.expandProject" : "connection.collapseProject", {
+                      name: project.project,
+                    })}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleProjectExpanded(project.project);
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    {isProjectCollapsed(project.project) ? "▸" : "▾"}
+                  </button>
+                )}
                 {renamingProject?.oldName === project.project ? (
                   <input
                     type="text"
@@ -1500,6 +1661,16 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
                 ) : (
                   <span className="conn-group-name" title={project.project}>
                     {project.project}
+                  </span>
+                )}
+                {renamingProject?.oldName !== project.project && (
+                  <span
+                    className="conn-group-count"
+                    title={t("connection.projectConnectionCount", {
+                      count: project.environments.reduce((sum, env) => sum + env.connections.length, 0),
+                    })}
+                  >
+                    {project.environments.reduce((sum, env) => sum + env.connections.length, 0)}
                   </span>
                 )}
                 <div className="conn-tree-actions">
@@ -1527,7 +1698,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
                   </button>
                 </div>
               </div>
-              {project.environments.map((env) => (
+              {!isProjectCollapsed(project.project) && project.environments.map((env) => (
                 <div className="conn-env-group" key={`${project.project}/${env.environment}`}>
                   <div
                     className={`conn-env-title${
@@ -1776,6 +1947,30 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
                   </select>
                 </label>
               )}
+            </div>
+            <div className="field-row conn-preset-row">
+              <label className="field conn-preset-field">
+                <FieldLabel {...fieldLabelProps}>{t("connection.defaultIgnorePreset")}</FieldLabel>
+                <select
+                  className="search-input wide"
+                  aria-label={t("connection.defaultIgnorePreset")}
+                  value={draftPresetId}
+                  onChange={(e) => set({ defaultIgnorePresetId: e.target.value || undefined })}
+                >
+                  <option value="">{t("connection.defaultIgnorePresetGlobal", { name: globalPresetName })}</option>
+                  {draftPresetMissing && <option value={draftPresetId}>{t("connection.defaultIgnorePresetMissing")}</option>}
+                  {presetOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.name}
+                      {opt.isGlobalDefault ? ` · ${t("connection.globalPresetTag")}` : ""}
+                    </option>
+                  ))}
+                </select>
+                <div className="field-hint">{t("connection.defaultIgnorePresetHelp")}</div>
+              </label>
+              <button type="button" className="btn btn-ghost btn-sm conn-preset-manage" onClick={() => openIgnorePresetSettings()}>
+                {t("connection.managePresets")}
+              </button>
             </div>
           </section>
 

@@ -107,7 +107,10 @@ function saved(): ReturnType<typeof loadConnections>[number] {
 }
 
 async function openSeed() {
-  const row = within(screen.getByText("已保存连接").closest(".conn-list") as HTMLElement)
+  const listEl = screen.getByText("已保存连接").closest(".conn-list") as HTMLElement;
+  // 项目文件夹默认折叠：列表里还没有可见连接时，先点项目标题展开。
+  if (!listEl.querySelector(".conn-item")) fireEvent.click(within(listEl).getByText("订单系统"));
+  const row = within(listEl)
     .getByText("本地快照")
     .closest(".conn-item") as HTMLElement;
   await act(async () => {
@@ -240,7 +243,9 @@ describe("本地快照连接的保存与表单分化（r145）", () => {
     seedLocalConnection();
     renderManager();
 
-    const row = within(screen.getByText("已保存连接").closest(".conn-list") as HTMLElement).getByText("只读");
+    const listEl = screen.getByText("已保存连接").closest(".conn-list") as HTMLElement;
+    fireEvent.click(within(listEl).getByText("订单系统"));
+    const row = within(listEl).getByText("只读");
     expect(row).toHaveAttribute("title", expect.stringContaining("写不回去"));
   });
 

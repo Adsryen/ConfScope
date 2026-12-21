@@ -230,6 +230,8 @@ describe("ConnectionManager", () => {
       ])
     );
     renderManager(vi.fn());
+    // 项目文件夹默认折叠：先点开「订单系统」才看得到里面的连接。
+    fireEvent.click(within(connectionList()).getByText("订单系统"));
 
     const item = within(connectionList()).getByText("云上公网").closest(".conn-item") as HTMLElement;
     // 打开表单要先读一次凭据库（轮142 C），所以这一下点击不再是同步铺好草稿。
@@ -705,6 +707,27 @@ describe("ConnectionManager", () => {
     expect(clipboardMocks.copyText).toHaveBeenCalledWith(expect.stringContaining(rawError));
   });
 
+  it("classifies MSE AccessKey rejection as a config-center auth failure, not a local tunnel failure", async () => {
+    const rawError =
+      "阿里云 AccessKey 鉴权未通过: 请求已带 AccessKey 签名仍被拒绝：请确认这个 AccessKey 属于该实例所在的阿里云账号、仍在有效期内，并且拥有该命名空间的配置读写权限";
+    apiMocks.testConnection.mockRejectedValueOnce(new Error(rawError));
+    renderManager();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "连接方式" }), { target: { value: "ssh" } });
+    fireEvent.change(fieldByLabel("SSH 服务器地址"), { target: { value: "jump.example.com" } });
+    fireEvent.change(fieldByLabel("SSH 用户名"), { target: { value: "ops" } });
+    fireEvent.change(fieldByLabel("SSH 密码"), { target: { value: "ssh-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "连接测试" }));
+
+    expect(await screen.findByText("连接测试失败")).toBeInTheDocument();
+    expect(screen.getByText("已到达配置中心链路，接口返回失败，请按接口错误排查鉴权、路径、命名空间或 MSE 签名配置。")).toBeInTheDocument();
+    expect(screen.getByText("SSH 配置").closest(".test-trace-step")).toHaveClass("ok");
+    expect(screen.getByText("本地隧道入口").closest(".test-trace-step")).toHaveClass("ok");
+    expect(screen.getByText("远端目标连通性").closest(".test-trace-step")).toHaveClass("ok");
+    expect(screen.getByText("Nacos 接口").closest(".test-trace-step")).toHaveClass("error");
+    expect(screen.getByText((text) => text.includes("阿里云 AccessKey 鉴权未通过"))).toBeInTheDocument();
+  });
+
   it("hides the previous connection test result after editing the tested session", async () => {
     apiMocks.testConnection.mockResolvedValueOnce({
       accessToken: "token",
@@ -881,6 +904,8 @@ describe("ConnectionManager", () => {
     );
 
     renderManager(vi.fn(), vi.fn(), "en-US");
+    const listElEn = document.querySelector(".conn-list") as HTMLElement;
+    fireEvent.click(within(listElEn).getByText("Order Service"));
 
     expect(screen.getByTitle("SSH Tunnel Config")).toBeInTheDocument();
     expect(screen.queryByTitle("SSH 隧道")).not.toBeInTheDocument();
@@ -1290,18 +1315,20 @@ describe("ConnectionManager", () => {
       return JSON.parse(localStorage.getItem("cs.connections") || "[]");
     }
 
-    function openSeedConnection() {
-      const item = within(connectionList()).getByText("云上公网").closest(".conn-item") as HTMLElement;
-      fireEvent.click(item);
+    async function openSeedConnection() {
+      const listEl = connectionList();
+      if (!listEl.querySelector(".conn-item")) fireEvent.click(within(listEl).getByText("订单系统"));
+      const item = within(listEl).getByText("云上公网").closest(".conn-item") as HTMLElement;
+      await act(async () => {
+        fireEvent.click(item);
+      });
     }
 
     it("打开迁过的连接时从库里读回 AK/SK，并说清值来自哪里", async () => {
       seedMigratedConnection();
       renderManager(vi.fn());
 
-      await act(async () => {
-        openSeedConnection();
-      });
+      await openSeedConnection();
 
       expect(vaultMocks.ReadSecureSecret).toHaveBeenCalledWith({ namespace: "connection", ownerId: "seed-conn", field: "accessKeySecret" });
       expect(fieldByLabel("AccessKey Secret")).toHaveValue("vault-secret-key");
@@ -1313,9 +1340,7 @@ describe("ConnectionManager", () => {
       seedMigratedConnection();
       renderManager(vi.fn());
 
-      await act(async () => {
-        openSeedConnection();
-      });
+      await openSeedConnection();
       fireEvent.change(fieldByLabel("备注（可选）"), { target: { value: "换了个名字" } });
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -1334,9 +1359,7 @@ describe("ConnectionManager", () => {
       vaultMocks.WriteSecureSecret.mockResolvedValue({ storage: "credential-manager", valueSize: 14, verified: true });
       renderManager(vi.fn());
 
-      await act(async () => {
-        openSeedConnection();
-      });
+      await openSeedConnection();
       fireEvent.change(fieldByLabel("AccessKey ID"), { target: { value: "AKIA-rotated" } });
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -1356,9 +1379,7 @@ describe("ConnectionManager", () => {
       vaultMocks.ReadSecureSecret.mockRejectedValue(new Error("secret not found"));
       renderManager(vi.fn());
 
-      await act(async () => {
-        openSeedConnection();
-      });
+      await openSeedConnection();
 
       expect(fieldByLabel("AccessKey Secret")).toHaveValue("");
       expect(screen.getByRole("alert")).toHaveTextContent("在系统凭据库里读不到，请重新填写后保存");
@@ -1369,9 +1390,7 @@ describe("ConnectionManager", () => {
       seedMigratedConnection();
       renderManager(vi.fn());
 
-      await act(async () => {
-        openSeedConnection();
-      });
+      await openSeedConnection();
       fireEvent.change(fieldByLabel("AccessKey ID"), { target: { value: "" } });
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -1388,6 +1407,7 @@ describe("ConnectionManager", () => {
     it("复制件不带源记录的指针，凭据以明文进新草稿", async () => {
       seedMigratedConnection();
       const onChange = renderManager(vi.fn()).onChange;
+      fireEvent.click(within(connectionList()).getByText("订单系统"));
       const item = within(connectionList()).getByText("云上公网").closest(".conn-item") as HTMLElement;
 
       await act(async () => {
@@ -1448,5 +1468,135 @@ describe("服务发现基址", () => {
     const saved = onChange.mock.calls.at(-1)?.[0] as Array<{ serviceBaseUrl?: string; name?: string }>;
     const conn = saved.find((item) => item.name === "svc-base-custom");
     expect(conn?.serviceBaseUrl).toBe("https://mse.example.com/nacos");
+  });
+});
+
+describe("连接列表项目折叠与连接模糊搜索", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(Math, "random").mockReturnValue(0.123456);
+    vi.setSystemTime(new Date("2026-06-27T00:00:00Z"));
+  });
+
+  async function seedThreeConnections() {
+    renderManager();
+    const add = async (fields: { name: string; project: string; environment: string; source: string; baseUrl: string }) => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "新增来源" }));
+        saveConnection(fields);
+      });
+      await screen.findByText(fields.source);
+    };
+    await add({ name: "dev-note", project: "订单系统", environment: "开发", source: "订单公网", baseUrl: "http://orders.example.com/nacos" });
+    await add({ name: "prod-note", project: "订单系统", environment: "生产", source: "订单生产", baseUrl: "http://10.1.1.1:8848/nacos" });
+    await add({ name: "test-note", project: "支付平台", environment: "测试", source: "支付测试", baseUrl: "http://pay-test.example.com/nacos" });
+  }
+
+  it("按项目折叠：折叠后隐藏该项目的环境与连接，再点展开恢复，其它项目不受影响", async () => {
+    await seedThreeConnections();
+    const list = connectionList();
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(3);
+
+    const orderTitle = within(list).getByText("订单系统").closest(".conn-group-title") as HTMLElement;
+    expect(within(orderTitle).getByText("2")).toBeInTheDocument();
+    const collapseBtn = within(orderTitle).getByRole("button", { name: "折叠项目 订单系统" });
+    expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(collapseBtn);
+    const expandBtn = within(orderTitle).getByRole("button", { name: "展开项目 订单系统" });
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(1);
+    expect(within(list).queryByText("订单公网")).toBeNull();
+    expect(within(list).queryByText("订单生产")).toBeNull();
+    expect(within(list).getByText("支付测试")).toBeInTheDocument();
+
+    fireEvent.click(expandBtn);
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(3);
+    expect(within(list).getByText("订单公网")).toBeInTheDocument();
+    expect(within(list).getByText("订单生产")).toBeInTheDocument();
+  });
+
+  it("连接模糊搜索：名称/项目/地址子串、散落字符与多关键词都能命中", async () => {
+    await seedThreeConnections();
+    const list = connectionList();
+    const search = within(list).getByLabelText("搜索连接名称 / 项目 / 环境 / 地址");
+
+    fireEvent.change(search, { target: { value: "支付测试" } });
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(1);
+    expect(within(list).getByText("支付测试")).toBeInTheDocument();
+    expect(within(list).queryByText("订单系统")).toBeNull();
+
+    // 模糊：两个字符按顺序散落在名称里也算命中
+    fireEvent.change(search, { target: { value: "付测" } });
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(1);
+    expect(within(list).getByText("支付测试")).toBeInTheDocument();
+
+    // 多关键词 AND：一个落在项目名，一个落在目标地址
+    fireEvent.change(search, { target: { value: "订单 10.1.1" } });
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(1);
+    expect(within(list).getByText("订单生产")).toBeInTheDocument();
+
+    // 地址大小写不敏感
+    fireEvent.change(search, { target: { value: "ORDERS.EXAMPLE" } });
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(1);
+    expect(within(list).getByText("订单公网")).toBeInTheDocument();
+
+    // 无匹配给空态，点重置恢复全部
+    fireEvent.change(search, { target: { value: "definitely-no-match" } });
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(0);
+    expect(within(list).getByText("没有匹配的连接")).toBeInTheDocument();
+    fireEvent.click(within(list).getByRole("button", { name: "清空搜索条件" }));
+    expect((search as HTMLInputElement).value).toBe("");
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(3);
+  });
+
+  it("搜索时临时展开命中项目，清空搜索后恢复原折叠状态", async () => {
+    await seedThreeConnections();
+    const list = connectionList();
+    fireEvent.click(within(list).getByRole("button", { name: "折叠项目 订单系统" }));
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(1);
+
+    const search = within(list).getByLabelText("搜索连接名称 / 项目 / 环境 / 地址");
+    fireEvent.change(search, { target: { value: "订单" } });
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(2);
+    expect(within(list).getByText("订单公网")).toBeInTheDocument();
+    expect(within(list).getByText("订单生产")).toBeInTheDocument();
+    // 搜索时折叠开关暂时收起（结果一律展开），不会偷偷改掉底层折叠状态
+    expect(within(list).queryByRole("button", { name: "折叠项目 订单系统" })).toBeNull();
+    expect(within(list).queryByRole("button", { name: "展开项目 订单系统" })).toBeNull();
+
+    fireEvent.click(within(list).getByRole("button", { name: "清空搜索" }));
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(1);
+    expect(within(list).getByRole("button", { name: "展开项目 订单系统" })).toBeEnabled();
+  });
+
+  it("项目文件夹默认全部折叠：只露出项目标题与数量，点标题或箭头才展开", () => {
+    localStorage.setItem("cs.connections", JSON.stringify([
+      { id: "c1", name: "订单开发", projectName: "订单系统", environmentName: "开发", sourceName: "云上公网", provider: "nacos", baseUrl: "http://orders.example.com/nacos", username: "", password: "", defaultNamespace: "" },
+      { id: "c2", name: "订单生产", projectName: "订单系统", environmentName: "生产", sourceName: "云上内网", provider: "nacos", baseUrl: "http://10.0.0.8:8848/nacos", username: "", password: "", defaultNamespace: "" },
+      { id: "c3", name: "支付测试", projectName: "支付平台", environmentName: "测试", sourceName: "支付测试", provider: "nacos", baseUrl: "http://pay.example.com/nacos", username: "", password: "", defaultNamespace: "" },
+    ]));
+    renderManager();
+    const list = connectionList();
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(0);
+    expect(list.querySelectorAll(".conn-env-group")).toHaveLength(0);
+    expect(within(list).getByRole("button", { name: "展开项目 订单系统" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(list).getByRole("button", { name: "展开项目 支付平台" })).toHaveAttribute("aria-expanded", "false");
+
+    // 点项目名称整行即可展开该项目，其它项目保持折叠
+    fireEvent.click(within(list).getByText("订单系统"));
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(2);
+    expect(within(list).getByText("云上公网")).toBeInTheDocument();
+    expect(within(list).getByText("云上内网")).toBeInTheDocument();
+    expect(within(list).queryByText("支付测试")).toBeNull();
+    expect(within(list).getByRole("button", { name: "折叠项目 订单系统" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(list).getByRole("button", { name: "展开项目 支付平台" })).toHaveAttribute("aria-expanded", "false");
+
+    // 再点标题收起；箭头按钮同样可以展开
+    fireEvent.click(within(list).getByText("订单系统"));
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(0);
+    fireEvent.click(within(list).getByRole("button", { name: "展开项目 支付平台" }));
+    expect(list.querySelectorAll(".conn-item")).toHaveLength(1);
+    expect(within(list).getByText("支付测试")).toBeInTheDocument();
   });
 });
