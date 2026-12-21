@@ -93,6 +93,15 @@ export interface AuditEventPayload {
   step?: string;
   /** 大 JSON 负载（字符串化）：items 完整内容、选中集、逐项 before/after 等。 */
   payload?: string;
+  /** 日志列表主标题（MCP 调用 / 用户操作等非会话事件使用）。 */
+  label?: string;
+  tool?: string;
+  rpc?: string;
+  remote?: string;
+  durationMs?: number;
+  note?: string;
+  /** 已脱敏的操作详情。 */
+  operation?: Record<string, unknown>;
 }
 
 interface AuditBridge {

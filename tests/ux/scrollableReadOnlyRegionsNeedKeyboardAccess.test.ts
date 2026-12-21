@@ -159,8 +159,7 @@ const LEGACY_NON_PRE_CLASSES = new Set([
   "field-error",
   "field-error-box",
   "history-items",
-  "log-detail-expanded",
-  "log-viewer",
+  "log-viewer", // 日志表格页容器本身不滚动；滚动区是内部带 ref/role 的 .log-jsonl / .log-event-payload
   "message-list",
   // MCP 服务页的连接白名单：每一行都是 <label> 包着 checkbox，Tab 逐个跳过去时
   // 浏览器会把行滚进视口，容器本身不需要再挂 tabIndex。

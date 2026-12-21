@@ -350,12 +350,19 @@ func (a *App) GetDownloadProgress() updatecheck.DownloadProgress {
 // LaunchUpdateInstaller 把升级交给 Windows 安装程序（带 /UPDATE 与本次进程 PID），
 // 成功后由前端触发优雅退出。程序不碰自己的二进制 —— 「什么时候可以覆盖」
 // 是安装程序的责任，不是一个隐藏脚本的责任。
-func (a *App) LaunchUpdateInstaller(downloadedFile string) error {
+func (a *App) LaunchUpdateInstaller(downloadedFile string) (err error) {
 	path, err := a.downloadedArtifactPath(downloadedFile)
 	if err != nil {
+		appendOperationalAudit("update_installer_launch", "启动更新安装程序失败", "failure", err.Error(), nil)
 		return err
 	}
-	return updatecheck.LaunchUpdateInstaller(path)
+	err = updatecheck.LaunchUpdateInstaller(path)
+	if err != nil {
+		appendOperationalAudit("update_installer_launch", "启动更新安装程序失败", "failure", err.Error(), nil)
+	} else {
+		appendOperationalAudit("update_installer_launch", "启动更新安装程序", "success", "", nil)
+	}
+	return err
 }
 
 // RevealDownloadedArtifact 打开下载位置，覆盖动作由人来做（便携版/裸产物）。
@@ -449,8 +456,14 @@ func (a *App) SelectConfigSourceExportDirectory() (string, error) {
 }
 
 // ExportConfigSourceFiles 将配置浏览当前列表导出为可浏览/可对比的源文件目录。
-func (a *App) ExportConfigSourceFiles(targetDir string, source provider.SnapshotSource, configs []provider.ConfigSnapshot) (provider.ConfigSourceExportResult, error) {
-	return provider.WriteConfigSourceDirectory(targetDir, source, configs)
+func (a *App) ExportConfigSourceFiles(targetDir string, source provider.SnapshotSource, configs []provider.ConfigSnapshot) (result provider.ConfigSourceExportResult, err error) {
+	result, err = provider.WriteConfigSourceDirectory(targetDir, source, configs)
+	if err != nil {
+		appendOperationalAudit("export_config_sources", "导出配置源文件失败", "failure", err.Error(), map[string]any{"targetDir": targetDir, "configCount": len(configs)})
+	} else {
+		appendOperationalAudit("export_config_sources", "导出配置源文件", "success", "", map[string]any{"targetDir": targetDir, "configCount": len(configs)})
+	}
+	return result, err
 }
 
 func (a *App) SelectAppDataBackupSaveFile(defaultName string) (string, error) {
@@ -483,27 +496,33 @@ func (a *App) SelectAppDataBackupOpenFile() (string, error) {
 }
 
 // WriteAppDataBackupFile 加密并写入本地应用数据备份文件。
-func (a *App) WriteAppDataBackupFile(path string, plaintextJSON string, password string, meta appbackup.PackageMeta) (appbackup.Summary, error) {
+func (a *App) WriteAppDataBackupFile(path string, plaintextJSON string, password string, meta appbackup.PackageMeta) (summary appbackup.Summary, err error) {
 	packageBytes, summary, err := appbackup.EncryptPackage([]byte(plaintextJSON), password, meta)
 	if err != nil {
+		appendOperationalAudit("backup_write_local", "写入应用数据备份失败", "failure", err.Error(), map[string]any{"path": path})
 		return appbackup.Summary{}, err
 	}
 	if err := appbackup.WriteLocalBackup(path, packageBytes); err != nil {
+		appendOperationalAudit("backup_write_local", "写入应用数据备份失败", "failure", err.Error(), map[string]any{"path": path})
 		return appbackup.Summary{}, err
 	}
+	appendOperationalAudit("backup_write_local", "写入应用数据备份", "success", "", map[string]any{"path": path, "bytes": len(packageBytes)})
 	return summary, nil
 }
 
 // ReadAppDataBackupFile 读取并解密本地应用数据备份文件。
-func (a *App) ReadAppDataBackupFile(path string, password string) (appbackup.DecryptedPackage, error) {
+func (a *App) ReadAppDataBackupFile(path string, password string) (result appbackup.DecryptedPackage, err error) {
 	packageBytes, err := appbackup.ReadLocalBackup(path)
 	if err != nil {
+		appendOperationalAudit("backup_read_local", "读取应用数据备份失败", "failure", err.Error(), map[string]any{"path": path})
 		return appbackup.DecryptedPackage{}, err
 	}
 	plaintext, summary, err := appbackup.DecryptPackage(packageBytes, password)
 	if err != nil {
+		appendOperationalAudit("backup_read_local", "解密应用数据备份失败", "failure", err.Error(), map[string]any{"path": path})
 		return appbackup.DecryptedPackage{}, err
 	}
+	appendOperationalAudit("backup_read_local", "读取并解密应用数据备份", "success", "", map[string]any{"path": path})
 	return appbackup.DecryptedPackage{PlaintextJSON: string(plaintext), Summary: summary}, nil
 }
 
@@ -557,7 +576,14 @@ func (a *App) ListAppDataSnapshotFiles() ([]AppDataSnapshotFile, error) {
 }
 
 // RestoreAppDataSnapshotFiles 将应用数据备份中的快照文件恢复到便携快照目录。
-func (a *App) RestoreAppDataSnapshotFiles(files []AppDataSnapshotFile) error {
+func (a *App) RestoreAppDataSnapshotFiles(files []AppDataSnapshotFile) (err error) {
+	defer func() {
+		if err != nil {
+			appendOperationalAudit("snapshot_restore_files", "恢复应用数据快照文件失败", "failure", err.Error(), map[string]any{"fileCount": len(files)})
+		} else {
+			appendOperationalAudit("snapshot_restore_files", "恢复应用数据快照文件", "success", "", map[string]any{"fileCount": len(files)})
+		}
+	}()
 	snapshotDir, err := snapshotStorageDir()
 	if err != nil {
 		return err
@@ -596,24 +622,34 @@ func (a *App) ListAppDataWebDAVBackups(target appbackup.WebDAVTarget) ([]appback
 }
 
 // UploadAppDataWebDAVBackup 加密并上传应用数据备份到 WebDAV。
-func (a *App) UploadAppDataWebDAVBackup(target appbackup.WebDAVTarget, plaintextJSON string, password string, meta appbackup.PackageMeta) (appbackup.RemoteBackup, error) {
+func (a *App) UploadAppDataWebDAVBackup(target appbackup.WebDAVTarget, plaintextJSON string, password string, meta appbackup.PackageMeta) (remote appbackup.RemoteBackup, err error) {
 	packageBytes, _, err := appbackup.EncryptPackage([]byte(plaintextJSON), password, meta)
 	if err != nil {
+		appendOperationalAudit("backup_upload_webdav", "上传 WebDAV 应用数据备份失败", "failure", err.Error(), nil)
 		return appbackup.RemoteBackup{}, err
 	}
-	return appbackup.NewWebDAVClient().Upload(target, appbackup.DefaultBackupFileName(meta), packageBytes)
+	remote, err = appbackup.NewWebDAVClient().Upload(target, appbackup.DefaultBackupFileName(meta), packageBytes)
+	if err != nil {
+		appendOperationalAudit("backup_upload_webdav", "上传 WebDAV 应用数据备份失败", "failure", err.Error(), nil)
+		return appbackup.RemoteBackup{}, err
+	}
+	appendOperationalAudit("backup_upload_webdav", "上传 WebDAV 应用数据备份", "success", "", map[string]any{"bytes": len(packageBytes)})
+	return remote, nil
 }
 
 // DownloadAppDataWebDAVBackup 下载并解密 WebDAV 应用数据备份。
-func (a *App) DownloadAppDataWebDAVBackup(target appbackup.WebDAVTarget, remotePath string, password string) (appbackup.DecryptedPackage, error) {
+func (a *App) DownloadAppDataWebDAVBackup(target appbackup.WebDAVTarget, remotePath string, password string) (result appbackup.DecryptedPackage, err error) {
 	packageBytes, err := appbackup.NewWebDAVClient().Download(target, remotePath)
 	if err != nil {
+		appendOperationalAudit("backup_download_webdav", "下载 WebDAV 应用数据备份失败", "failure", err.Error(), map[string]any{"remotePath": remotePath})
 		return appbackup.DecryptedPackage{}, err
 	}
 	plaintext, summary, err := appbackup.DecryptPackage(packageBytes, password)
 	if err != nil {
+		appendOperationalAudit("backup_download_webdav", "解密 WebDAV 应用数据备份失败", "failure", err.Error(), map[string]any{"remotePath": remotePath})
 		return appbackup.DecryptedPackage{}, err
 	}
+	appendOperationalAudit("backup_download_webdav", "下载并解密 WebDAV 应用数据备份", "success", "", map[string]any{"remotePath": remotePath})
 	return appbackup.DecryptedPackage{PlaintextJSON: string(plaintext), Summary: summary}, nil
 }
 
@@ -797,8 +833,14 @@ func (a *App) NacosDeleteConfigFromApplyPlan(
 // CreateSSHTunnel 创建并启动 SSH 隧道。
 // connectionId 是连接的唯一标识，config 是 SSH 隧道配置。
 // 返回本地监听端口。
-func (a *App) CreateSSHTunnel(connectionId string, config ssh.Config) (int, error) {
-	return a.sshMgr.CreateTunnel(connectionId, config)
+func (a *App) CreateSSHTunnel(connectionId string, config ssh.Config) (port int, err error) {
+	port, err = a.sshMgr.CreateTunnel(connectionId, config)
+	if err != nil {
+		appendOperationalAudit("ssh_tunnel_create", "创建 SSH 隧道失败", "failure", err.Error(), map[string]any{"connectionId": connectionId})
+		return 0, err
+	}
+	appendOperationalAudit("ssh_tunnel_create", "创建 SSH 隧道", "success", "", map[string]any{"connectionId": connectionId, "localPort": port})
+	return port, nil
 }
 
 func (a *App) TestSSHConnection(config ssh.Config) (ssh.TestResult, error) {
@@ -816,18 +858,26 @@ func (a *App) ProbeSSHHostKey(config ssh.Config) (ssh.HostKeyStatus, error) {
 }
 
 // TrustSSHHostKey 把用户确认过的主机密钥写进 known_hosts。
-func (a *App) TrustSSHHostKey(host string, port int, keyType, keyBase64 string) error {
-	return a.sshMgr.TrustHostKey(host, port, keyType, keyBase64)
+func (a *App) TrustSSHHostKey(host string, port int, keyType, keyBase64 string) (err error) {
+	err = a.sshMgr.TrustHostKey(host, port, keyType, keyBase64)
+	if err != nil {
+		appendOperationalAudit("ssh_host_key_trust", "信任 SSH 主机密钥失败", "failure", err.Error(), map[string]any{"host": host, "port": port, "keyType": keyType})
+	} else {
+		appendOperationalAudit("ssh_host_key_trust", "信任 SSH 主机密钥", "success", "", map[string]any{"host": host, "port": port, "keyType": keyType})
+	}
+	return err
 }
 
 // StopSSHTunnel 停止指定连接的 SSH 隧道。
 func (a *App) StopSSHTunnel(connectionId string) {
 	a.sshMgr.StopTunnel(connectionId)
+	appendOperationalAudit("ssh_tunnel_stop", "停止 SSH 隧道", "success", "", map[string]any{"connectionId": connectionId})
 }
 
 // StopAllSSHTunnels 停止所有 SSH 隧道。
 func (a *App) StopAllSSHTunnels() {
 	a.sshMgr.StopAll()
+	appendOperationalAudit("ssh_tunnel_stop_all", "停止全部 SSH 隧道", "success", "", nil)
 }
 
 // GetSSHTunnelLocalPort 获取指定连接的 SSH 隧道本地端口。
@@ -838,13 +888,21 @@ func (a *App) GetSSHTunnelLocalPort(connectionId string) (int, error) {
 // ── 快照管理 Wails 绑定 ──
 
 // CreateSnapshot 创建本地快照。
-func (a *App) CreateSnapshot(source provider.SnapshotSource, configs []provider.ConfigSnapshot) (*provider.Snapshot, error) {
-	snapshotDir, err := snapshotStorageDir()
+func (a *App) CreateSnapshot(source provider.SnapshotSource, configs []provider.ConfigSnapshot) (snapshot *provider.Snapshot, err error) {
+	snapshot, err = func() (*provider.Snapshot, error) {
+		snapshotDir, err := snapshotStorageDir()
+		if err != nil {
+			return nil, err
+		}
+		mgr := provider.NewSnapshotManager(snapshotDir)
+		return mgr.CreateSnapshot(source, configs)
+	}()
 	if err != nil {
+		appendOperationalAudit("snapshot_create", "创建本地快照失败", "failure", err.Error(), map[string]any{"configCount": len(configs)})
 		return nil, err
 	}
-	mgr := provider.NewSnapshotManager(snapshotDir)
-	return mgr.CreateSnapshot(source, configs)
+	appendOperationalAudit("snapshot_create", "创建本地快照", "success", "", map[string]any{"snapshotId": snapshot.ID, "configCount": len(configs)})
+	return snapshot, nil
 }
 
 // GetSnapshot 获取快照。
@@ -868,13 +926,21 @@ func (a *App) ListSnapshots() ([]provider.Snapshot, error) {
 }
 
 // DeleteSnapshot 删除快照。
-func (a *App) DeleteSnapshot(id string) error {
-	snapshotDir, err := snapshotStorageDir()
+func (a *App) DeleteSnapshot(id string) (err error) {
+	err = func() error {
+		snapshotDir, err := snapshotStorageDir()
+		if err != nil {
+			return err
+		}
+		mgr := provider.NewSnapshotManager(snapshotDir)
+		return mgr.DeleteSnapshot(id)
+	}()
 	if err != nil {
-		return err
+		appendOperationalAudit("snapshot_delete", "删除本地快照失败", "failure", err.Error(), map[string]any{"snapshotId": id})
+	} else {
+		appendOperationalAudit("snapshot_delete", "删除本地快照", "success", "", map[string]any{"snapshotId": id})
 	}
-	mgr := provider.NewSnapshotManager(snapshotDir)
-	return mgr.DeleteSnapshot(id)
+	return err
 }
 
 // TestSnapshotWebDAV 测试配置中心快照 WebDAV 目标。
@@ -883,21 +949,29 @@ func (a *App) TestSnapshotWebDAV(target snapshotwebdav.WebDAVTarget) error {
 }
 
 // UploadSnapshotWebDAVPackage 加密并上传本地配置中心快照包到 WebDAV。
-func (a *App) UploadSnapshotWebDAVPackage(target snapshotwebdav.WebDAVTarget, snapshotID string, password string) (snapshotwebdav.RemoteSnapshot, error) {
-	snapshotDir, err := snapshotStorageDir()
+func (a *App) UploadSnapshotWebDAVPackage(target snapshotwebdav.WebDAVTarget, snapshotID string, password string) (remote snapshotwebdav.RemoteSnapshot, err error) {
+	remote, err = func() (snapshotwebdav.RemoteSnapshot, error) {
+		snapshotDir, err := snapshotStorageDir()
+		if err != nil {
+			return snapshotwebdav.RemoteSnapshot{}, err
+		}
+		mgr := provider.NewSnapshotManager(snapshotDir)
+		snapshot, err := mgr.GetSnapshot(snapshotID)
+		if err != nil {
+			return snapshotwebdav.RemoteSnapshot{}, err
+		}
+		packageBytes, _, err := snapshotwebdav.EncryptPackage(*snapshot, password)
+		if err != nil {
+			return snapshotwebdav.RemoteSnapshot{}, err
+		}
+		return snapshotwebdav.NewWebDAVClient().Upload(target, snapshotwebdav.DefaultPackageFileName(*snapshot), packageBytes)
+	}()
 	if err != nil {
+		appendOperationalAudit("snapshot_upload_webdav", "上传 WebDAV 快照包失败", "failure", err.Error(), map[string]any{"snapshotId": snapshotID})
 		return snapshotwebdav.RemoteSnapshot{}, err
 	}
-	mgr := provider.NewSnapshotManager(snapshotDir)
-	snapshot, err := mgr.GetSnapshot(snapshotID)
-	if err != nil {
-		return snapshotwebdav.RemoteSnapshot{}, err
-	}
-	packageBytes, _, err := snapshotwebdav.EncryptPackage(*snapshot, password)
-	if err != nil {
-		return snapshotwebdav.RemoteSnapshot{}, err
-	}
-	return snapshotwebdav.NewWebDAVClient().Upload(target, snapshotwebdav.DefaultPackageFileName(*snapshot), packageBytes)
+	appendOperationalAudit("snapshot_upload_webdav", "上传 WebDAV 快照包", "success", "", map[string]any{"snapshotId": snapshotID})
+	return remote, nil
 }
 
 // ListSnapshotWebDAVPackages 列出 WebDAV 远端配置中心快照包。
@@ -906,16 +980,24 @@ func (a *App) ListSnapshotWebDAVPackages(target snapshotwebdav.WebDAVTarget) ([]
 }
 
 // ImportSnapshotWebDAVPackage 下载并导入 WebDAV 配置中心快照包为本地快照。
-func (a *App) ImportSnapshotWebDAVPackage(target snapshotwebdav.WebDAVTarget, remotePath string, password string) (*provider.Snapshot, error) {
-	snapshotDir, err := snapshotStorageDir()
+func (a *App) ImportSnapshotWebDAVPackage(target snapshotwebdav.WebDAVTarget, remotePath string, password string) (snapshot *provider.Snapshot, err error) {
+	snapshot, err = func() (*provider.Snapshot, error) {
+		snapshotDir, err := snapshotStorageDir()
+		if err != nil {
+			return nil, err
+		}
+		packageBytes, err := snapshotwebdav.NewWebDAVClient().Download(target, remotePath)
+		if err != nil {
+			return nil, err
+		}
+		return snapshotwebdav.ImportPackage(snapshotDir, packageBytes, password, snapshotwebdav.ImportedFrom{RemotePath: remotePath})
+	}()
 	if err != nil {
+		appendOperationalAudit("snapshot_import_webdav", "导入 WebDAV 快照包失败", "failure", err.Error(), map[string]any{"remotePath": remotePath})
 		return nil, err
 	}
-	packageBytes, err := snapshotwebdav.NewWebDAVClient().Download(target, remotePath)
-	if err != nil {
-		return nil, err
-	}
-	return snapshotwebdav.ImportPackage(snapshotDir, packageBytes, password, snapshotwebdav.ImportedFrom{RemotePath: remotePath})
+	appendOperationalAudit("snapshot_import_webdav", "导入 WebDAV 快照包", "success", "", map[string]any{"remotePath": remotePath, "snapshotId": snapshot.ID})
+	return snapshot, nil
 }
 
 // ValidateSnapshot 校验快照目录。

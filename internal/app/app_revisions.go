@@ -100,9 +100,16 @@ func (a *App) ReadConfigRevisionsForKey(connectionID, namespace, group, dataID s
 func (a *App) PruneConfigRevisions() (int, error) {
 	dir, err := revisionsDataDir()
 	if err != nil {
+		appendOperationalAudit("revisions_prune", "清理配置版本历史失败", "failure", err.Error(), nil)
 		return 0, err
 	}
-	return a.revisionsStore().Prune(dir)
+	removed, err := a.revisionsStore().Prune(dir)
+	if err != nil {
+		appendOperationalAudit("revisions_prune", "清理配置版本历史失败", "failure", err.Error(), nil)
+		return removed, err
+	}
+	appendOperationalAudit("revisions_prune", "清理配置版本历史", "success", "", map[string]any{"removed": removed})
+	return removed, nil
 }
 
 // GetConfigRevisionPolicy 给出当前生效的保留策略：配额、来源档、合法区间与钉住清单。
@@ -122,30 +129,49 @@ func (a *App) GetConfigRevisionPolicy() (revisions.PolicyView, error) {
 //
 // 存盘不顺手删任何历史：调小配额只改变下一次裁剪的落点，删除动作要么由用户按
 // 「按新上限清理」，要么等到自动裁剪触发。误删不该是一个输入框的副作用。
-func (a *App) SaveConfigRevisionPolicy(keepPerKey int) (revisions.PolicyView, error) {
+func (a *App) SaveConfigRevisionPolicy(keepPerKey int) (view revisions.PolicyView, err error) {
 	dir, err := revisionsDataDir()
 	if err != nil {
+		appendOperationalAudit("revisions_policy_update", "保存版本保留策略失败", "failure", err.Error(), map[string]any{"keepPerKey": keepPerKey})
 		return revisions.PolicyView{}, err
 	}
-	return a.revisionsStore().SetPolicyKeepPerKey(dir, keepPerKey)
+	view, err = a.revisionsStore().SetPolicyKeepPerKey(dir, keepPerKey)
+	if err != nil {
+		appendOperationalAudit("revisions_policy_update", "保存版本保留策略失败", "failure", err.Error(), map[string]any{"keepPerKey": keepPerKey})
+		return revisions.PolicyView{}, err
+	}
+	appendOperationalAudit("revisions_policy_update", "保存版本保留策略", "success", "", map[string]any{"requested": keepPerKey, "effective": view.KeepPerKey})
+	return view, nil
 }
 
 // SetConfigRevisionPinned 钉住/取消钉住某一版本机正文（身份 = 配置键 + 正文摘要）。
 //
 // 钉住的版本不参与裁剪、不受配额影响。钉不住（本机已没有这一版正文）不报错，
 // 返回 hits=0 让界面如实说明原因。
-func (a *App) SetConfigRevisionPinned(connectionID, namespace, group, dataID, hash string, pinned bool) (revisions.PinResult, error) {
+func (a *App) SetConfigRevisionPinned(connectionID, namespace, group, dataID, hash string, pinned bool) (result revisions.PinResult, err error) {
 	dir, err := revisionsDataDir()
 	if err != nil {
+		appendOperationalAudit("revision_pin_update", "更新版本钉住状态失败", "failure", err.Error(), map[string]any{"connectionId": connectionID, "dataId": dataID, "pinned": pinned})
 		return revisions.PinResult{}, err
 	}
-	return a.revisionsStore().SetPinned(dir, revisions.PinnedRef{
+	result, err = a.revisionsStore().SetPinned(dir, revisions.PinnedRef{
 		ConnectionID: connectionID,
 		Namespace:    namespace,
 		Group:        group,
 		DataID:       dataID,
 		Hash:         hash,
 	}, pinned)
+	detail := map[string]any{"connectionId": connectionID, "namespace": namespace, "group": group, "dataId": dataID, "pinned": result.Pinned, "hits": result.Hits}
+	if err != nil {
+		appendOperationalAudit("revision_pin_update", "更新版本钉住状态失败", "failure", err.Error(), detail)
+		return result, err
+	}
+	label := "取消钉住配置版本"
+	if result.Pinned {
+		label = "钉住配置版本"
+	}
+	appendOperationalAudit("revision_pin_update", label, "success", "", detail)
+	return result, nil
 }
 
 // ClearConfigRevisions 清除本机版本历史，连钉住清单一起清（配额保留）。
@@ -153,12 +179,19 @@ func (a *App) SetConfigRevisionPinned(connectionID, namespace, group, dataID, ha
 // 这是用户数据，走设置页独立入口，绝不与开发者「清理缓存」混为一谈（R11）：
 // 清理缓存只清缓存并从主数据文件重新水合，不碰任何数据文件。
 // 正文都没了之后，钉住清单里那些标记没有落点，留着只会让界面亮一排「已钉住」而点不到东西。
-func (a *App) ClearConfigRevisions() error {
+func (a *App) ClearConfigRevisions() (err error) {
 	dir, err := revisionsDataDir()
 	if err != nil {
+		appendOperationalAudit("revisions_clear", "清空配置版本历史失败", "failure", err.Error(), nil)
 		return err
 	}
-	return a.revisionsStore().Clear(dir)
+	err = a.revisionsStore().Clear(dir)
+	if err != nil {
+		appendOperationalAudit("revisions_clear", "清空配置版本历史失败", "failure", err.Error(), nil)
+		return err
+	}
+	appendOperationalAudit("revisions_clear", "清空配置版本历史", "success", "", nil)
+	return nil
 }
 
 // GetConfigRevisionFacts 给出这份日志的体量事实（设置页如实展示用）。

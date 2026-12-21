@@ -4,6 +4,7 @@ import { connectionLabel } from "../lib/defaultNameCopy";
 import { SSH_DEFAULT_PORT } from "../lib/ports";
 import { DeleteLargeSecret } from "../../wailsjs/go/app/App";
 import type { LargeSecretPointer, SSHSecretField } from "../lib/credentialSecrets";
+import { auditOperation } from "../lib/operationAudit";
 
 export interface SSHProfile {
   id: string;
@@ -134,6 +135,7 @@ export function upsertSSHProfile(
       });
       list[idx] = updated;
       saveAll(list);
+      auditOperation("ssh_profile_update", `更新 SSH 隧道档案「${updated.name}」`, { profileId: updated.id });
       return updated;
     }
   }
@@ -146,6 +148,7 @@ export function upsertSSHProfile(
   });
   list.push(created);
   saveAll(list);
+  auditOperation("ssh_profile_create", `创建 SSH 隧道档案「${created.name}」`, { profileId: created.id });
   return created;
 }
 
@@ -154,6 +157,7 @@ export function deleteSSHProfile(id: string): SSHProfile[] {
   const target = list.find((profile) => profile.id === id);
   const next = list.filter((profile) => profile.id !== id);
   saveAll(next);
+  auditOperation("ssh_profile_delete", `删除 SSH 隧道档案「${target?.name ?? id}」`, { profileId: id });
   purgeProfileSSHSecretPointers(target?.sshSecretRefs);
   return next;
 }

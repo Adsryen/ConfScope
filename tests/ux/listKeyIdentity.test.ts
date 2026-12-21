@@ -95,7 +95,7 @@ describe("列表 key 的身份稳定性", () => {
 
   it("LogViewer 的事件行必须按原始下标建身份，显示与否在 map 内部决定", () => {
     const source = readScannedSource("src/components/LogViewer.tsx");
-    expect(source, "事件列表又要变成先 filter 再 map 了（R46）").toContain("selected.events.map((e, index)");
+    expect(source, "事件列表又要变成先 filter 再 map 了（R46）").toMatch(/(?:selected|s)\.events\.map\(\(e, index\)/);
     expect(source).toContain("if (!showContent && carriesValue) return null;");
     expect(source).toMatch(/<details\s+key=\{index\}/);
     expect(source, "detail 区不该再出现 selected.events.filter").not.toMatch(/selected\.events\s*\.filter\(/);

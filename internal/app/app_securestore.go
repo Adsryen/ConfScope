@@ -36,8 +36,16 @@ type CredentialStorePoCResult struct {
 }
 
 // WriteSecureSecret 将真实小凭据写入系统凭据库，并验证读回结果。
-func (a *App) WriteSecureSecret(ref SecureSecretRef, value string) (SecureSecretWriteResult, error) {
-	return runWriteSecureSecret(appContext(a), securestore.NewCredentialManagerStore(), ref, value)
+func (a *App) WriteSecureSecret(ref SecureSecretRef, value string) (result SecureSecretWriteResult, err error) {
+	result, err = runWriteSecureSecret(appContext(a), securestore.NewCredentialManagerStore(), ref, value)
+	detail := map[string]any{"namespace": ref.Namespace, "ownerId": ref.OwnerID, "field": ref.Field}
+	if err != nil {
+		appendOperationalAudit("secret_write", "写入系统凭据失败", "failure", err.Error(), detail)
+	} else {
+		detail["valueSize"] = len(value)
+		appendOperationalAudit("secret_write", "写入系统凭据", "success", "", detail)
+	}
+	return result, err
 }
 
 // ReadSecureSecret 从系统凭据库读取真实小凭据。
@@ -46,8 +54,15 @@ func (a *App) ReadSecureSecret(ref SecureSecretRef) (string, error) {
 }
 
 // DeleteSecureSecret 从系统凭据库删除真实小凭据。
-func (a *App) DeleteSecureSecret(ref SecureSecretRef) error {
-	return runDeleteSecureSecret(appContext(a), securestore.NewCredentialManagerStore(), ref)
+func (a *App) DeleteSecureSecret(ref SecureSecretRef) (err error) {
+	err = runDeleteSecureSecret(appContext(a), securestore.NewCredentialManagerStore(), ref)
+	detail := map[string]any{"namespace": ref.Namespace, "ownerId": ref.OwnerID, "field": ref.Field}
+	if err != nil {
+		appendOperationalAudit("secret_delete", "删除系统凭据失败", "failure", err.Error(), detail)
+	} else {
+		appendOperationalAudit("secret_delete", "删除系统凭据", "success", "", detail)
+	}
+	return err
 }
 
 // RunCredentialStorePoC 运行 Windows Credential Manager 最小 PoC。

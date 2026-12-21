@@ -68,12 +68,15 @@ func (a *App) StartMcpDiagnostics(bind string, port int, token string, permissio
 		Token:      token,
 		Permission: level,
 		Tools:      a.diagnosticTools(level),
+		Audit:      auditMCPCall,
 	})
 	if err != nil {
+		appendMcpLifecycleAudit("mcp_server_start", "MCP 服务启动失败", "failure", err.Error(), map[string]any{"bind": bind, "port": port, "permission": string(level)})
 		return McpDiagStatus{}, err
 	}
 	addr, err := server.Start()
 	if err != nil {
+		appendMcpLifecycleAudit("mcp_server_start", "MCP 服务启动失败", "failure", err.Error(), map[string]any{"bind": bind, "port": port, "permission": string(level)})
 		return McpDiagStatus{}, err
 	}
 	// 白名单必须跟着设置走：重启后不能静默变成「全部连接可用」。
@@ -90,14 +93,21 @@ func (a *App) StartMcpDiagnostics(bind string, port int, token string, permissio
 		}
 	}
 	mcpDiag.port = actualPort
+	appendMcpLifecycleAudit("mcp_server_start", "MCP 服务启动", "success", "", map[string]any{
+		"bind": bind, "port": actualPort, "permission": string(level),
+	})
 	return mcpDiagStatus(), nil
 }
 
 // StopMcpDiagnostics 关掉通道（窗口关闭时也应调用）。
 func (a *App) StopMcpDiagnostics() McpDiagStatus {
+	wasRunning := mcpDiag.server != nil
 	if mcpDiag.server != nil {
 		mcpDiag.server.Stop()
 		mcpDiag.server = nil
+	}
+	if wasRunning {
+		appendMcpLifecycleAudit("mcp_server_stop", "MCP 服务已停止", "success", "", map[string]any{"port": mcpDiag.port})
 	}
 	return mcpDiagStatus()
 }
@@ -105,12 +115,16 @@ func (a *App) StopMcpDiagnostics() McpDiagStatus {
 // ResetMcpDiagnosticsToken 重置令牌：旧客户端下一次请求就是 401。
 func (a *App) ResetMcpDiagnosticsToken() (McpDiagStatus, error) {
 	if mcpDiag.server == nil {
-		return McpDiagStatus{}, fmt.Errorf("MCP 服务没在运行")
+		err := fmt.Errorf("MCP 服务没在运行")
+		appendMcpLifecycleAudit("mcp_token_reset", "MCP 令牌重置失败", "failure", err.Error(), nil)
+		return McpDiagStatus{}, err
 	}
 	if err := mcpDiag.server.ResetToken(mcpdiag.GenerateToken()); err != nil {
+		appendMcpLifecycleAudit("mcp_token_reset", "MCP 令牌重置失败", "failure", err.Error(), nil)
 		return McpDiagStatus{}, err
 	}
 	mcpDiag.lastToken = mcpDiag.server.Token()
+	appendMcpLifecycleAudit("mcp_token_reset", "MCP 访问令牌已重置", "success", "", nil)
 	return mcpDiagStatus(), nil
 }
 
@@ -120,6 +134,7 @@ func (a *App) SetMcpDiagnosticsAllowedConnections(ids []string) []string {
 	// nil 表示「不限」，必须保留 nil 语义；空切片表示「一个都不许」。
 	if ids == nil {
 		mcpDiag.allowedConnectionIDs = nil
+		appendMcpLifecycleAudit("mcp_allowlist_update", "MCP 连接白名单更新 · 不限连接", "success", "", map[string]any{"restricted": false})
 		return nil
 	}
 	cleaned := make([]string, 0, len(ids))
@@ -129,6 +144,7 @@ func (a *App) SetMcpDiagnosticsAllowedConnections(ids []string) []string {
 		}
 	}
 	mcpDiag.allowedConnectionIDs = cleaned
+	appendMcpLifecycleAudit("mcp_allowlist_update", fmt.Sprintf("MCP 连接白名单更新 · %d 条连接", len(cleaned)), "success", "", map[string]any{"restricted": true, "allowedCount": len(cleaned)})
 	return cleaned
 }
 

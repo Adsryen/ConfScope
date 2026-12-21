@@ -85,6 +85,11 @@ func (a *App) MigrateDataRoot(target string) portabledata.DataRootMigrationResul
 		result.Error = err.Error()
 	}
 	result.Notes = nonNilStrings(result.Notes)
+	if result.Error != "" {
+		appendOperationalAudit("data_root_migrate", "迁移数据根失败", "failure", result.Error, map[string]any{"target": result.Target})
+	} else {
+		appendOperationalAudit("data_root_migrate", "迁移数据根", "success", "", map[string]any{"target": result.Target})
+	}
 	return result
 }
 
@@ -100,6 +105,11 @@ func (a *App) RollbackDataRoot() portabledata.DataRootMigrationResult {
 		result.Error = err.Error()
 	}
 	result.Notes = nonNilStrings(result.Notes)
+	if result.Error != "" {
+		appendOperationalAudit("data_root_rollback", "回退数据根失败", "failure", result.Error, nil)
+	} else {
+		appendOperationalAudit("data_root_rollback", "回退数据根", "success", "", nil)
+	}
 	return result
 }
 

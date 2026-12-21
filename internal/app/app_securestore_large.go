@@ -49,12 +49,21 @@ func newPlatformLargeSecretStore() (securestore.LargeStore, error) {
 }
 
 // WriteLargeSecret 将大 secret 写入系统凭据库，并验证读回结果。
-func (a *App) WriteLargeSecret(ref LargeSecretRef, value string) (LargeSecretWriteResult, error) {
+func (a *App) WriteLargeSecret(ref LargeSecretRef, value string) (result LargeSecretWriteResult, err error) {
 	store, err := newPlatformLargeSecretStore()
 	if err != nil {
+		appendOperationalAudit("secret_write_large", "写入大凭据失败", "failure", err.Error(), map[string]any{"namespace": ref.Namespace, "ownerId": ref.OwnerID, "field": ref.Field})
 		return LargeSecretWriteResult{}, err
 	}
-	return runWriteLargeSecret(appContext(a), store, ref, value)
+	result, err = runWriteLargeSecret(appContext(a), store, ref, value)
+	detail := map[string]any{"namespace": ref.Namespace, "ownerId": ref.OwnerID, "field": ref.Field}
+	if err != nil {
+		appendOperationalAudit("secret_write_large", "写入大凭据失败", "failure", err.Error(), detail)
+	} else {
+		detail["valueSize"] = len(value)
+		appendOperationalAudit("secret_write_large", "写入大凭据", "success", "", detail)
+	}
+	return result, err
 }
 
 // ReadLargeSecret 从系统凭据库读取大 secret。
@@ -67,12 +76,20 @@ func (a *App) ReadLargeSecret(ref LargeSecretRef) (string, error) {
 }
 
 // DeleteLargeSecret 从系统凭据库删除大 secret（幂等）。
-func (a *App) DeleteLargeSecret(ref LargeSecretRef) error {
+func (a *App) DeleteLargeSecret(ref LargeSecretRef) (err error) {
 	store, err := newPlatformLargeSecretStore()
 	if err != nil {
+		appendOperationalAudit("secret_delete_large", "删除大凭据失败", "failure", err.Error(), map[string]any{"namespace": ref.Namespace, "ownerId": ref.OwnerID, "field": ref.Field})
 		return err
 	}
-	return runDeleteLargeSecret(appContext(a), store, ref)
+	err = runDeleteLargeSecret(appContext(a), store, ref)
+	detail := map[string]any{"namespace": ref.Namespace, "ownerId": ref.OwnerID, "field": ref.Field}
+	if err != nil {
+		appendOperationalAudit("secret_delete_large", "删除大凭据失败", "failure", err.Error(), detail)
+	} else {
+		appendOperationalAudit("secret_delete_large", "删除大凭据", "success", "", detail)
+	}
+	return err
 }
 
 func runWriteLargeSecret(

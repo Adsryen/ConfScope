@@ -41,6 +41,22 @@ type CallLog struct {
 	Note     string    `json:"note"`
 }
 
+// AuditEvent 是一次 MCP 调用/拒绝/生命周期的不可变审计记录。
+// 令牌、Authorization 头、写工具正文与 confirm 串绝不进入该结构；参数由调用方脱敏后记录。
+type AuditEvent struct {
+	At       time.Time
+	Instance string
+	Kind     string
+	Remote   string
+	RPC      string
+	Tool     string
+	Args     map[string]any
+	OK       bool
+	Duration int64
+	Error    string
+	Note     string
+}
+
 // Permission 是工具的权限档位。只读档只给 get/list；全部权限档才挂写工具。
 //
 // 为什么要有档位而不是永远只读：调试配置与服务注册时，"读"就能定位九成问题；
@@ -63,6 +79,8 @@ type Options struct {
 	Token      string
 	Permission Permission
 	Tools      []Tool
+	// Audit 可选：每次 MCP 请求/拒绝都会回调；app 层负责落盘 audit-trail.jsonl。
+	Audit func(AuditEvent)
 }
 
 // Server MCP over HTTP（stateless）。零值不可用，必须经 New。
@@ -77,6 +95,8 @@ type Server struct {
 	logs       []CallLog
 	server     *http.Server
 	actual     string
+	audit      func(AuditEvent)
+	instance   string
 }
 
 const maxLogs = 200
@@ -115,7 +135,17 @@ func New(opts Options) (*Server, error) {
 		tools:      tools,
 		permission: permission,
 		limiter:    newRateLimiter(60, time.Minute),
+		audit:      opts.Audit,
+		instance:   randomInstanceID(),
 	}, nil
+}
+
+func randomInstanceID() string {
+	buf := make([]byte, 4)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
 }
 
 // GenerateToken 生成 32 字节随机数的十六进制（64 字符）。
@@ -267,21 +297,25 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			host = host[:index]
 		}
 		if !allowedHost(host) {
+			s.emitAudit(r, "mcp_rejected", "", "", nil, false, 0, "host_not_allowed", "host_not_allowed")
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" && !allowedOrigin(origin) {
+			s.emitAudit(r, "mcp_rejected", "", "", nil, false, 0, "origin_not_allowed", "origin_not_allowed")
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		got := r.Header.Get("Authorization")
 		want := "Bearer " + s.Token()
 		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			s.emitAudit(r, "mcp_auth_failed", "", "", nil, false, 0, "invalid_bearer_token", "invalid_bearer_token")
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		if s.limiter != nil && !s.limiter.allow(time.Now()) {
+			s.emitAudit(r, "mcp_rate_limited", "", "", nil, false, 0, "rate_limited", "rate_limited")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
@@ -349,41 +383,69 @@ type rpcResponse struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
+type dispatchOutcome struct {
+	value  any
+	rpcErr *rpcError
+	note   string
+	tool   string
+	args   map[string]any
+	ok     bool
+	errMsg string
+}
+
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
+		s.emitAudit(r, "mcp_rejected", "", "", nil, false, 0, "method_not_allowed", "method_not_allowed")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	started := time.Now()
 	var req rpcRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		s.emitAudit(r, "mcp_error", "", "", nil, false, time.Since(started).Milliseconds(), "parse_error", "parse_error")
 		writeJSON(w, http.StatusBadRequest, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "解析请求失败"}})
 		return
 	}
-	// 通知类消息（没有 id）只回 202，不产生结果。
+	// 通知类消息（没有 id）只回 202，不产生结果，也留一条轻量审计。
 	if len(req.ID) == 0 {
+		s.appendLog(r, req.Method, true, time.Since(started), "notification:"+req.Method)
+		s.emitAudit(r, "mcp_notification", req.Method, "", nil, true, time.Since(started).Milliseconds(), "", "notification")
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	started := time.Now()
-	result, rpcErr, note := s.dispatch(req.Method, req.Params, r)
-	s.appendLog(r, req.Method, rpcErr == nil, time.Since(started), note)
-	if rpcErr != nil {
-		writeJSON(w, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: rpcErr})
+	out := s.dispatch(req.Method, req.Params, r)
+	elapsed := time.Since(started)
+	ok := out.rpcErr == nil && out.ok
+	errMsg := out.errMsg
+	if out.rpcErr != nil {
+		errMsg = out.rpcErr.Message
+	}
+	s.appendLog(r, req.Method, ok, elapsed, out.note)
+	auditKind := "mcp_rpc"
+	if req.Method == "tools/call" {
+		auditKind = "mcp_tool_call"
+	} else if !ok {
+		auditKind = "mcp_error"
+	}
+	// 失败请求也记录；errMsg 不含令牌（guard 层拒绝单独记录，不读取凭据）。
+	s.emitAudit(r, auditKind, req.Method, out.tool, out.args, ok, elapsed.Milliseconds(), errMsg, out.note)
+	if out.rpcErr != nil {
+		writeJSON(w, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: out.rpcErr})
 		return
 	}
-	writeJSON(w, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: result})
+	writeJSON(w, http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: out.value})
 }
 
-func (s *Server) dispatch(method string, params json.RawMessage, r *http.Request) (any, *rpcError, string) {
+func (s *Server) dispatch(method string, params json.RawMessage, r *http.Request) dispatchOutcome {
 	switch method {
 	case "initialize":
-		return map[string]any{
+		return dispatchOutcome{value: map[string]any{
 			"protocolVersion": "2024-11-05",
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "confscope-diagnostics", "version": "1"},
-		}, nil, "initialize"
+		}, note: "initialize", ok: true}
 	case "ping":
-		return map[string]any{}, nil, "ping"
+		return dispatchOutcome{value: map[string]any{}, note: "ping", ok: true}
 	case "tools/list":
 		names := make([]string, 0, len(s.tools))
 		for name := range s.tools {
@@ -399,39 +461,44 @@ func (s *Server) dispatch(method string, params json.RawMessage, r *http.Request
 				"inputSchema": tool.InputSchema,
 			})
 		}
-		return map[string]any{"tools": list}, nil, "tools/list"
+		return dispatchOutcome{value: map[string]any{"tools": list}, note: "tools/list", ok: true}
 	case "tools/call":
 		var payload struct {
 			Name      string         `json:"name"`
 			Arguments map[string]any `json:"arguments"`
 		}
 		if err := json.Unmarshal(params, &payload); err != nil {
-			return nil, &rpcError{Code: -32602, Message: "参数格式不对"}, "tools/call"
+			return dispatchOutcome{rpcErr: &rpcError{Code: -32602, Message: "参数格式不对"}, note: "tools/call", ok: false, errMsg: "invalid_params"}
 		}
 		tool, ok := s.tools[payload.Name]
 		if !ok {
-			return nil, &rpcError{Code: -32602, Message: "没有这个工具：" + payload.Name}, "tools/call:" + payload.Name
+			return dispatchOutcome{rpcErr: &rpcError{Code: -32602, Message: "没有这个工具：" + payload.Name}, note: "tools/call:" + payload.Name, tool: payload.Name, args: payload.Arguments, ok: false, errMsg: "unknown_tool"}
 		}
 		// 写工具只在「全部权限」档下存在；即便如此，调用方也必须带 confirm 串（由工具自己校验）。
 		if isWriteTool(payload.Name) && s.Permission() != PermissionFull {
-			return map[string]any{
-				"isError": true,
-				"content": []map[string]any{{"type": "text", "text": "当前是只读档，写工具不可用：请先在设置里把权限切到「全部权限」。"}},
-			}, nil, "tools/call:" + payload.Name
+			msg := "当前是只读档，写工具不可用：请先在设置里把权限切到「全部权限」。"
+			return dispatchOutcome{
+				value: map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": msg}}},
+				note:  "tools/call:" + payload.Name,
+				tool:  payload.Name, args: payload.Arguments, ok: false, errMsg: "permission_denied",
+			}
 		}
 		value, err := tool.Call(payload.Arguments)
 		if err != nil {
-			return map[string]any{
-				"isError": true,
-				"content": []map[string]any{{"type": "text", "text": err.Error()}},
-			}, nil, "tools/call:" + payload.Name
+			return dispatchOutcome{
+				value: map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": err.Error()}}},
+				note:  "tools/call:" + payload.Name,
+				tool:  payload.Name, args: payload.Arguments, ok: false, errMsg: err.Error(),
+			}
 		}
 		text, _ := json.MarshalIndent(value, "", "  ")
-		return map[string]any{
-			"content": []map[string]any{{"type": "text", "text": string(text)}},
-		}, nil, "tools/call:" + payload.Name
+		return dispatchOutcome{
+			value: map[string]any{"content": []map[string]any{{"type": "text", "text": string(text)}}},
+			note:  "tools/call:" + payload.Name, tool: payload.Name, args: payload.Arguments, ok: true,
+		}
 	}
-	return nil, &rpcError{Code: -32601, Message: "不支持的方法：" + method}, method
+	msg := "不支持的方法：" + method
+	return dispatchOutcome{rpcErr: &rpcError{Code: -32601, Message: msg}, note: method, ok: false, errMsg: msg}
 }
 
 // isWriteTool 用名字前缀判定写工具；读工具一律不带 publish_/delete_ 前缀。
@@ -457,6 +524,27 @@ func (s *Server) appendLog(r *http.Request, tool string, ok bool, d time.Duratio
 	if len(s.logs) > maxLogs {
 		s.logs = s.logs[len(s.logs)-maxLogs:]
 	}
+}
+
+func remoteHost(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	remote := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(remote); err == nil {
+		return host
+	}
+	return remote
+}
+
+func (s *Server) emitAudit(r *http.Request, kind, rpc, tool string, args map[string]any, ok bool, durationMs int64, errMsg, note string) {
+	if s.audit == nil {
+		return
+	}
+	s.audit(AuditEvent{
+		At: time.Now(), Instance: s.instance, Kind: kind, Remote: remoteHost(r), RPC: rpc, Tool: tool, Args: args,
+		OK: ok, Duration: durationMs, Error: errMsg, Note: note,
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
