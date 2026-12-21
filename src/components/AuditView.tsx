@@ -4,9 +4,22 @@ import { getConfig, listAllConfigs } from "../api/nacos";
 import { detectFormat } from "../lib/format";
 import { environmentTone } from "../lib/envTone";
 import { normalizeConfig, type ConfigEntry, type ParseStatus } from "../lib/normalize";
-import { buildAuditMatrix, type AuditRow, type AuditSource, type IgnoreRule } from "../lib/audit";
+import { buildAuditMatrix, type AuditRow, type AuditSource } from "../lib/audit";
 import { checkDuplicateConfigs, type DuplicateGroup, type DuplicateLocation } from "../lib/duplicateConfigCheck";
-import { updateDuplicateCheckSettings } from "../store/settings";
+import {
+  addRuleToIgnorePreset,
+  setActiveIgnorePreset,
+  setIgnoreKeyPresetRules,
+  updateDuplicateCheckSettings,
+  updateIgnoreKeySettings,
+  type IgnoreKeyRule,
+} from "../store/settings";
+import { ruleMatchesKey } from "../lib/ignoreKeyRules";
+import { resolveIgnorePreset } from "../lib/ignoreKeyPresets";
+import { openIgnorePresetSettings } from "../lib/ignorePresetNavigation";
+import IgnoreKeyRulesPanel from "./IgnoreKeyRules";
+import IgnorePresetSwitcher from "./IgnorePresetSwitcher";
+import ConfirmModal from "./ConfirmModal";
 import { useSettings } from "../lib/useSettings";
 import { useTranslation } from "../i18n";
 import { environmentLabel, localizeDefaultName } from "../lib/defaultNameCopy";
@@ -171,7 +184,7 @@ function summaryBar(rows: AuditRow[], t: (key: string, params?: Record<string, s
       <span className="audit-summary-total">{t("audit.totalConfigs", { count: total })}</span>
       {items.map((item) => (
         <span key={item.status} className={`audit-summary-item ${STATUS_CLASS[item.status]}`}>
-          {t(STATUS_LABELS[item.status])}: {item.count}
+          {item.status === "ignored" ? t("ignoreKeys.statsIgnored", { count: item.count }) : `${t(STATUS_LABELS[item.status])}: ${item.count}`}
         </span>
       ))}
     </div>
@@ -353,6 +366,16 @@ function AuditMatrixList({
                 {envIds.map((envId) => {
                   const cell = row.values[envId];
                   const cellHit = hit?.cells.find((item) => item.envId === envId) ?? null;
+                  if (row.status === "ignored") {
+                    const pattern = row.ignorePattern || "*";
+                    const ignoredNote = `${row.dataId} · ${t("ignoreKeys.cellIgnoredPattern", { pattern })}`;
+                    return (
+                      <div key={envId} className="audit-cell value is-ignored" title={row.ignoreReason ? `${ignoredNote} · ${row.ignoreReason}` : ignoredNote}>
+                        <span className="audit-ignored-badge">{t("ignoreKeys.noDiffBadge")}</span>
+                        <span className="audit-ignored-note">{ignoredNote}</span>
+                      </div>
+                    );
+                  }
                   if (!cell || !cell.exists) {
                     return (
                       <div key={envId} className="audit-cell missing">
@@ -392,6 +415,7 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
   const { t } = useTranslation();
   // 矩阵详情每格的环境标题 id 前缀：让只读的 pre 用 aria-labelledby 指向它（R39）
   const envLabelIdBase = useId();
+  const ignoreRulesPanelId = useId();
   const firstProject = connections[0] ? connectionProjectName(connections[0]) : "";
   const projectNames = useMemo(() => {
     const names = new Set(connections.map((c) => connectionProjectName(c)));
@@ -478,7 +502,7 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
   // 轮142 A3：矩阵单元格自动换行档（长值不再靠 title 悬停看全文）。
   const [wrapCells, setWrapCells] = useRememberedState<boolean>("audit.wrapCells", false);
   // 快速忽略的回执（含规则下标，供「撤销」精确摘掉这一条）。
-  const [quickIgnoreNotice, setQuickIgnoreNotice] = useState<{ index: number; text: string } | null>(null);
+  const [quickIgnoreNotice, setQuickIgnoreNotice] = useState<{ ruleId: string; text: string } | null>(null);
 
   // r110 重复检查面板：默认收起（展开态把整块清单摊在页面里，见下文 dup-check 的位置注释）。
   const [dupPanelOpen, setDupPanelOpen] = useRememberedState<boolean>("audit.dupPanelOpen", false);
@@ -487,15 +511,36 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
 
   // r110：重复检查的判据开关与忽略清单走设置通道（cs.settings → appDataDoc 数据文件），
   // 重启后仍在；不新开 localStorage 键、不动 schemaVersion。
-  const dupSettings = useSettings().duplicateCheck;
+  const settings = useSettings();
+  const dupSettings = settings.duplicateCheck;
+  const ignoreKeySettings = settings.ignoreKeyRules;
+  // 矩阵自动模式：取当前参与审计的环境连接（按最新 connections 重新匹配，避免 envSources 里旧连接快照
+  // 钉住 defaultIgnorePresetId）。各环境默认一致才采用，否则回退全局默认；手动 active 优先。
+  const auditPresetConnections = useMemo(
+    () =>
+      envSources
+        .map((src) => connections.find((c) => c.id === src.conn.id))
+        .filter((c): c is Connection => Boolean(c)),
+    [envSources, connections]
+  );
+  const presetResolution = useMemo(
+    () => resolveIgnorePreset(settings, { connections: auditPresetConnections }),
+    [settings, auditPresetConnections]
+  );
+  const [ignoreRulesEnabled, setIgnoreRulesEnabled] = useState(true);
+  const activePreset = presetResolution.preset;
+  // 全部规则（含 disabled）供规则面板 / 命中计数；仅启用规则参与 buildMatrix。
+  const sharedIgnoreRules = activePreset.rules;
+  const effectiveIgnoreRules = useMemo(
+    () => (ignoreRulesEnabled ? presetResolution.rules : []),
+    [ignoreRulesEnabled, presetResolution.rules]
+  );
+  const showIgnoredRows = ignoreKeySettings.showIgnored;
+  const [ignorePanelOpen, setIgnorePanelOpen] = useState(false);
   const [dupIgnoreInput, setDupIgnoreInput] = useState("");
   // 每组的勾选顺序 = 出口顺序：第 1 个勾选是来源（对比左/回退保留），第 2 个是目标（对比右/回退覆盖）。
   // 键用 locKey 而不是 envId：同环境两份来源（归一化后同一身份）envId 相同，envId 在组内不唯一。
   const [dupSelection, setDupSelection] = useState<Map<string, string[]>>(new Map());
-
-  // 忽略规则
-  const [ignoreRules, setIgnoreRules] = useRememberedState<IgnoreRule[]>("audit.ignoreRules", []);
-  const [ignoreForm, setIgnoreForm] = useState<{ dataId?: string; key?: string; reason: string }>({ reason: "" });
 
   // 名称归一化
   const [normalizeEnabled, setNormalizeEnabled] = useRememberedState<boolean>("audit.normalizeEnabled", false);
@@ -507,6 +552,7 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
     replacement: "",
     caseSensitive: false,
   });
+  const [pendingNormalizeRemove, setPendingNormalizeRemove] = useState<number | null>(null);
 
   // 导出
   const [exportFormat, setExportFormat] = useState<"csv" | "json">("csv");
@@ -514,19 +560,10 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
 
   // 过滤与排序
   const [statusFilter, setStatusFilter] = useRememberedState<Set<string>>("audit.statusFilter", new Set<string>());
-  const [hideIgnored, setHideIgnored] = useRememberedState<boolean>("audit.hideIgnored", false);
   const [sortKey, setSortKey] = useRememberedState<AuditSortKey>("audit.sortKey", "dataId");
   const [sortDir, setSortDir] = useRememberedState<AuditSortDir>("audit.sortDir", "asc");
 
   const genId = () => `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-
-  const addIgnoreRule = () => {
-    if (!ignoreForm.reason.trim()) return;
-    setIgnoreRules((prev) => [...prev, { ...ignoreForm, reason: ignoreForm.reason.trim() }]);
-    setIgnoreForm({ reason: "" });
-  };
-
-  const removeIgnoreRule = (index: number) => setIgnoreRules((prev) => prev.filter((_, i) => i !== index));
 
   const addNormalizeRule = () => {
     if (!normalizeForm.pattern.trim()) return;
@@ -673,58 +710,73 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
   // 再跑一遍网络：取一次数、随时重算是这个面板能秒生效的前提。R6（审计只读、不重复取数）
   // 和 tests/ux/auditMatrixLargeData 的调用次数判据都靠这份唯一出口守住。
   const buildMatrix = useCallback(
-    (sources: AuditSource[], rules: IgnoreRule[]) =>
+    (sources: AuditSource[], rules: IgnoreKeyRule[]) =>
       buildAuditMatrix(sources, {
-        ignoreRules: rules.length > 0 ? rules : undefined,
+        ignoreKeyRules: rules.length > 0 ? rules : undefined,
         normalizeName: normalizeEnabled ? applyNormalize : (name: string) => name,
       }),
     [applyNormalize, normalizeEnabled]
   );
 
+  /**
+   * 规则是配置对比 / 配置矩阵共用的一份 settings；另一页改了规则或本页增删 / 开关后，
+   * 直接从已取回的 auditSources 纯本地重算，不重新请求网络（只读、无远端写入）。
+   * lastBuildRef 记住刚算过的那一份输入：runAudit 写完 sources/rows 后的订阅回调不重复算第二次。
+   */
+  const lastMatrixBuildRef = useRef<{ sources: AuditSource[]; rules: IgnoreKeyRule[]; build: typeof buildMatrix } | null>(null);
   const rebuildFromLocalRules = useCallback(
-    (rules: IgnoreRule[]) => {
+    (rules: IgnoreKeyRule[]) => {
       if (auditSources.length === 0) return;
+      const last = lastMatrixBuildRef.current;
+      if (last && last.sources === auditSources && last.rules === rules && last.build === buildMatrix) return;
       const next = buildMatrix(auditSources, rules);
+      lastMatrixBuildRef.current = { sources: auditSources, rules, build: buildMatrix };
       setRows(next);
-      // 选中的那行可能刚好被过滤掉了，按 id 重新认领，认领不到就关掉详情（留着旧对象会显示过期值）。
       setSelectedRow((prev) => (prev ? (next.find((row) => row.id === prev.id) ?? null) : null));
     },
     [auditSources, buildMatrix]
   );
 
+  useEffect(() => {
+    rebuildFromLocalRules(effectiveIgnoreRules);
+  }, [effectiveIgnoreRules, rebuildFromLocalRules]);
+
   const addQuickIgnore = useCallback(
     (row: AuditRow) => {
-      // 规则值必须用归一化后的 row.dataId：忽略匹配（lib/audit.ts matchingIgnoreRule）比对的是
-      // 归一化桶里的 dataId，写成 originalDataIds 的话归一化开着时这条规则永远命中不了。
-      const exists = ignoreRules.some((rule) => rule.dataId === row.dataId && rule.key === row.key);
-      if (exists) {
-        setQuickIgnoreNotice({ index: -1, text: t("audit.ignoredAlready") });
+      // 规则值必须用归一化后的 row.dataId：矩阵忽略匹配比对的是归一化桶里的 dataId。
+      // 写入当前解析出的生效预设（自动模式也不改 activePresetId）；规则清洗由 store helper 负责。
+      const preset = presetResolution.preset;
+      const result = addRuleToIgnorePreset(preset.id, {
+        pattern: row.key,
+        onlyDataId: row.dataId,
+        reason: t("audit.ignoreReasonQuick"),
+        enabled: true,
+      });
+      if (result.status === "duplicate") {
+        setQuickIgnoreNotice({ ruleId: "", text: t("audit.ignoredAlready") });
         return;
       }
-      const next = [
-        ...ignoreRules,
-        { dataId: row.dataId, key: row.key, reason: t("audit.ignoreReasonQuick") } as IgnoreRule,
-      ];
-      setIgnoreRules(next);
-      rebuildFromLocalRules(next);
+      if (result.status === "missing-preset" || !result.rule) return;
+      setIgnoreRulesEnabled(true);
       setQuickIgnoreNotice({
-        index: next.length - 1,
-        text: t(hideIgnored ? "audit.ignoredAddedHidden" : "audit.ignoredAdded", { dataId: row.dataId, key: row.key }),
+        ruleId: result.rule.id,
+        text: t(showIgnoredRows ? "audit.ignoredAdded" : "audit.ignoredAddedHidden", { dataId: row.dataId, key: row.key }),
       });
     },
-    [hideIgnored, ignoreRules, rebuildFromLocalRules, setIgnoreRules, t]
+    [presetResolution, showIgnoredRows, t]
   );
 
   const undoQuickIgnore = useCallback(() => {
-    if (!quickIgnoreNotice || quickIgnoreNotice.index < 0) {
+    if (!quickIgnoreNotice || !quickIgnoreNotice.ruleId) {
       setQuickIgnoreNotice(null);
       return;
     }
-    const next = ignoreRules.filter((_, i) => i !== quickIgnoreNotice.index);
-    setIgnoreRules(next);
-    rebuildFromLocalRules(next);
+    setIgnoreKeyPresetRules(
+      presetResolution.preset.id,
+      sharedIgnoreRules.filter((rule) => rule.id !== quickIgnoreNotice.ruleId)
+    );
     setQuickIgnoreNotice(null);
-  }, [ignoreRules, quickIgnoreNotice, rebuildFromLocalRules, setIgnoreRules]);
+  }, [presetResolution, sharedIgnoreRules, quickIgnoreNotice]);
 
   // A4 可见性判定：没跑过审计时条件区永远展开——此时条件本身就是页面主体，没有可让位的对象
   // （既有测试与 retest 都在审计前读环境卡片，靠这条保持不变）。
@@ -980,7 +1032,8 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
         return;
       }
 
-      const matrix = buildMatrix(sources, ignoreRules);
+      const matrix = buildMatrix(sources, effectiveIgnoreRules);
+      lastMatrixBuildRef.current = { sources, rules: effectiveIgnoreRules, build: buildMatrix };
       setRows(matrix);
       // 矩阵与重复检查共用这一份来源，不重复取数。
       setAuditSources(sources);
@@ -1015,7 +1068,7 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
     } finally {
       setLoading(false);
     }
-  }, [buildMatrix, envSources, ignoreRules, setCondOpen, t]);
+  }, [buildMatrix, envSources, effectiveIgnoreRules, setCondOpen, t]);
 
   // 过滤与排序后的行
   const filteredRows = useMemo(() => {
@@ -1024,8 +1077,8 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
     if (statusFilter.size > 0) {
       result = result.filter((row) => statusFilter.has(row.status));
     }
-    // 隐藏已忽略
-    if (hideIgnored) {
+    // 隐藏已忽略（由忽略键规则面板的「显示已忽略的行」实时驱动）
+    if (!showIgnoredRows) {
       result = result.filter((row) => row.status !== "ignored");
     }
     // 排序
@@ -1036,7 +1089,7 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
       else if (sortKey === "status") cmp = a.status.localeCompare(b.status);
       return sortDir === "asc" ? cmp : -cmp;
     });
-  }, [rows, statusFilter, hideIgnored, sortKey, sortDir]);
+  }, [rows, statusFilter, showIgnoredRows, sortKey, sortDir]);
 
   // ---- r139 项目级跨环境内容搜索：状态与派生 ----
   // 顺序口径（design §6）：rows → 状态筛选/隐藏忽略 → 排序（= filteredRows）→ 搜索 → 「只看命中行」折叠。
@@ -1187,6 +1240,11 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
     return <div className="pad-msg big">{t("diff.noConnection")}</div>;
   }
 
+  const ignoreRuleHitCounts: Record<string, number> = {};
+  for (const rule of sharedIgnoreRules) {
+    ignoreRuleHitCounts[rule.id] = rows.filter((row) => ruleMatchesKey(rule, row.key, row.dataId)).length;
+  }
+
   return (
     <div className="page-surface audit-page">
       <div className="page-header">
@@ -1220,8 +1278,8 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
               <span className="audit-cond-chip" title={envSources.map((env) => envLabel(env, t)).join(" | ")}>
                 {t("audit.condEnvs", { count: envSources.length })}
               </span>
-              <span className="audit-cond-chip" title={ignoreRules.map((rule) => `${rule.dataId ?? "*"} / ${rule.key ?? "*"}`).join("\n")}>
-                {t("audit.condIgnores", { count: ignoreRules.length })}
+              <span className="audit-cond-chip" title={effectiveIgnoreRules.map((rule) => `${rule.onlyDataId || "*"} / ${rule.pattern}`).join("\n")}>
+                {t("audit.condIgnores", { count: effectiveIgnoreRules.length })}
               </span>
               <span className="audit-cond-chip" title={normalizeHint}>
                 {normalizeEnabled ? t("audit.condNormalizeOn") : t("audit.condNormalizeOff")}
@@ -1279,7 +1337,7 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
           {quickIgnoreNotice && (
             <div className="audit-action-note" {...statusMessageProps("info")}>
               <span title={quickIgnoreNotice.text}>{quickIgnoreNotice.text}</span>
-              {quickIgnoreNotice.index >= 0 && (
+              {Boolean(quickIgnoreNotice.ruleId) && (
                 <button className="btn btn-ghost btn-sm" onClick={undoQuickIgnore}>
                   {t("audit.undo")}
                 </button>
@@ -1365,62 +1423,6 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
           </div>
           {settingsVisible && (
             <div className="audit-settings">
-              {/* 忽略规则 */}
-              <div className="audit-settings-section">
-                <h4>{t("audit.ignoreRulesTitle")}</h4>
-                {ignoreRules.length > 0 && (
-                  <div className="ignore-rules-list">
-                    {ignoreRules.map((rule, i) => (
-                      <div className="ignore-rule-item" key={i}>
-                        <span className="ignore-rule-text">
-                          {rule.dataId && <span className="ignore-rule-dataid">{rule.dataId}</span>}
-                          {rule.key && <span className="ignore-rule-key">{rule.key}</span>}
-                          {!rule.dataId && !rule.key && <span className="ignore-rule-dataid">{t("audit.ignoreRuleAll")}</span>}
-                          <span className="ignore-rule-reason"> — {rule.reason}</span>
-                        </span>
-                        <button
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => removeIgnoreRule(i)}
-                          title={t("audit.removeRule")}
-                          aria-label={t("audit.removeRule")}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="field-row">
-                  <input
-                    type="text"
-                    className="search-input"
-                    placeholder={t("audit.ignoreDataIdPlaceholder")}
-                    aria-label={t("audit.ignoreDataIdPlaceholder")}
-                    value={ignoreForm.dataId ?? ""}
-                    onChange={(e) => setIgnoreForm({ ...ignoreForm, dataId: e.target.value || undefined })}
-                  />
-                  <input
-                    type="text"
-                    className="search-input"
-                    placeholder={t("audit.ignoreKeyPlaceholder")}
-                    aria-label={t("audit.ignoreKeyPlaceholder")}
-                    value={ignoreForm.key ?? ""}
-                    onChange={(e) => setIgnoreForm({ ...ignoreForm, key: e.target.value || undefined })}
-                  />
-                  <input
-                    type="text"
-                    className="search-input"
-                    placeholder={t("audit.ignoreReasonPlaceholder")}
-                    aria-label={t("audit.ignoreReasonPlaceholder")}
-                    value={ignoreForm.reason}
-                    onChange={(e) => setIgnoreForm({ ...ignoreForm, reason: e.target.value })}
-                  />
-                  <button className="btn btn-ghost btn-sm" onClick={addIgnoreRule}>
-                    {t("audit.addRule")}
-                  </button>
-                </div>
-              </div>
-
               {/* 名称归一化 */}
               <div className="audit-settings-section">
                 <h4>{t("audit.normalizeTitle")}</h4>
@@ -1437,7 +1439,7 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
                             <span className="ignore-rule-text">{describeNormalizeRule(rule, t)}</span>
                             <button
                               className="btn btn-ghost btn-sm"
-                              onClick={() => removeNormalizeRule(i)}
+                              onClick={() => setPendingNormalizeRemove(i)}
                               title={t("audit.removeRule")}
                               aria-label={t("audit.removeRule")}
                             >
@@ -1584,10 +1586,6 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
                 </button>
               ))}
               <label className="check-row audit-filter-opt">
-                <input type="checkbox" checked={hideIgnored} onChange={(e) => setHideIgnored(e.target.checked)} />
-                <span>{t("audit.hideIgnored")}</span>
-              </label>
-              <label className="check-row audit-filter-opt">
                 <input type="checkbox" checked={wrapCells} onChange={(e) => setWrapCells(e.target.checked)} />
                 <span>{t("audit.wrapCells")}</span>
               </label>
@@ -1605,6 +1603,41 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
               </span>
             </>
           )}
+          <div className="audit-ignore-preset-anchor">
+            <IgnorePresetSwitcher
+              resolution={presetResolution}
+              presets={ignoreKeySettings.presets}
+              defaultPresetId={ignoreKeySettings.defaultPresetId}
+              activePresetId={ignoreKeySettings.activePresetId}
+              onSelectPreset={(id) => setActiveIgnorePreset(id)}
+              onManagePresets={() => openIgnorePresetSettings()}
+              rulesEnabled={ignoreRulesEnabled}
+              onToggleRulesEnabled={setIgnoreRulesEnabled}
+              className="audit-ignore-preset-switcher"
+            />
+            <button
+              type="button"
+              className={`btn btn-ghost btn-sm ignore-key-trigger audit-ignore-rules-edit${ignorePanelOpen ? " active" : ""}`}
+              aria-expanded={ignorePanelOpen}
+              aria-controls={ignoreRulesPanelId}
+              onClick={() => setIgnorePanelOpen((open) => !open)}
+            >
+              {t("ignoreKeys.editCurrent")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {ignorePanelOpen && (
+        <div className="ignore-key-matrix-panel" id={ignoreRulesPanelId}>
+          <IgnoreKeyRulesPanel
+            variant="matrix"
+            rules={sharedIgnoreRules}
+            onRulesChange={(rules) => setIgnoreKeyPresetRules(activePreset.id, rules)}
+            showIgnored={showIgnoredRows}
+            onShowIgnoredChange={(checked) => updateIgnoreKeySettings({ showIgnored: checked })}
+            hitCounts={ignoreRuleHitCounts}
+          />
         </div>
       )}
 
@@ -2001,6 +2034,20 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
       )}
 
       {!rows.length && !loading && !error && <div className="pad-msg big">{t("audit.selectHint")}</div>}
+      {pendingNormalizeRemove !== null && normalizeRules[pendingNormalizeRemove] && (
+        <ConfirmModal
+          title={t("audit.normalizeDeleteTitle")}
+          message={t("audit.normalizeDeleteConfirm", { rule: describeNormalizeRule(normalizeRules[pendingNormalizeRemove], t) })}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("common.cancel")}
+          danger
+          onConfirm={() => {
+            removeNormalizeRule(pendingNormalizeRemove);
+            setPendingNormalizeRemove(null);
+          }}
+          onCancel={() => setPendingNormalizeRemove(null)}
+        />
+      )}
     </div>
   );
 }

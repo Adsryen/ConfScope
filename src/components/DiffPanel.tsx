@@ -1,6 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../i18n";
-import { type RowType, diffLines } from "../lib/diff";
+import { type RowType, type DiffRow, diffLines } from "../lib/diff";
+import { filterIgnoredLines, matchIgnoreKeyRule, splitCompareLines, type LineIgnoreRule } from "../lib/ignoreKeyRules";
+import { changeBlockIndexes } from "../lib/diffMergeBlocks";
+import type { IgnoreKeyRule } from "../store/settings";
+import {
+  COMMENT_INLINE_RULE_ID,
+  COMMENT_PURE_RULE_ID,
+  isCommentFormatSupported,
+  makeCommentIgnoreRule,
+  prepareCommentSide,
+  type IgnoreCommentMode,
+} from "../lib/ignoreComments";
 import { Format } from "../lib/format";
 import { highlightLine } from "../lib/highlight";
 import { useWheelSurface } from "../lib/useWheelColumnResolver";
@@ -17,6 +28,7 @@ import {
 import { useScrollResetOnContentChange } from "../lib/useScrollResetOnContentChange";
 import { useFindLayer } from "../lib/useFindLayer";
 import FindBar, { FindOpenButton } from "./FindBar";
+import KeyLineActions, { type KeyLineMenuState } from "./KeyLineActions";
 
 export type MergeActionDirection = "left-to-right" | "right-to-left";
 export type MergeActionScope = "row" | "block";
@@ -31,6 +43,17 @@ export interface MergeActionState {
 }
 
 export type MergeActionAvailability = Partial<Record<MergeActionDirection, boolean>>;
+
+/** 用户从行号 gutter 的 ＋ / 右键菜单选择把该行键名加入当前忽略预设的范围。 */
+export interface AddKeyToPresetRequest {
+  key: string;
+  /** 实际写入预设的键名模式；缺省等于 key。快速通配时传生成的通配符。 */
+  pattern?: string;
+  dataId: string;
+  side: "left" | "right";
+  lineNo: number;
+  scope: "current" | "all"; // current => onlyDataId=当前 dataId；all => onlyDataId=""
+}
 
 interface Props {
   leftLabel: string;
@@ -72,6 +95,45 @@ interface Props {
    * （与 CodeView / CodeEditor 同一口径）。
    */
   active?: boolean;
+  /** 仅「仅 Key」对比模式传入：命中忽略键规则的行灰显为无差异，不计入三项差异统计。 */
+  ignoreRules?: IgnoreKeyRule[];
+  /** onlyDataId 作用域匹配用；对比单文件时为该配置的 dataId。 */
+  ignoreDataId?: string;
+  /** 是否显示被忽略的键行（默认显示）。隐藏只影响视图，不影响统计口径。 */
+  showIgnoredRows?: boolean;
+  /** 配置对比的注释处理：off 参与对比，pure 忽略纯注释行，all 同时忽略行尾注释。 */
+  ignoreComments?: IgnoreCommentMode;
+  /**
+   * 所有对比模式（文本 / 忽略顺序整行 / 仅 Key）的行级忽略标注：由 DiffView 按原始格式解析出
+   * 每一行所属的键路径后传入，下标与 DiffPanel 行号一一对应。提供任一侧即启用忽略视图。
+   */
+  leftIgnoredRules?: LineIgnoreRule[];
+  rightIgnoredRules?: LineIgnoreRule[];
+  /**
+   * YAML 逐行正文：按差异块应用时，遇到任意 dedent（下一结构行缩进小于上一结构行）就切块，
+   * 让每个回退后的 YAML 分支都可以单独应用。仅 text 模式 + YAML 格式由 DiffView 传入。
+   */
+  splitYamlDedentBlocks?: boolean;
+  /** 每行解析出的完整键路径（下标 = 行号-1；undefined 表示注释/空行/不可归属）。 */
+  leftLineKeys?: (string | undefined)[];
+  rightLineKeys?: (string | undefined)[];
+  /** 当前生效的忽略预设名（只用于菜单文案）。 */
+  currentIgnorePresetName?: string;
+  /** 用户在行号菜单选择范围后回调；真正写入 settings 由 DiffView 负责。 */
+  onAddKeyToPreset?: (request: AddKeyToPresetRequest) => void;
+}
+
+interface RowIgnoreInfo {
+  rule: IgnoreKeyRule;
+  side: "left" | "right";
+}
+
+interface DisplayEntry {
+  row: DiffRow;
+  rowIndex: number;
+  ignored?: boolean;
+  ignoredLeft?: RowIgnoreInfo;
+  ignoredRight?: RowIgnoreInfo;
 }
 
 function mergeActionClass(direction: MergeActionDirection, state?: MergeActionState): string {
@@ -82,16 +144,21 @@ function rowHasMergeActions(type: RowType): boolean {
   return type !== "equal";
 }
 
-function changeBlockIndexes(rows: { type: RowType }[], rowIndex: number): number[] {
-  const indexes: number[] = [];
-  for (let i = rowIndex; i >= 0 && rowHasMergeActions(rows[i].type); i--) {
-    indexes.unshift(i);
-  }
-  for (let i = rowIndex + 1; i < rows.length && rowHasMergeActions(rows[i].type); i++) {
-    indexes.push(i);
-  }
-  return indexes;
+/**
+ * 行号菜单锚定在 viewport 内：按优化稿菜单 392px 宽、约 470px 高（长键折行/已忽略状态再留余量）夹取，
+ * 既避免右/下边被裁掉，也避免旧 360×260 估算把卡片推出屏幕。
+ */
+const LINE_MENU_WIDTH = 408;
+const LINE_MENU_HEIGHT = 500;
+function clampLineMenuPosition(x: number, y: number): { x: number; y: number } {
+  const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1024;
+  const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 768;
+  return {
+    x: Math.min(Math.max(8, x), Math.max(8, viewportWidth - LINE_MENU_WIDTH)),
+    y: Math.min(Math.max(8, y), Math.max(8, viewportHeight - LINE_MENU_HEIGHT)),
+  };
 }
+
 function changeBlockPosition(blockIndexes: number[], rowIndex: number): "single" | "first" | "middle" | "last" | null {
   if (blockIndexes.length === 0) return null;
   if (blockIndexes.length === 1 && blockIndexes[0] === rowIndex) return "single";
@@ -121,6 +188,8 @@ interface CellProps {
   format?: Format;
   /** 本格要标的命中（编号全篇连续，见 lib/diffFind 的 baseIndexForSide）。无命中时是同一个空数组常量。 */
   marks: DiffMark[];
+  /** 命中忽略键规则：该格灰显并带「已忽略」小标签。 */
+  ignoredRule?: IgnoreKeyRule;
 }
 
 /**
@@ -135,13 +204,34 @@ interface CellProps {
  * 一律走 highlightLine(text, format ?? "TEXT")：TEXT 那条分支就是 escapeHtml，
  * 与 React 文本节点在 DOM 上逐字等价，而标红需要的是 HTML。
  */
-function Cell({ text, side, format, marks }: CellProps) {
+function Cell({ text, side, format, marks, ignoredRule }: CellProps) {
+  const { t: tCell } = useTranslation();
+  const tIgnoredTag = () => tCell("ignoreKeys.ignoredTag");
   const baseHtml = useMemo(() => (text == null ? null : highlightLine(text, format ?? "TEXT")), [text, format]);
   const markedHtml = useMemo(
     () => (baseHtml == null ? null : markHighlightedHtml(baseHtml, toLineHits(marks), baseIndexForSide(marks))),
     [baseHtml, marks]
   );
   if (markedHtml == null) return <pre className={`diff-cell ${side}`} />;
+  if (ignoredRule) {
+    const commentKind =
+      ignoredRule.id === COMMENT_INLINE_RULE_ID ? "inline" : ignoredRule.id === COMMENT_PURE_RULE_ID ? "pure" : null;
+    return (
+      <pre
+        className={`diff-cell ${side} is-ignored`}
+        data-ignore-pattern={commentKind ? undefined : ignoredRule.pattern}
+        data-ignore-kind={commentKind ?? undefined}
+      >
+        <span className="diff-cell-text" dangerouslySetInnerHTML={{ __html: markedHtml }} />
+        <span
+          className={`diff-ignored-tag${commentKind ? " is-comment" : ""}`}
+          title={commentKind ? tCell(commentKind === "inline" ? "ignoreComments.tagInlineTitle" : "ignoreComments.tagPureTitle") : ignoredRule.reason || ignoredRule.pattern}
+        >
+          {commentKind ? tCell(commentKind === "inline" ? "ignoreComments.tagInline" : "ignoreComments.tagPure") : tIgnoredTag()}
+        </span>
+      </pre>
+    );
+  }
   return <pre className={`diff-cell ${side}`} dangerouslySetInnerHTML={{ __html: markedHtml }} />;
 }
 
@@ -176,6 +266,17 @@ export default function DiffPanel({
   enableFind = true,
   searchTerm,
   active = true,
+  ignoreRules,
+  ignoreDataId = "",
+  showIgnoredRows = true,
+  ignoreComments = "off",
+  leftIgnoredRules,
+  rightIgnoredRules,
+  splitYamlDedentBlocks = false,
+  leftLineKeys,
+  rightLineKeys,
+  currentIgnorePresetName,
+  onAddKeyToPreset,
 }: Props) {
   const { t } = useTranslation();
   /** Ctrl+F / F3 的所有权根（轮39 R39-3）：条子、浮标、正文选区都在这棵树里。 */
@@ -194,14 +295,145 @@ export default function DiffPanel({
    */
   const bodyRef = useRef<HTMLDivElement>(null);
   useWheelSurface(bodyRef);
-  const result = useMemo(() => diffLines(leftText, rightText), [leftText, rightText]);
-
-  const rows = useMemo(
-    () => result.rows.map((row, rowIndex) => ({ row, rowIndex })).filter((entry) => !onlyChanges || entry.row.type !== "equal"),
-    [result, onlyChanges]
+  /** 行号 gutter 的锚定菜单（key/dataId/side/lineNo + viewport 坐标）。 */
+  const [lineMenu, setLineMenu] = useState<KeyLineMenuState | null>(null);
+  const lineMenuTriggerRef = useRef<HTMLElement | null>(null);
+  const commentFormat = format ?? "TEXT";
+  const commentActive = ignoreComments !== "off" && isCommentFormatSupported(commentFormat);
+  const commentView = useMemo(() => {
+    if (!commentActive) return null;
+    const left = prepareCommentSide(leftText, commentFormat, ignoreComments);
+    const right = prepareCommentSide(rightText, commentFormat, ignoreComments);
+    const normalized = diffLines(left.normalizedText, right.normalizedText);
+    const rows = normalized.rows.map((row) => ({
+      ...row,
+      left: row.leftNo != null ? left.originalLines[row.leftNo - 1] ?? row.left : null,
+      right: row.rightNo != null ? right.originalLines[row.rightNo - 1] ?? row.right : null,
+    }));
+    return { left, right, rows };
+  }, [commentActive, ignoreComments, format, leftText, rightText]);
+  const rawResult = useMemo(
+    () => (commentView ? { added: 0, removed: 0, modified: 0, rows: commentView.rows } : diffLines(leftText, rightText)),
+    [commentView, leftText, rightText]
   );
 
-  const identical = result.added === 0 && result.removed === 0 && result.modified === 0;
+  const closeLineMenu = (restoreFocus = false) => {
+    setLineMenu(null);
+    const trigger = lineMenuTriggerRef.current;
+    lineMenuTriggerRef.current = null;
+    if (restoreFocus && trigger && trigger.isConnected) trigger.focus();
+  };
+
+  const openLineMenuAtPoint = (
+    triggerHost: HTMLElement,
+    clientX: number,
+    clientY: number,
+    target: Pick<KeyLineMenuState, "key" | "side" | "lineNo" | "alreadyIgnored">
+  ) => {
+    // 右键 menu 关闭后把焦点还给该行号槽里的 ＋ 按钮（若有）。
+    lineMenuTriggerRef.current = triggerHost.querySelector<HTMLButtonElement>(".diff-gutter-add");
+    const position = clampLineMenuPosition(clientX, clientY);
+    setLineMenu({ ...target, dataId: ignoreDataId, x: position.x, y: position.y });
+  };
+
+  const openLineMenuFromButton = (
+    event: ReactMouseEvent<HTMLButtonElement>,
+    target: Pick<KeyLineMenuState, "key" | "side" | "lineNo" | "alreadyIgnored">
+  ) => {
+    const currentlyOpen =
+      lineMenu !== null && lineMenu.key === target.key && lineMenu.side === target.side && lineMenu.lineNo === target.lineNo;
+    if (currentlyOpen) {
+      closeLineMenu(false);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    lineMenuTriggerRef.current = event.currentTarget;
+    const position = clampLineMenuPosition(rect.right + 4, rect.bottom + 4);
+    setLineMenu({ ...target, dataId: ignoreDataId, x: position.x, y: position.y });
+  };
+
+  // 换文件/换对比内容/换 dataId 时收起旧菜单，避免把上一份配置的键名写进新上下文。
+  useEffect(() => {
+    setLineMenu(null);
+    lineMenuTriggerRef.current = null;
+  }, [leftText, rightText, ignoreDataId]);
+
+  /**
+   * 忽略键规则只在宿主以「仅 Key」模式提供 ignoreRules 时生效（逐行文本/排序行没有键的概念）：
+   * 统计走剔除命中键后的 keysDoc 文本，展示行保留原始行序，只把被忽略的格灰显成无差异。
+   */
+  const ignoreView = useMemo(() => {
+    const hasPrepared = leftIgnoredRules !== undefined || rightIgnoredRules !== undefined;
+    if (!hasPrepared && (!ignoreRules || ignoreRules.length === 0) && !commentActive) return null;
+    const leftAll = splitCompareLines(leftText);
+    const rightAll = splitCompareLines(rightText);
+    const leftKeyAnnotated: LineIgnoreRule[] =
+      leftIgnoredRules ??
+      leftAll.map((line) => (line ? matchIgnoreKeyRule(ignoreRules, line.trim(), ignoreDataId) : undefined));
+    const rightKeyAnnotated: LineIgnoreRule[] =
+      rightIgnoredRules ??
+      rightAll.map((line) => (line ? matchIgnoreKeyRule(ignoreRules, line.trim(), ignoreDataId) : undefined));
+    const leftAnnotated: LineIgnoreRule[] = leftAll.map((_, index) => leftKeyAnnotated[index] ?? commentView?.left.pureRules[index]);
+    const rightAnnotated: LineIgnoreRule[] = rightAll.map((_, index) => rightKeyAnnotated[index] ?? commentView?.right.pureRules[index]);
+    const leftCompareText = commentView ? commentView.left.normalizedText : leftText;
+    const rightCompareText = commentView ? commentView.right.normalizedText : rightText;
+    // 统计：从两侧剔除被忽略行后再做一次 diff，只保留非忽略内容的真实增删改数量。
+    const filteredStats = diffLines(filterIgnoredLines(leftCompareText, leftAnnotated), filterIgnoredLines(rightCompareText, rightAnnotated));
+    const entries: DisplayEntry[] = rawResult.rows.map((row, rowIndex) => {
+      const lrule = row.left != null && row.leftNo != null ? leftAnnotated[row.leftNo - 1] : undefined;
+      const rrule = row.right != null && row.rightNo != null ? rightAnnotated[row.rightNo - 1] : undefined;
+      if (!lrule && !rrule) {
+        // all 模式：代码部分相等但原文仅因行尾注释不同 ⇒ 整行按无差异并标记为行尾注释。
+        if (commentView && row.type === "equal" && row.left != null && row.right != null && row.left !== row.right) {
+          const inlineLeft = row.leftNo != null && commentView.left.inlineFlags[row.leftNo - 1];
+          const inlineRight = row.rightNo != null && commentView.right.inlineFlags[row.rightNo - 1];
+          if (inlineLeft || inlineRight) {
+            return {
+              row: { ...row, type: "equal" as const },
+              rowIndex,
+              ignored: true,
+              ignoredLeft: inlineLeft ? { rule: makeCommentIgnoreRule("inline"), side: "left" as const } : undefined,
+              ignoredRight: inlineRight ? { rule: makeCommentIgnoreRule("inline"), side: "right" as const } : undefined,
+            };
+          }
+        }
+        return { row, rowIndex };
+      }
+      const ignoredLeft = lrule ? { rule: lrule, side: "left" as const } : undefined;
+      const ignoredRight = rrule ? { rule: rrule, side: "right" as const } : undefined;
+      const bothIgnored = (!row.left || !!lrule) && (!row.right || !!rrule);
+      // 行内两侧都被忽略、或单侧增删的行被忽略 ⇒ 整行按无差异；modify 只有一侧被忽略时保留另一侧的真实变化。
+      if (bothIgnored || row.type !== "modify") {
+        return { row: { ...row, type: "equal" }, rowIndex, ignored: true, ignoredLeft, ignoredRight };
+      }
+      return { row, rowIndex, ignoredLeft, ignoredRight };
+    });
+    const ignoredCount = entries.filter((entry) => entry.ignored || entry.ignoredLeft || entry.ignoredRight).length;
+    return {
+      entries,
+      added: filteredStats.added,
+      removed: filteredStats.removed,
+      modified: filteredStats.modified,
+      ignoredCount,
+    };
+  }, [ignoreRules, ignoreDataId, leftText, rightText, rawResult, leftIgnoredRules, rightIgnoredRules, commentActive, commentView]);
+
+  const stats = ignoreView ?? rawResult;
+  /** 忽略规则生效后的完整行集（与 rawResult 同下标）：被忽略的行按 equal 处理，不能跨它们成块。 */
+  const effectiveRows = useMemo(
+    () => (ignoreView ? ignoreView.entries.map((entry) => entry.row) : rawResult.rows),
+    [ignoreView, rawResult]
+  );
+  const rows = useMemo(
+    () =>
+      (ignoreView ? ignoreView.entries : rawResult.rows.map((row, rowIndex) => ({ row, rowIndex }) as DisplayEntry)).filter(
+        (entry) => (!entry.ignored || showIgnoredRows) && (!onlyChanges || entry.row.type !== "equal")
+      ),
+    [ignoreView, rawResult, onlyChanges, showIgnoredRows]
+  );
+
+  const identical = stats.added === 0 && stats.removed === 0 && stats.modified === 0;
+  const ignoredCount = ignoreView?.ignoredCount ?? 0;
 
   /* ── 视图内查找（轮48 接入，轮49 交给共享层）─────────────────────────────────
    * 条子是 src/components/FindBar.tsx 那唯一一份，状态与副作用编排是
@@ -311,10 +543,15 @@ export default function DiffPanel({
           <span className="diff-same">{t("diff.sideBySideIdentical")}</span>
         ) : (
           <>
-            <span className="stat stat-add">{t("diff.statAdded", { count: result.added })}</span>
-            <span className="stat stat-del">{t("diff.statDeleted", { count: result.removed })}</span>
-            <span className="stat stat-mod">{t("diff.statModified", { count: result.modified })}</span>
+            <span className="stat stat-add">{t("diff.statAdded", { count: stats.added })}</span>
+            <span className="stat stat-del">{t("diff.statDeleted", { count: stats.removed })}</span>
+            <span className="stat stat-mod">{t("diff.statModified", { count: stats.modified })}</span>
           </>
+        )}
+        {ignoredCount > 0 && (
+          <span className="stat stat-ignored" title={t("ignoreKeys.subtitle")}>
+            {t("ignoreKeys.statsIgnored", { count: ignoredCount })}
+          </span>
         )}
         {!hideOnlyChangesToggle && (
           <label className="diff-toggle">
@@ -372,13 +609,17 @@ export default function DiffPanel({
         {rows.length === 0 ? (
           <div className="diff-empty">{t("diff.noDiffRows")}</div>
         ) : (
-          rows.map(({ row: r, rowIndex }) => {
+          rows.map((entry) => {
+            const { row: r, rowIndex, ignoredLeft, ignoredRight } = entry;
             const mergeState = getMergeActionState?.(rowIndex);
             const canMerge = Boolean(onMergeAction && mergeActionLabels && rowHasMergeActions(r.type));
             const canMergeLeftToRight = mergeActionAvailability?.["left-to-right"] ?? true;
             const canMergeRightToLeft = mergeActionAvailability?.["right-to-left"] ?? true;
             const blockMode = mergeActionScope === "block";
-            const mergeTargetRows = canMerge && blockMode ? changeBlockIndexes(result.rows, rowIndex) : [rowIndex];
+            const mergeTargetRows =
+              canMerge && blockMode
+                ? changeBlockIndexes(effectiveRows, rowIndex, { splitYamlDedent: splitYamlDedentBlocks })
+                : [rowIndex];
             const blockPosition = canMerge && blockMode ? changeBlockPosition(mergeTargetRows, rowIndex) : null;
             const showMergeActions = canMerge && (!blockMode || mergeTargetRows[0] === rowIndex);
             const showBlockBrace = canMerge && blockMode && blockPosition !== null && blockPosition !== "single";
@@ -389,16 +630,64 @@ export default function DiffPanel({
             const leftMarks = marksForRowSide(findResult, rowIndex, "left");
             const rightMarks = marksForRowSide(findResult, rowIndex, "right");
             const isCurrentRow = currentGroup?.rowIndex === rowIndex;
+            // 行号从 1 起：lineKeys 下标 = 行号 - 1；空串/缺失均视为不可归属（注释、空行等）。
+            const rawLeftKey = r.leftNo != null && r.left != null ? leftLineKeys?.[r.leftNo - 1] : undefined;
+            const rawRightKey = r.rightNo != null && r.right != null ? rightLineKeys?.[r.rightNo - 1] : undefined;
+            const leftKey = rawLeftKey ? rawLeftKey : undefined;
+            const rightKey = rawRightKey ? rawRightKey : undefined;
+            const leftSideBlocked = Boolean(entry.ignored || ignoredLeft);
+            const rightSideBlocked = Boolean(entry.ignored || ignoredRight);
+
+            const renderGutter = (
+              side: "left" | "right",
+              lineNo: number | null | undefined,
+              key: string | undefined,
+              blocked: boolean,
+              marks: DiffMark[]
+            ) => {
+              const target =
+                key && lineNo != null
+                  ? ({ key, side, lineNo, alreadyIgnored: blocked } as const)
+                  : null;
+              const showAdd = Boolean(target && !blocked);
+              const addTitle = target ? t("ignoreLines.addButtonAria", { key: target.key }) : "";
+              return (
+                <span
+                  className={`${gutterClass(marks, isCurrentRow, currentMarkIndexes)} diff-gutter-with-action`}
+                  data-gutter-side={side}
+                  data-line-no={lineNo ?? undefined}
+                  onContextMenu={(event) => {
+                    if (!target) return;
+                    event.preventDefault();
+                    openLineMenuAtPoint(event.currentTarget, event.clientX, event.clientY, target);
+                  }}
+                >
+                  <span className="diff-gutter-no">{lineNo ?? ""}</span>
+                  {showAdd && target && (
+                    <button
+                      type="button"
+                      className="diff-gutter-add"
+                      data-diff-key-trigger="true"
+                      aria-label={addTitle}
+                      title={addTitle}
+                      onClick={(event) => openLineMenuFromButton(event, target)}
+                    >
+                      ＋
+                    </button>
+                  )}
+                </span>
+              );
+            };
             return (
               <div
-                className={`diff-row ${r.type}${onMergeAction ? " with-merge" : ""}${mergeState ? ` merge-${mergeState.direction}` : ""}`}
+                className={`diff-row ${r.type}${entry.ignored ? " ignored" : ""}${ignoredLeft ? " ignored-left" : ""}${ignoredRight ? " ignored-right" : ""}${onMergeAction ? " with-merge" : ""}${mergeState ? ` merge-${mergeState.direction}` : ""}`}
                 key={rowIndex}
                 // 步进与定位都按行算，这一颗属性就是「序号 → DOM 那一行」的唯一出口，
                 // 由 lib/codeScroll 的 revealRowVertically 拿去量矩形（不许在组件里换成公式近似）。
                 data-row-index={rowIndex}
               >
-                <span className={gutterClass(leftMarks, isCurrentRow, currentMarkIndexes)}>{r.leftNo ?? ""}</span>
-                <Cell text={r.left} side="left" format={format} marks={leftMarks} />
+                {renderGutter("left", r.leftNo, leftKey, leftSideBlocked, leftMarks)}
+                <Cell text={r.left} side="left" format={format} marks={leftMarks} ignoredRule={showIgnoredRows ? ignoredLeft?.rule : undefined} />
                 {onMergeAction && (
                   <span className={mergeCenterClass(blockMode, blockPosition, showMergeActions)}>
                     {showBlockBrace && <span className="diff-merge-block-brace" aria-hidden="true" />}
@@ -435,13 +724,21 @@ export default function DiffPanel({
                     )}
                   </span>
                 )}
-                <span className={gutterClass(rightMarks, isCurrentRow, currentMarkIndexes)}>{r.rightNo ?? ""}</span>
-                <Cell text={r.right} side="right" format={format} marks={rightMarks} />
+                {renderGutter("right", r.rightNo, rightKey, rightSideBlocked, rightMarks)}
+                <Cell text={r.right} side="right" format={format} marks={rightMarks} ignoredRule={showIgnoredRows ? ignoredRight?.rule : undefined} />
               </div>
             );
           })
         )}
       </div>
+      {lineMenu && (
+        <KeyLineActions
+          menu={lineMenu}
+          currentIgnorePresetName={currentIgnorePresetName}
+          onAddKeyToPreset={onAddKeyToPreset}
+          onClose={closeLineMenu}
+        />
+      )}
     </div>
   );
 }

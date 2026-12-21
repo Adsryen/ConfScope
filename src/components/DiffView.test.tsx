@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "../test/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import type { Connection } from "../store/connections";
+import { createIgnoreKeyPreset, setGlobalDefaultIgnorePreset } from "../store/settings";
 import DiffView from "./DiffView";
 import { listAllConfigsBridge } from "../test/listAllConfigsBridge";
 import { __clearWheelSurfacesForTest } from "../lib/wheelScroll";
@@ -3017,4 +3018,61 @@ describe("DiffView 目标侧只读收口（r148）", () => {
     fireEvent.click(batchPlanButton);
     expect(onStartApply).not.toHaveBeenCalled();
   });
+
+  for (const compareMode of ["text", "lines"] as const) {
+    it(`全局默认忽略预设在所有对比模式生效：${compareMode} 模式灰显命中行并剔除统计`, async () => {
+      const left = "server:\n  port: 8080\n  password: old-secret";
+      const right = "server:\n  port: 9090\n  password: new-secret";
+      apiMocks.getConfig.mockImplementation(async (conn: Connection) => (conn.id === "left-nacos" ? left : right));
+      localStorage.setItem(
+        "cs.diffViewPreferences",
+        JSON.stringify({
+          selectedProject: "Order",
+          mode: compareMode,
+          left: { connId: "left-nacos", tenant: "shared", dataId: "app.yaml", group: "DEFAULT_GROUP", usesDefaultNamespace: false },
+          right: { connId: "right-nacos", tenant: "shared", dataId: "app.yaml", group: "DEFAULT_GROUP", usesDefaultNamespace: false },
+        })
+      );
+      const preset = createIgnoreKeyPreset({
+        name: "生产通用",
+        rules: [{ id: "rule-password", pattern: "*.password", onlyDataId: "", reason: "", enabled: true }],
+      });
+      expect(setGlobalDefaultIgnorePreset(preset.id)).toBe(true);
+      renderDiff([leftApplyConn, rightApplyConn]);
+      const trigger = await screen.findByRole("button", { name: "忽略键规则 · 生产通用（1）" });
+      expect(trigger).not.toBeDisabled();
+      fireEvent.click(await screen.findByRole("button", { name: "加载并对比" }));
+      await waitFor(() => expect(document.querySelector(".stat-mod")).toHaveTextContent("~1 修改"));
+      expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");
+      expect(document.querySelector(".diff-row.ignored")?.textContent).toContain("password");
+      expect(document.querySelector(".diff-row.ignored")?.classList.contains("modify")).toBe(false);
+      expect(screen.getByRole("button", { name: "忽略键规则 · 生产通用（1）" })).toBeInTheDocument();
+    });
+  }
+
+  it("全局默认忽略预设在 key 模式仍按 keysDoc 生效", async () => {
+    const left = "server:\n  port: 8080\n  password: old-secret";
+    const right = "server:\n  port: 9090\n  password: new-secret";
+    apiMocks.getConfig.mockImplementation(async (conn: Connection) => (conn.id === "left-nacos" ? left : right));
+    localStorage.setItem(
+      "cs.diffViewPreferences",
+      JSON.stringify({
+        selectedProject: "Order",
+        mode: "key",
+        left: { connId: "left-nacos", tenant: "shared", dataId: "app.yaml", group: "DEFAULT_GROUP", usesDefaultNamespace: false },
+          right: { connId: "right-nacos", tenant: "shared", dataId: "app.yaml", group: "DEFAULT_GROUP", usesDefaultNamespace: false },
+        })
+      );
+      const preset = createIgnoreKeyPreset({
+        name: "生产通用",
+        rules: [{ id: "rule-password", pattern: "*.password", onlyDataId: "", reason: "", enabled: true }],
+      });
+      expect(setGlobalDefaultIgnorePreset(preset.id)).toBe(true);
+      renderDiff([leftApplyConn, rightApplyConn]);
+      const trigger = await screen.findByRole("button", { name: "忽略键规则 · 生产通用（1）" });
+      expect(trigger).not.toBeDisabled();
+      fireEvent.click(await screen.findByRole("button", { name: "加载并对比" }));
+      await waitFor(() => expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）"));
+      expect(document.querySelector(".diff-row.ignored")?.textContent).toContain("server.password");
+    });
 });

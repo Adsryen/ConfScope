@@ -1,4 +1,4 @@
-﻿export interface DiffViewSourcePreference {
+export interface DiffViewSourcePreference {
   connId: string;
   tenant: string;
   dataId: string;
@@ -7,12 +7,15 @@
 }
 
 export type DiffViewModePreference = "text" | "key" | "lines";
+export type IgnoreCommentPreference = "off" | "pure" | "all";
 
 export interface DiffViewPreferences {
   selectedProject: string;
   left: DiffViewSourcePreference;
   right: DiffViewSourcePreference;
   mode: DiffViewModePreference;
+  /** 配置对比注释处理偏好；默认 off，不随预设/忽略键规则删除而改变。 */
+  ignoreComments: IgnoreCommentPreference;
 }
 
 const STORAGE_KEY = "cs.diffViewPreferences";
@@ -34,6 +37,7 @@ const defaults: DiffViewPreferences = {
     usesDefaultNamespace: true,
   },
   mode: "text",
+  ignoreComments: "off",
 };
 
 function stringValue(value: unknown): string {
@@ -60,6 +64,10 @@ function normalizeMode(value: unknown): DiffViewModePreference {
   return value === "text" || value === "key" || value === "lines" ? value : "text";
 }
 
+function normalizeIgnoreComments(value: unknown): IgnoreCommentPreference {
+  return value === "pure" || value === "all" ? value : "off";
+}
+
 function normalizePreferences(value: unknown): DiffViewPreferences {
   if (!value || typeof value !== "object") return structuredClone(defaults);
   const raw = value as Partial<DiffViewPreferences>;
@@ -68,6 +76,7 @@ function normalizePreferences(value: unknown): DiffViewPreferences {
     left: normalizeSource(raw.left, defaults.left),
     right: normalizeSource(raw.right, defaults.right),
     mode: normalizeMode(raw.mode),
+    ignoreComments: normalizeIgnoreComments(raw.ignoreComments),
   };
 }
 

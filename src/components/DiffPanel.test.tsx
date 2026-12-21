@@ -153,6 +153,51 @@ done`,
     expect(document.querySelector(".diff-merge-block-brace")).not.toBeInTheDocument();
   });
 
+  it("YAML 逐行模式按差异块应用：每次缩进级别回退都切块，每块单独给箭头且只应用本块", () => {
+    const onMergeAction = vi.fn();
+    renderDiffPanel(
+      {
+        leftLabel: "left",
+        rightLabel: "right",
+        leftText: "",
+        rightText: [
+          "root:",
+          "  enabled: true",
+          "jetcache:",
+          "  local:",
+          "    type: caffeine",
+          "    limit: 1000",
+          "  remote:",
+          "    type: redis",
+        ].join("\n"),
+        format: "YAML",
+        splitYamlDedentBlocks: true,
+        mergeActionScope: "block",
+        mergeActionLabels: {
+          leftToRight: "Take left block to right preview",
+          rightToLeft: "Take right block to left preview",
+        },
+        onMergeAction,
+      },
+      "en-US"
+    );
+
+    const rightArrows = screen.getAllByRole("button", { name: "Take right block to left preview" });
+    expect(rightArrows).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "Take left block to right preview" })).toHaveLength(3);
+    // 三段：root/enabled(2 行)、jetcache 子树(4 行)、remote 子树(2 行)，每行都画自己的块括号。
+    expect(document.querySelectorAll(".diff-merge-block-brace")).toHaveLength(8);
+
+    // enabled: true → jetcache:（2 级列回到 0 列，跨多级）必须在此另起一块
+    fireEvent.click(rightArrows[1]);
+    expect(onMergeAction).toHaveBeenLastCalledWith(2, "right-to-left", [2, 3, 4, 5]);
+    // 更深层内部 limit → remote 同样切块（4 列回到 2 列）
+    fireEvent.click(rightArrows[2]);
+    expect(onMergeAction).toHaveBeenLastCalledWith(6, "right-to-left", [6, 7]);
+    fireEvent.click(rightArrows[0]);
+    expect(onMergeAction).toHaveBeenLastCalledWith(0, "right-to-left", [0, 1]);
+  });
+
   it("localizes changed diff counters", () => {
     renderDiffPanel(
       {
@@ -430,5 +475,101 @@ describe("DiffPanel 外部搜索词的定位（轮56）", () => {
     body().scrollTop = 500;
     rerender(tree(panelProps({ searchTerm: TERM_B })));
     expect(body().scrollTop).toBe(500);
+  });
+
+  it("忽略键规则：命中的键灰显带标签且不计入三项差异统计；仅显示变更时隐藏", () => {
+    const rules = [{ id: "r1", pattern: "*.password", onlyDataId: "", reason: "各环境凭据不同", enabled: true }];
+    renderDiffPanel({
+      leftLabel: "dev/app.yaml",
+      rightLabel: "prod/app.yaml",
+      leftText: "server.port\nspring.datasource.password\nkeep",
+      rightText: "server.port\nspring.datasource.password\nchanged",
+      format: "TEXT",
+      ignoreRules: rules,
+      ignoreDataId: "app.yaml",
+      showIgnoredRows: true,
+    });
+    expect(document.querySelector(".stat-add")).toHaveTextContent("+0 新增");
+    expect(document.querySelector(".stat-del")).toHaveTextContent("−0 删除");
+    expect(document.querySelector(".stat-mod")).toHaveTextContent("~1 修改");
+    expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");
+    const ignoredRows = document.querySelectorAll(".diff-row.ignored");
+    expect(ignoredRows).toHaveLength(1);
+    expect(ignoredRows[0].querySelectorAll(".diff-ignored-tag")).toHaveLength(2);
+    expect(ignoredRows[0].textContent).toContain("spring.datasource.password");
+    expect(ignoredRows[0].classList.contains("modify")).toBe(false);
+
+    fireEvent.click(screen.getByLabelText("仅显示变更"));
+    expect(screen.queryByText("spring.datasource.password")).toBeNull();
+    expect(screen.getByText("keep")).toBeInTheDocument();
+    expect(screen.getByText("changed")).toBeInTheDocument();
+  });
+
+  it("一侧独有的键被忽略也算无差异；关闭显示只隐藏行、不改变已忽略统计", () => {
+    const rules = [{ id: "r1", pattern: "legacy.*", onlyDataId: "", reason: "", enabled: true }];
+    const props = {
+      leftLabel: "left",
+      rightLabel: "right",
+      leftText: "a\nlegacy.password\nb",
+      rightText: "a\nb",
+      format: "TEXT" as const,
+      ignoreRules: rules,
+      ignoreDataId: "app.yaml",
+    };
+    const view = renderDiffPanel({ ...props, showIgnoredRows: true });
+    expect(document.querySelector(".diff-same")).toHaveTextContent("两侧内容完全一致");
+    expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");
+    expect(document.querySelector(".diff-row.ignored")?.textContent).toContain("legacy.password");
+    expect(document.querySelector(".diff-row.ignored")?.classList.contains("del")).toBe(false);
+
+    view.rerender(
+      <I18nProvider>
+        <DiffPanel {...props} showIgnoredRows={false} />
+      </I18nProvider>
+    );
+    expect(screen.queryByText("legacy.password")).toBeNull();
+    expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");
+  });
+
+  it("onlyDataId 不匹配时不忽略，逐行模式不传规则时不生效", () => {
+    const rules = [{ id: "r1", pattern: "*.password", onlyDataId: "only-this.yaml", reason: "", enabled: true }];
+    renderDiffPanel({
+      leftLabel: "left",
+      rightLabel: "right",
+      leftText: "a\nsecret.password",
+      rightText: "a\nother.password",
+      format: "TEXT",
+      ignoreRules: rules,
+      ignoreDataId: "app.yaml",
+    });
+    expect(document.querySelector(".stat-ignored")).toBeNull();
+    expect(document.querySelector(".diff-row.ignored")).toBeNull();
+    expect(document.querySelector(".stat-mod")).toHaveTextContent("~1 修改");
+  });
+
+  it("文本 / 整行模式的逐行标注：命中的行灰显、统计剔除且仅显示变更时隐藏", () => {
+    const rule = { id: "r1", pattern: "*.password", onlyDataId: "", reason: "", enabled: true };
+    renderDiffPanel({
+      leftLabel: "left",
+      rightLabel: "right",
+      leftText: "a: 1\npassword: old\nb: 2",
+      rightText: "a: 1\npassword: new\nb: 2",
+      format: "YAML",
+      leftIgnoredRules: [undefined, rule, undefined],
+      rightIgnoredRules: [undefined, rule, undefined],
+      showIgnoredRows: true,
+    });
+    expect(document.querySelector(".diff-same")).toHaveTextContent("两侧内容完全一致");
+    expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");
+    const ignoredRow = document.querySelector(".diff-row.ignored");
+    expect(ignoredRow?.textContent).toContain("password: old");
+    expect(ignoredRow?.textContent).toContain("password: new");
+    expect(ignoredRow?.querySelectorAll(".diff-ignored-tag")).toHaveLength(2);
+
+    fireEvent.click(screen.getByLabelText("仅显示变更"));
+    expect(screen.queryByText("password: old")).toBeNull();
+    expect(screen.queryByText("password: new")).toBeNull();
+    // 剩下的都是无差异行：勾「仅显示变更」后整份结果为空，不残留任何差异行
+    expect(document.querySelectorAll(".diff-row")).toHaveLength(0);
   });
 });

@@ -18,6 +18,13 @@ import {
 } from "../store/connections";
 import { connectionLabel, environmentLabel, localizeDefaultName, sourceLabel } from "../lib/defaultNameCopy";
 import { useSettings } from "../lib/useSettings";
+import { addRuleToIgnorePreset, setActiveIgnorePreset, updateIgnoreKeySettings } from "../store/settings";
+import { filterIgnoredLines, resolvePreparedView } from "../lib/ignoreKeyRules";
+import { resolveIgnorePreset } from "../lib/ignoreKeyPresets";
+import { openIgnorePresetSettings } from "../lib/ignorePresetNavigation";
+import IgnorePresetSwitcher from "./IgnorePresetSwitcher";
+import IgnoreCommentsControl from "./IgnoreCommentsControl";
+import { filterIgnoredComments, isCommentFormatSupported, type IgnoreCommentMode } from "../lib/ignoreComments";
 import { loadDiffViewPreferences, saveDiffViewPreferences, type DiffViewSourcePreference } from "../store/diffPreferences";
 import { isCompleteDiffSourcePair, type DiffJumpParams } from "../lib/diffJump";
 import { useTranslation } from "../i18n";
@@ -33,7 +40,7 @@ import {
 import Combobox from "./Combobox"
 import { toast } from "../lib/toast";
 import CopyButton from "./CopyButton";
-import DiffPanel, { type MergeActionAvailability, type MergeActionDirection } from "./DiffPanel";
+import DiffPanel, { type AddKeyToPresetRequest, type MergeActionAvailability, type MergeActionDirection } from "./DiffPanel";
 import DiffWorkflowCard, { type WorkflowStepId } from "./DiffWorkflowCard";
 import Select from "./Select";
 import TargetTunePanel, { type TargetTuneDraft } from "./TargetTunePanel";
@@ -118,6 +125,11 @@ interface BatchResult {
   rightText: string;
   format: Format;
   presence: MatchPresence;
+  /** 原始内容与格式：忽略键规则变化时从原始内容按当前规则重新标注行级归属（只在内存，不写盘）。 */
+  leftRaw?: string;
+  rightRaw?: string;
+  leftFormat?: Format;
+  rightFormat?: Format;
 }
 
 interface MergePreviewText {
@@ -802,11 +814,25 @@ function SourcePicker({
 export default function DiffView({ active = true, connections, onConnectionsChange, initialParams, onInitialParamsConsumed, onStartApply, focusStep, onFocusStepConsumed, autoCompareOnRestore = false }: Props) {
   const { t } = useTranslation();
   const settings = useSettings();
+  const ignoreShowRows = settings.ignoreKeyRules.showIgnored;
   const initialDiffStateRef = useRef<InitialDiffState | null>(null);
   if (!initialDiffStateRef.current) initialDiffStateRef.current = initialDiffStateFromPreferences(connections);
   const [selectedProject, setSelectedProject] = useState(initialDiffStateRef.current.selectedProject);
   const [left, setLeft] = useState<Source>(initialDiffStateRef.current.left);
   const [right, setRight] = useState<Source>(initialDiffStateRef.current.right);
+  const presetResolution = useMemo(
+    () =>
+      resolveIgnorePreset(settings, {
+        leftConnection: connections.find((c) => c.id === left.connId) ?? null,
+        rightConnection: connections.find((c) => c.id === right.connId) ?? null,
+      }),
+    [settings, connections, left.connId, right.connId]
+  );
+  const [ignoreRulesEnabled, setIgnoreRulesEnabled] = useState(true);
+  const ignoreRules = useMemo(
+    () => (ignoreRulesEnabled ? presetResolution.rules : []),
+    [ignoreRulesEnabled, presetResolution.rules]
+  );
   const [leftLoaded, setLeftLoaded] = useState<Loaded | null>(null);
   const [rightLoaded, setRightLoaded] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(false);
@@ -814,6 +840,7 @@ export default function DiffView({ active = true, connections, onConnectionsChan
   const [leftFailed, setLeftFailed] = useState(false);
   const [rightFailed, setRightFailed] = useState(false);
   const [mode, setMode] = useState<DiffMode>(initialDiffStateRef.current.mode);
+  const [ignoreComments, setIgnoreComments] = useState<IgnoreCommentMode>(() => loadDiffViewPreferences().ignoreComments);
   const [matchResults, setMatchResults] = useState<MatchResult[] | null>(null);
   const [matchLoading, setMatchLoading] = useState(false);
   // 批量对比取列表的进度与「结果不完整」提示（任一侧截断/少页都要显示）
@@ -929,8 +956,9 @@ export default function DiffView({ active = true, connections, onConnectionsChan
       left,
       right,
       mode,
+      ignoreComments,
     });
-  }, [activeProject, connections, left, mode, right]);
+  }, [activeProject, connections, left, mode, right, ignoreComments]);
 
   /**
    * 搜索作用域 = 这批**已加载**的对比正文（原样取左右正文，不掺合并预览草稿）：
@@ -1531,6 +1559,10 @@ export default function DiffView({ active = true, connections, onConnectionsChan
             rightText: hasRightContent ? prepareText(rightItem) : "",
             format: (mode === "key" ? "TEXT" : hasLeftContent && leftItem.format !== "TEXT" ? leftItem.format : rightItem.format) as Format,
             presence: item.presence,
+            leftRaw: hasLeftContent ? leftItem.content : "",
+            rightRaw: hasRightContent ? rightItem.content : "",
+            leftFormat: leftItem.format,
+            rightFormat: rightItem.format,
           };
         })
       );
@@ -1665,10 +1697,22 @@ export default function DiffView({ active = true, connections, onConnectionsChan
       Object.fromEntries(
         batchResults.map((item) => {
           const preview = mergePreviewForItem(item, mergePreviews);
-          return [item.dataId, batchResultStats(preview.leftText, preview.rightText)];
+          let left = preview.leftText;
+          let right = preview.rightText;
+          if (ignoreRules.length > 0) {
+            const leftAnn = resolvePreparedView(item.leftRaw ?? "", item.leftFormat ?? item.format, mode, ignoreRules, item.dataId).rulesByLine;
+            const rightAnn = resolvePreparedView(item.rightRaw ?? "", item.rightFormat ?? item.format, mode, ignoreRules, item.dataId).rulesByLine;
+            left = filterIgnoredLines(left, leftAnn);
+            right = filterIgnoredLines(right, rightAnn);
+          }
+          if (mode !== "key" && ignoreComments !== "off") {
+            left = filterIgnoredComments(left, item.leftFormat ?? item.format, ignoreComments);
+            right = filterIgnoredComments(right, item.rightFormat ?? item.format, ignoreComments);
+          }
+          return [item.dataId, batchResultStats(left, right)];
         })
       ),
-    [batchResults, mergePreviews]
+    [batchResults, mergePreviews, mode, ignoreRules, ignoreComments]
   );
   const selectedBatchItem =
     (selectedBatchDataId ? batchResults.find((item) => item.dataId === selectedBatchDataId) : null) ?? batchResults[0] ?? null;
@@ -1756,6 +1800,98 @@ export default function DiffView({ active = true, connections, onConnectionsChan
    * 结果面板、重复键警告、进入计划三处都读这一份，用户才看得见自己写的东西真的落进了结果。
    */
   const effectiveSingleRightText = singleTune ? singleTune.content : rightText;
+  const singleIgnoreDataId = left.dataId || right.dataId || "";
+  // 所有模式共用一套规则：文本 → 原始行；忽略顺序 → 排序后的整行；仅 Key → keysDoc 键名行。
+  // 即使当前预设没有生效规则也计算：行号 gutter 的「加入预设」需要每一行的键路径。
+  const singleLeftView = useMemo(
+    () => (leftLoaded ? resolvePreparedView(leftLoaded.content, leftLoaded.format, mode, ignoreRules, singleIgnoreDataId) : undefined),
+    [leftLoaded, mode, ignoreRules, singleIgnoreDataId]
+  );
+  const singleRightView = useMemo(
+    () =>
+      rightLoaded
+        ? resolvePreparedView(singleTune ? singleTune.content : rightLoaded.content, rightLoaded.format, mode, ignoreRules, singleIgnoreDataId)
+        : undefined,
+    [rightLoaded, singleTune, mode, ignoreRules, singleIgnoreDataId]
+  );
+  const selectedLeftView = useMemo(
+    () =>
+      showingBatchDiff && selectedBatchItem
+        ? resolvePreparedView(selectedBatchItem.leftRaw ?? "", selectedBatchItem.leftFormat ?? selectedBatchItem.format, mode, ignoreRules, selectedBatchItem.dataId)
+        : undefined,
+    [showingBatchDiff, selectedBatchItem, ignoreRules, mode]
+  );
+  const selectedRightView = useMemo(
+    () =>
+      showingBatchDiff && selectedBatchItem
+        ? resolvePreparedView(selectedBatchItem.rightRaw ?? "", selectedBatchItem.rightFormat ?? selectedBatchItem.format, mode, ignoreRules, selectedBatchItem.dataId)
+        : undefined,
+    [showingBatchDiff, selectedBatchItem, ignoreRules, mode]
+  );
+
+  /** 将行号 gutter 选中的完整键路径写入当前生效预设；自动模式下仍写解析出的预设，不改变自动选择。 */
+  const handleAddKeyToPreset = useCallback(
+    (request: AddKeyToPresetRequest) => {
+      // 显式添加规则意味着用户希望忽略生效；若本次对比被临时关闭，则顺手恢复启用。
+      setIgnoreRulesEnabled(true);
+      const preset = presetResolution.preset;
+      const onlyDataId = request.scope === "current" ? request.dataId : "";
+      const pattern = request.pattern ?? request.key;
+      const result = addRuleToIgnorePreset(preset.id, { pattern, onlyDataId, reason: "" });
+      const scopeLabel =
+        request.scope === "current"
+          ? t("ignoreLines.ignoredScopeCurrent", { dataId: request.dataId })
+          : t("ignoreLines.ignoredScopeAll");
+      if (result.status === "added") {
+        toast(t("ignoreLines.added", { key: pattern, preset: preset.name, scope: scopeLabel }), "info");
+      } else if (result.status === "enabled") {
+        toast(t("ignoreLines.enabled", { key: pattern, preset: preset.name, scope: scopeLabel }), "info");
+      } else if (result.status === "duplicate") {
+        toast(t("ignoreLines.alreadyRule"), "info");
+      }
+    },
+    [presetResolution.preset, t]
+  );
+
+  const presetSwitcherControl = (
+    <IgnorePresetSwitcher
+      resolution={presetResolution}
+      presets={settings.ignoreKeyRules.presets}
+      defaultPresetId={settings.ignoreKeyRules.defaultPresetId}
+      activePresetId={settings.ignoreKeyRules.activePresetId}
+      onSelectPreset={(id) => setActiveIgnorePreset(id)}
+      onManagePresets={() => openIgnorePresetSettings()}
+      rulesEnabled={ignoreRulesEnabled}
+      onToggleRulesEnabled={setIgnoreRulesEnabled}
+    />
+  );
+  const ignoreShowControl = (
+    <label className="check-row ignore-show-toggle">
+      <input
+        type="checkbox"
+        checked={ignoreShowRows}
+        onChange={(event) => updateIgnoreKeySettings({ showIgnored: event.target.checked })}
+      />
+      <span>{t("ignoreKeys.showIgnored")}</span>
+    </label>
+  );
+  const commentControlFormat = showingBatchDiff ? selectedBatchItem?.format : diffFormat;
+  const commentsDisabled = mode === "key" || !isCommentFormatSupported(commentControlFormat ?? "TEXT");
+  const commentsDisabledReason = mode === "key" ? t("ignoreComments.disabledKeyMode") : t("ignoreComments.disabledFormat");
+  const ignoreCommentsControl = (
+    <IgnoreCommentsControl
+      value={mode === "key" ? "off" : ignoreComments}
+      onChange={setIgnoreComments}
+      disabled={commentsDisabled}
+      disabledReason={commentsDisabledReason}
+    />
+  );
+  const ignoreKeyControl = (
+    <div className="ignore-key-anchor ignore-preset-toolbar-anchor">
+      {presetSwitcherControl}
+      {ignoreShowControl}
+    </div>
+  );
   /** diffFormat 在类型上可空（两侧都没加载时），微调的校验与格式化需要一个确定的格式。 */
   const singleTuneFormat: Format = diffFormat ?? "TEXT";
   const singleWarnings = useMemo(() => {
@@ -2350,108 +2486,120 @@ export default function DiffView({ active = true, connections, onConnectionsChan
             </button>
           </div>
 
-          <div className={`diff-loadbar${showingBatchDiff ? " result-actions" : ""}`}>
+          <div className={`diff-loadbar${showingBatchDiff ? " result-actions merge-v2-loadbar" : ""}`}>
             {showingBatchDiff ? (
               <>
-                <div className="merge-workbench-summary" aria-live="polite">
-                  <div className="merge-workbench-copy">
-                    <span className="merge-workbench-title">{t("diff.mergeWorkbenchTitle")}</span>
+                <div className="merge-v2-top">
+                  <div className="merge-workbench-summary merge-v2-summary" aria-live="polite">
+                    <div className="merge-v2-title-row">
+                      <span className="merge-workbench-title">{t("diff.mergeWorkbenchTitle")}</span>
+                      <span className={`merge-draft-summary${hasMergePreviewDraft ? "" : " is-empty"}`}>
+                        {hasMergePreviewDraft ? t("diff.mergeDraftSummary", { right: mergeRightCount }) : t("diff.mergeDraftEmpty")}
+                      </span>
+                    </div>
                     <span className="merge-workbench-hint">{t("diff.mergeWorkbenchHint")}</span>
                   </div>
-                  <div className="merge-scope-toggle" role="group" aria-label={t("diff.mergeScopeLabel")}>
-                    <span className="merge-scope-label">{t("diff.mergeScopeLabel")}</span>
-                    <button
-                      type="button"
-                      className={`merge-scope-btn${mergeSelectionScope === "row" ? " active" : ""}`}
-                      onClick={() => setMergeSelectionScope("row")}
-                      aria-pressed={mergeSelectionScope === "row"}
-                    >
-                      {t("diff.mergeScopeRow")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`merge-scope-btn${mergeSelectionScope === "block" ? " active" : ""}`}
-                      onClick={() => setMergeSelectionScope("block")}
-                      aria-pressed={mergeSelectionScope === "block"}
-                    >
-                      {t("diff.mergeScopeBlock")}
-                    </button>
-                  </div>
-                  <span className="merge-draft-summary">
-                    {hasMergePreviewDraft ? t("diff.mergeDraftSummary", { right: mergeRightCount }) : t("diff.mergeDraftEmpty")}
-                  </span>
-                </div>
-                <span className="fmt-spacer" />
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm result-action result-action-back"
-                  onClick={returnToMatchList}
-                  disabled={batchLoading}
-                >
-                  {t("diff.backToMatchList")}
-                </button>
-                <span className="batch-diff-count result-action-count">{t("diff.batchGenerated", { count: batchResults.length })}</span>
-                <label className="diff-toggle result-action-filter">
-                  <input type="checkbox" checked={batchAllOnlyChanges} onChange={(e) => toggleBatchOnlyChanges(e.target.checked)} />
-                  {t("diff.batchOnlyChanges")}
-                </label>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm result-action result-action-clear"
-                  onClick={() => {
-                    setMergeSelections({});
-                    setMergePreviews({});
-                    resetBatchTuneDrafts();
-                  }}
-                  disabled={!hasMergePreviewDraft}
-                >
-                  {t("diff.mergeClearDraft")}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm result-action result-action-export"
-                  title={t("diff.exportDiff")}
-                  onClick={() => {
-                    // 分类口径与文件列表的逐文件统计一致：单侧文件按新增/删除记，
-                    // 三项统计全 0 的按未变更记（R55-D4）。以前三元两个分支都写死
-                    // "modified"，导出的报告里永远「全部已变更」，跟页面显示的 +0/−0/~0 打架。
-                    const diffs: DiffItem[] = batchResults.map((item) => {
-                      const stats = batchResultStats(item.leftText, item.rightText);
-                      const identical = stats.added === 0 && stats.removed === 0 && stats.modified === 0;
-                      const diffType: DiffItem["diffType"] =
-                        item.presence === "left-only" ? "added" : item.presence === "right-only" ? "deleted" : identical ? "unchanged" : "modified";
-                      return {
-                        dataId: item.dataId,
-                        group: item.leftLabel.split("/")[1] || "DEFAULT_GROUP",
-                        namespace: left.tenant || "",
-                        leftValue: item.leftText,
-                        rightValue: item.rightText,
-                        diffType,
-                      };
-                    });
-                    exportDiff(diffs, "json");
-                  }}
-                >
-                  {t("diff.exportDiff")}
-                </button>
-                {onStartApply && (
-                  <div className="merge-plan-actions">
-                    {/* disabled 收不到 pointer 事件，原因挂在包裹的 .btn-guard 上（与执行确认区同一写法）；
-                        读屏不靠悬停，紧跟一条 field-hint 把话说完。 */}
-                    <span className="btn-guard" title={enterPlanBlockReason}>
+                  <div className="merge-v2-top-right">
+                    <div className="merge-scope-toggle" role="group" aria-label={t("diff.mergeScopeLabel")}>
+                      <span className="merge-scope-label">{t("diff.mergeScopeLabel")}</span>
                       <button
                         type="button"
-                        className="btn btn-primary btn-sm result-action result-action-plan"
-                        onClick={startApplyFromCurrentDiff}
-                        disabled={enterPlanBlocked}
-                        aria-disabled={enterPlanBlocked}
+                        className={`merge-scope-btn${mergeSelectionScope === "row" ? " active" : ""}`}
+                        onClick={() => setMergeSelectionScope("row")}
+                        aria-pressed={mergeSelectionScope === "row"}
                       >
-                        {t("diff.enterBatchApply", { count: hasMergePreviewDraft ? mergeRightCount : batchResults.length })}
+                        {t("diff.mergeScopeRow")}
                       </button>
-                    </span>
-                    {enterPlanBlocked && <span className="merge-plan-blocker">{enterPlanBlockReason}</span>}
+                      <button
+                        type="button"
+                        className={`merge-scope-btn${mergeSelectionScope === "block" ? " active" : ""}`}
+                        onClick={() => setMergeSelectionScope("block")}
+                        aria-pressed={mergeSelectionScope === "block"}
+                      >
+                        {t("diff.mergeScopeBlock")}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm result-action result-action-clear"
+                      onClick={() => {
+                        setMergeSelections({});
+                        setMergePreviews({});
+                        resetBatchTuneDrafts();
+                      }}
+                      disabled={!hasMergePreviewDraft}
+                    >
+                      {t("diff.mergeClearDraft")}
+                    </button>
+                    {presetSwitcherControl}
+                    {ignoreCommentsControl}
                   </div>
-                )}
+                </div>
+                <div className="merge-v2-bottom">
+                  <div className="merge-v2-bottom-left">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm result-action result-action-back"
+                      onClick={returnToMatchList}
+                      disabled={batchLoading}
+                    >
+                      <svg className="merge-v2-back-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m15 18-6-6 6-6" />
+                      </svg>
+                      {t("diff.backToMatchList")}
+                    </button>
+                    <span className="merge-v2-separator" aria-hidden="true" />
+                    <span className="batch-diff-count result-action-count">{t("diff.batchGenerated", { count: batchResults.length })}</span>
+                    {ignoreShowControl}
+                  </div>
+                  <div className="merge-v2-bottom-right">
+                    <label className="diff-toggle result-action-filter">
+                      <input type="checkbox" checked={batchAllOnlyChanges} onChange={(e) => toggleBatchOnlyChanges(e.target.checked)} />
+                      {t("diff.batchOnlyChanges")}
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm result-action result-action-export"
+                      title={t("diff.exportDiff")}
+                      onClick={() => {
+                        // 分类口径与文件列表的逐文件统计一致：三项统计全 0 的按未变更记（R55-D4）。
+                        const diffs: DiffItem[] = batchResults.map((item) => {
+                          const stats = batchResultStatsMap[item.dataId] ?? batchResultStats(item.leftText, item.rightText);
+                          const identical = stats.added === 0 && stats.removed === 0 && stats.modified === 0;
+                          const diffType: DiffItem["diffType"] =
+                            item.presence === "left-only" ? "added" : item.presence === "right-only" ? "deleted" : identical ? "unchanged" : "modified";
+                          return {
+                            dataId: item.dataId,
+                            group: item.leftLabel.split("/")[1] || "DEFAULT_GROUP",
+                            namespace: left.tenant || "",
+                            leftValue: item.leftText,
+                            rightValue: item.rightText,
+                            diffType,
+                          };
+                        });
+                        exportDiff(diffs, "json");
+                      }}
+                    >
+                      {t("diff.exportDiff")}
+                    </button>
+                    {onStartApply && (
+                      <div className="merge-plan-actions">
+                        <span className="btn-guard" title={enterPlanBlockReason}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm result-action result-action-plan"
+                            onClick={startApplyFromCurrentDiff}
+                            disabled={enterPlanBlocked}
+                            aria-disabled={enterPlanBlocked}
+                          >
+                            {t("diff.enterBatchApply", { count: hasMergePreviewDraft ? mergeRightCount : batchResults.length })}
+                          </button>
+                        </span>
+                        {enterPlanBlocked && <span className="merge-plan-blocker">{enterPlanBlockReason}</span>}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </>
             ) : (
               <>
@@ -2505,6 +2653,8 @@ export default function DiffView({ active = true, connections, onConnectionsChan
                     )}
                   </span>
                 )}
+                {ignoreKeyControl}
+                {ignoreCommentsControl}
                 {matchLoading && matchScan > 0 && <div className="diff-loadok">{t("diff.matchScanning", { count: matchScan })}</div>}
                 {matchGaps.length > 0 && (
                   <div className="diff-warnings" role="status">
@@ -2841,6 +2991,18 @@ export default function DiffView({ active = true, connections, onConnectionsChan
                           format={selectedBatchItem.format}
                           active={active}
                           searchTerm={isContentSearchActive ? contentSearchTerm : undefined}
+                          leftIgnoredRules={selectedLeftView?.rulesByLine}
+                          rightIgnoredRules={selectedRightView?.rulesByLine}
+                          leftLineKeys={selectedLeftView?.keysByLine}
+                          rightLineKeys={selectedRightView?.keysByLine}
+                          ignoreDataId={selectedBatchItem.dataId}
+                          currentIgnorePresetName={presetResolution.preset.name}
+                          onAddKeyToPreset={handleAddKeyToPreset}
+                          showIgnoredRows={ignoreShowRows}
+                          ignoreComments={mode === "key" ? "off" : ignoreComments}
+                          splitYamlDedentBlocks={
+                            mode === "text" && (selectedBatchItem.leftFormat === "YAML" || selectedBatchItem.rightFormat === "YAML")
+                          }
                           warnings={batchWarningsForItem(selectedBatchItem, mergePreviews, t)}
                           onlyChanges={batchOnlyChanges.has(selectedBatchItem.dataId)}
                           onOnlyChangesChange={(checked) => toggleItemOnlyChanges(selectedBatchItem.dataId, checked)}
@@ -2901,6 +3063,16 @@ export default function DiffView({ active = true, connections, onConnectionsChan
                   rightText={effectiveSingleRightText}
                   format={diffFormat}
                   active={active}
+                  leftIgnoredRules={singleLeftView?.rulesByLine}
+                  rightIgnoredRules={singleRightView?.rulesByLine}
+                  leftLineKeys={singleLeftView?.keysByLine}
+                  rightLineKeys={singleRightView?.keysByLine}
+                  ignoreDataId={singleIgnoreDataId}
+                  currentIgnorePresetName={presetResolution.preset.name}
+                  onAddKeyToPreset={handleAddKeyToPreset}
+                  showIgnoredRows={ignoreShowRows}
+                  ignoreComments={mode === "key" ? "off" : ignoreComments}
+                  splitYamlDedentBlocks={mode === "text" && diffFormat === "YAML"}
                   warnings={singleWarnings}
                 />
               </>

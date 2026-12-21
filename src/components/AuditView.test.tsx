@@ -1,10 +1,17 @@
 /**
  * @vitest-environment jsdom
  */
-import { fireEvent, render, screen, waitFor } from "../test/react";
+import { fireEvent, render, screen, waitFor, within } from "../test/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AuditView from "./AuditView";
 import { clearViewState, readViewState, writeViewState } from "../lib/viewState";
+import {
+  addRuleToIgnorePreset,
+  createIgnoreKeyPreset,
+  loadSettings,
+  setActiveIgnorePreset,
+  setGlobalDefaultIgnorePreset,
+} from "../store/settings";
 import { listAllConfigsBridge } from "../test/listAllConfigsBridge";
 import type { Connection } from "../store/connections";
 
@@ -70,7 +77,9 @@ vi.mock("../i18n", () => ({
         "audit.ignoreThis": "Ignore this item",
         "audit.ignoreThisShort": "Ignore",
         "audit.ignoredAdded": "Ignored {dataId} / {key}",
+        "audit.ignoredAddedHidden": "Ignored {dataId} / {key} (hidden)",
         "audit.ignoredAlready": "Already ignored",
+        "audit.ignoreReasonQuick": "Quick ignore from matrix",
         "audit.undo": "Undo",
         "audit.wrapCells": "Wrap cell text",
         "audit.ignoreRulesTitle": "Ignore Rules",
@@ -104,10 +113,65 @@ vi.mock("../i18n", () => ({
         "diff.noConnection": "No connections",
         "connection.project": "Project",
         "common.delete": "Delete",
+        "common.cancel": "Cancel",
+        "audit.removeRule": "Remove rule",
+        "audit.normalizeDeleteTitle": "Delete normalization rule?",
+        "audit.normalizeDeleteConfirm": "Delete normalization rule: {rule}?",
+        "ignorePresets.deleteRuleTitle": "Delete ignore rule?",
+        "ignorePresets.deleteRuleMessage": "Delete ignore rule {pattern} ({scope})? This cannot be undone.",
         "common.loading": "Loading...",
         "common.copyError": "Copy Error",
         "common.configListTruncated": "Scan cap reached: only the first {count} entries were fetched, results may be incomplete",
         "common.configListPartial": "Config list page(s) {pages} failed to load: only {count} entries fetched, results are incomplete",
+        "ignoreKeys.trigger": "Ignore key rules · {count}",
+        "ignoreKeys.title": "Ignore key rules",
+        "ignoreKeys.activeSummary": "{count} active",
+        "ignoreKeys.subtitle": "Matched keys show as no difference and are excluded from diff counts",
+        "ignoreKeys.matrixSummary": "{count} active · Matched keys show as no difference and are excluded from difference / missing counts",
+        "ignoreKeys.patternPlaceholder": "Key pattern, e.g. *.password",
+        "ignoreKeys.patternAria": "Key pattern",
+        "ignoreKeys.dataIdPlaceholder": "Only dataId (optional)",
+        "ignoreKeys.dataIdAria": "Only dataId",
+        "ignoreKeys.reasonPlaceholder": "Reason (optional)",
+        "ignoreKeys.reasonAria": "Reason (optional)",
+        "ignoreKeys.addRule": "Add rule",
+        "ignoreKeys.empty": "No ignore key rules yet",
+        "ignoreKeys.allDataIds": "All configs",
+        "ignoreKeys.onlyDataId": "Only {dataId}",
+        "ignoreKeys.hitCount": "{count} matched",
+        "ignoreKeys.enabledAria": "Enable rule {pattern}",
+        "ignoreKeys.removeAria": "Remove ignore key rule {pattern}",
+        "ignoreKeys.showIgnored": "Show ignored rows (grey as no difference)",
+        "ignoreKeys.footer": "Use * to match any characters; rules only affect display and counts.",
+        "ignoreKeys.matrixFooter": "Use * to match any characters; rules only affect display and counts.",
+        "ignoreKeys.ignoredTag": "Ignored",
+        "ignoreKeys.statsIgnored": "{count} ignored (shown as no difference)",
+        "ignoreKeys.cellIgnoredPattern": "Ignored ({pattern})",
+        "ignoreKeys.noDiffBadge": "No difference",
+        "ignoreKeys.alreadyExists": "That ignore rule already exists",
+        "ignoreKeys.editCurrent": "Edit rules",
+        "ignorePresets.trigger": "Ignore key rules · {preset} ({count})",
+        "ignorePresets.triggerDisabled": "Ignore key rules · Off",
+        "ignorePresets.enableRules": "Enable ignore rules",
+        "ignorePresets.enableRulesHintOn": "Presets are active; turning off only affects this page session.",
+        "ignorePresets.enableRulesHintOff": "Temporarily off; presets and rules are untouched.",
+        "ignorePresets.disabledHint": "Ignore rules are temporarily off",
+        "ignorePresets.currentLabel": "Current ignore preset",
+        "ignorePresets.followConnectionDefault": "Follow connection default",
+        "ignorePresets.followConnectionDefaultHint": "Auto mode: target connection → source connection → global default",
+        "ignorePresets.resolvedFromTarget": 'Resolved: {preset} · from target connection "{connection}"',
+        "ignorePresets.resolvedFromSource": 'Resolved: {preset} · from source connection "{connection}"',
+        "ignorePresets.resolvedMatrix": "Resolved: {preset} · all environments share the same default",
+        "ignorePresets.resolvedGlobal": "Resolved: {preset} · from global default",
+        "ignorePresets.ruleCountShort": "{count} rules",
+        "ignorePresets.effectiveHint": "Currently effective",
+        "ignorePresets.globalDefaultBadge": "Global default",
+        "ignorePresets.connectionDefaultBadge": "Connection default",
+        "ignorePresets.targetConnectionDefaultBadge": "Target connection default",
+        "ignorePresets.sourceConnectionDefaultBadge": "Source connection default",
+        "ignorePresets.matrixCommonBadge": "Common environment default",
+        "ignorePresets.manage": "Manage presets…",
+        "ignorePresets.openSettings": "Open settings",
         "audit.scanning": "Scanning... {count} loaded",
         // r139 跨环境内容搜索
         "audit.searchGroupAria": "Matrix content search",
@@ -201,38 +265,90 @@ describe("AuditView", () => {
     expect(screen.getByRole("button", { name: "Copy Error" })).toBeTruthy();
   });
 
-  it("渲染忽略规则设置区域", () => {
+  it("渲染忽略预设切换器与规则编辑面板（键名模式 / 仅限 dataId / 原因）", () => {
     const conns = [
       makeConnection({ id: "c1", name: "dev", environmentName: "开发" }),
       makeConnection({ id: "c2", name: "prod", environmentName: "生产" }),
     ];
     render(<AuditView connections={conns} />);
-    // 点击设置展开 - 使用部分文本匹配
-    const toggleBtn = screen.getByRole("button", { name: /Ignore Rules/i });
-    fireEvent.click(toggleBtn);
-    expect(screen.getByText("Ignore Rules")).toBeTruthy();
+    const trigger = screen.getByRole("button", { name: "Ignore key rules · 默认方案 (0)" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu", { name: "Current ignore preset" })).toBeTruthy();
+    const auto = screen.getByRole("menuitemradio", { name: /Follow connection default/ });
+    expect(auto).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("menuitemradio", { name: /^默认方案/ })).toHaveAttribute("aria-checked", "false");
+    const openedSettings = vi.fn();
+    window.addEventListener("confscope:open-settings-section", openedSettings);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Manage presets/ }));
+    expect(openedSettings).toHaveBeenCalledTimes(1);
+    expect((openedSettings.mock.calls[0][0] as CustomEvent).detail).toBe("ignorePresets");
+    window.removeEventListener("confscope:open-settings-section", openedSettings);
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(trigger);
+    const autoAgain = screen.getByRole("menuitemradio", { name: /Follow connection default/ });
+    expect(autoAgain).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(autoAgain);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit rules" }));
+    expect(screen.getByText("Ignore key rules")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Key pattern, e.g. *.password")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Only dataId (optional)")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Reason (optional)")).toBeTruthy();
+    // 归一化仍在原来的设置面板里，规则入口不再重复塞一份进去
+    fireEvent.click(screen.getByRole("button", { name: /Ignore Rules/i }));
     expect(screen.getByText("Name Normalization")).toBeTruthy();
+    expect(screen.queryByText("Ignore Rules")).toBeNull();
   });
 
-  it("添加和删除忽略规则", () => {
+  it("添加、关闭与删除忽略键规则：写入共享 settings 并即时反映", () => {
     const conns = [
       makeConnection({ id: "c1", name: "dev", environmentName: "开发" }),
       makeConnection({ id: "c2", name: "prod", environmentName: "生产" }),
     ];
     render(<AuditView connections={conns} />);
-    const toggleBtn = screen.getByRole("button", { name: /Ignore Rules/i });
-    fireEvent.click(toggleBtn);
+    fireEvent.click(screen.getByRole("button", { name: "Edit rules" }));
+    fireEvent.change(screen.getByPlaceholderText("Key pattern, e.g. *.password"), { target: { value: "*.password" } });
+    fireEvent.change(screen.getByPlaceholderText("Only dataId (optional)"), { target: { value: "application-prod.yaml" } });
+    fireEvent.change(screen.getByPlaceholderText("Reason (optional)"), { target: { value: "env credential" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
 
-    // 添加忽略规则
-    const reasonInput = screen.getByPlaceholderText("Ignore reason");
-    fireEvent.change(reasonInput, { target: { value: "test reason" } });
-    fireEvent.click(screen.getByText("Add"));
-    expect(screen.getByText(/test reason/)).toBeTruthy();
+    expect(screen.getByText("*.password")).toBeTruthy();
+    expect(screen.getByText(/env credential/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ignore key rules · 默认方案 (1)" })).toBeTruthy();
+    expect(defaultPresetRules()[0]).toMatchObject({
+      pattern: "*.password",
+      onlyDataId: "application-prod.yaml",
+      reason: "env credential",
+      enabled: true,
+    });
+    // 重复规则不新增第二份
+    fireEvent.change(screen.getByPlaceholderText("Key pattern, e.g. *.password"), { target: { value: "*.password" } });
+    fireEvent.change(screen.getByPlaceholderText("Only dataId (optional)"), { target: { value: "application-prod.yaml" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    expect(screen.getByText("That ignore rule already exists")).toBeTruthy();
+    expect(defaultPresetRules()).toHaveLength(1);
 
-    // 删除忽略规则
-    const deleteButtons = screen.getAllByText("×");
-    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
-    expect(screen.queryByText(/test reason/)).toBeNull();
+    const sw = screen.getByRole("switch", { name: "Enable rule *.password" });
+    fireEvent.click(sw);
+    expect(defaultPresetRules()[0].enabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Ignore key rules · 默认方案 (0)" })).toBeTruthy();
+    // 停用规则仍留在 active preset 的规则清单里（供面板查看/再启用），但不参与生效规则数。
+    expect(screen.getByText("*.password")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove ignore key rule *.password" }));
+    const ruleDialog = screen.getByRole("dialog", { name: "Delete ignore rule?" });
+    expect(ruleDialog).toHaveTextContent("*.password");
+    expect(defaultPresetRules()).toHaveLength(1);
+    fireEvent.click(within(ruleDialog).getByRole("button", { name: "Cancel" }));
+    expect(defaultPresetRules()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Remove ignore key rule *.password" }));
+    const confirmRuleDialog = screen.getByRole("dialog", { name: "Delete ignore rule?" });
+    fireEvent.click(within(confirmRuleDialog).getByRole("button", { name: "Delete" }));
+    expect(screen.queryByText("*.password")).toBeNull();
+    expect(defaultPresetRules()).toHaveLength(0);
   });
 
   it("添加和删除归一化规则", () => {
@@ -252,6 +368,14 @@ describe("AuditView", () => {
     fireEvent.change(patternInput, { target: { value: "dev-" } });
     fireEvent.click(screen.getByText("Add Rule"));
     expect(screen.getByText(/dev-/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove rule" }));
+    const normalizeDialog = screen.getByRole("dialog", { name: "Delete normalization rule?" });
+    fireEvent.click(within(normalizeDialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText(/dev-/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove rule" }));
+    const confirmNormalizeDialog = screen.getByRole("dialog", { name: "Delete normalization rule?" });
+    fireEvent.click(within(confirmNormalizeDialog).getByRole("button", { name: "Delete" }));
+    expect(screen.queryByText(/dev-/)).toBeNull();
   });
 
   it("触发 onNavigateToDiff 回调当行被点击时", async () => {
@@ -598,6 +722,11 @@ describe("AuditView", () => {
     makeConnection({ id: "c1", name: "dev", environmentName: "Development" }),
     makeConnection({ id: "c2", name: "prod", environmentName: "Production" }),
   ];
+  /** 当前全局默认预设的全部规则（旧功能无 active / 无连接默认时，解析结果就是它）。 */
+  const defaultPresetRules = () => {
+    const current = loadSettings().ignoreKeyRules;
+    return current.presets.find((preset) => preset.id === current.defaultPresetId)?.rules ?? [];
+  };
 
   const oneRowMatrix = () => {
     apiMocks.listAllConfigs.mockResolvedValue({
@@ -765,7 +894,66 @@ describe("AuditView", () => {
     expect(container.querySelector(".audit-action-note")).toBeNull();
     expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
     // 撤销只摘掉刚加的那一条，规则清单回到空
-    expect(readViewState<unknown[]>("audit.ignoreRules")).toHaveLength(0);
+    expect(defaultPresetRules()).toHaveLength(0);
+  });
+
+  it("忽略键规则与对比共用 settings：矩阵显示无差异徽标与副文案，隐藏开关即时生效且不重取数", async () => {
+    oneRowMatrix();
+    const { container } = render(<AuditView connections={twoEnvs()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit rules" }));
+    fireEvent.change(screen.getByPlaceholderText("Key pattern, e.g. *.password"), { target: { value: "server.*" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    expect(screen.getByRole("button", { name: "Ignore key rules · 默认方案 (1)" })).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Run Audit"));
+    await waitFor(() => expect(container.querySelectorAll(".audit-cell.value.is-ignored")).toHaveLength(2));
+    expect(screen.getAllByText("No difference")).toHaveLength(2);
+    expect(screen.getAllByText("app.yaml · Ignored (server.*)").length).toBeGreaterThanOrEqual(2);
+    expect(container.querySelector(".audit-summary")?.textContent).toContain("1 ignored (shown as no difference)");
+    expect(container.querySelector(".audit-ignore-inline")).toBeNull();
+    const listCalls = apiMocks.listAllConfigs.mock.calls.length;
+    const getCalls = apiMocks.getConfig.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show ignored rows (grey as no difference)" }));
+    await waitFor(() => expect(container.querySelector(".audit-matrix-body .audit-matrix-row")).toBeNull());
+    expect(container.querySelector(".audit-summary")?.textContent).toContain("1 ignored (shown as no difference)");
+    expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
+    expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);
+    expect(loadSettings().ignoreKeyRules).toMatchObject({ showIgnored: false });
+    expect(defaultPresetRules()).toHaveLength(1);
+  });
+
+  it("临时关闭忽略规则：矩阵恢复真实状态与统计，重新打开恢复，不重取数", async () => {
+    const preset = createIgnoreKeyPreset({
+      name: "生产通用",
+      rules: [{ id: "rule-server", pattern: "server.*", onlyDataId: "", reason: "", enabled: true }],
+    });
+    setGlobalDefaultIgnorePreset(preset.id);
+    oneRowMatrix();
+    const { container } = render(<AuditView connections={twoEnvs()} />);
+    fireEvent.click(screen.getByText("Run Audit"));
+    await waitFor(() => expect(container.querySelectorAll(".audit-cell.value.is-ignored")).toHaveLength(2));
+    expect(firstRowBadge(container)).toBe("Ignored");
+    const listCalls = apiMocks.listAllConfigs.mock.calls.length;
+    const getCalls = apiMocks.getConfig.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (1)" }));
+    const master = screen.getByRole("menuitemcheckbox", { name: /Enable ignore rules/ });
+    expect(master).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(master);
+    await waitFor(() => expect(container.querySelectorAll(".audit-cell.value.is-ignored")).toHaveLength(0));
+    expect(firstRowBadge(container)).toBe("Consistent");
+    expect(container.querySelector(".audit-summary")?.textContent).not.toContain("ignored");
+    expect(screen.getByRole("button", { name: "Ignore key rules · Off" })).toBeInTheDocument();
+    expect(loadSettings().ignoreKeyRules.presets.find((item) => item.id === preset.id)?.rules).toHaveLength(1);
+    expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
+    expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);
+
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Enable ignore rules/ }));
+    await waitFor(() => expect(container.querySelectorAll(".audit-cell.value.is-ignored")).toHaveLength(2));
+    expect(firstRowBadge(container)).toBe("Ignored");
+    expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
+    expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);
   });
 
   it("A2：忽略→撤销→再忽略只留一条规则，全程不重新取数", async () => {
@@ -776,17 +964,207 @@ describe("AuditView", () => {
 
     fireEvent.click(container.querySelector(".audit-ignore-inline") as HTMLElement);
     await waitFor(() => expect(firstRowBadge(container)).toBe("Ignored"));
-    expect(readViewState<unknown[]>("audit.ignoreRules")).toHaveLength(1);
+    expect(defaultPresetRules()).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(firstRowBadge(container)).toBe("Consistent"));
 
     fireEvent.click(container.querySelector(".audit-ignore-inline") as HTMLElement);
     await waitFor(() => expect(firstRowBadge(container)).toBe("Ignored"));
-    expect(readViewState<unknown[]>("audit.ignoreRules")).toHaveLength(1);
+    expect(defaultPresetRules()).toHaveLength(1);
     // 一轮审计 = 2 环境 × 1 配置；忽略/撤销来回三次都不许再碰一次网络
     expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(2);
     expect(apiMocks.getConfig).toHaveBeenCalledTimes(2);
+  });
+
+  // ── 忽略键预设接入：矩阵自动/手动解析、本地重算与快速忽略写当前预设 ──────────────
+  it("预设切换器跟随最新连接默认解析，不被 envSources 里的旧连接快照钉住", () => {
+    const prod = createIgnoreKeyPreset({ name: "生产通用" });
+    addRuleToIgnorePreset(prod.id, { pattern: "server.*" });
+    const [c1, c2] = twoEnvs();
+    const { rerender } = render(<AuditView connections={[c1, c2]} />);
+    expect(screen.getByRole("button", { name: "Ignore key rules · 默认方案 (0)" })).toBeTruthy();
+
+    rerender(
+      <AuditView
+        connections={[
+          { ...c1, defaultIgnorePresetId: prod.id },
+          { ...c2, defaultIgnorePresetId: prod.id },
+        ]}
+      />
+    );
+
+    const trigger = screen.getByRole("button", { name: "Ignore key rules · 生产通用 (1)" });
+    expect(trigger).toBeTruthy();
+    fireEvent.click(trigger);
+    const auto = screen.getByRole("menuitemradio", { name: /Follow connection default/ });
+    expect(auto).toHaveAttribute("aria-checked", "true");
+    expect(auto.textContent).toContain("Resolved: 生产通用 · all environments share the same default");
+    const prodOption = screen.getByRole("menuitemradio", { name: /^生产通用/ });
+    expect(prodOption.textContent).toContain("Common environment default");
+    expect(prodOption.textContent).toContain("Currently effective");
+  });
+
+  it("矩阵按各环境共同默认自动生效；手动切换预设只本地重算不重取数，选回跟随恢复连接默认", async () => {
+    const prod = createIgnoreKeyPreset({ name: "生产通用" });
+    addRuleToIgnorePreset(prod.id, { pattern: "server.*" });
+    const loose = createIgnoreKeyPreset({ name: "预发宽松" });
+    oneRowMatrix();
+    apiMocks.getConfig.mockReset();
+    apiMocks.getConfig.mockResolvedValueOnce("server:\n  port: 8080").mockResolvedValueOnce("server:\n  port: 9090");
+    const conns = twoEnvs().map((c) => ({ ...c, defaultIgnorePresetId: prod.id }));
+    const { container } = render(<AuditView connections={conns} />);
+    expect(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (1)" })).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Run Audit"));
+    await waitFor(() => expect(container.querySelectorAll(".audit-cell.value.is-ignored")).toHaveLength(2));
+    expect(firstRowBadge(container)).toBe("Ignored");
+    const listCalls = apiMocks.listAllConfigs.mock.calls.length;
+    const getCalls = apiMocks.getConfig.mock.calls.length;
+    expect(listCalls).toBeGreaterThan(0);
+    expect(getCalls).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (1)" }));
+    const auto = screen.getByRole("menuitemradio", { name: /Follow connection default/ });
+    expect(auto).toHaveAttribute("aria-checked", "true");
+    expect(auto.textContent).toContain("Resolved: 生产通用 · all environments share the same default");
+    const prodOption = screen.getByRole("menuitemradio", { name: /^生产通用/ });
+    expect(prodOption).toHaveAttribute("aria-checked", "false");
+    expect(prodOption.textContent).toContain("Common environment default");
+    expect(prodOption.textContent).toContain("Currently effective");
+
+    // 手动切到宽松预设：生效规则数 1→0，差异行回来；仅本地重算，不重取数。
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^预发宽松/ }));
+    await waitFor(() => expect(firstRowBadge(container)).toBe("Inconsistent"));
+    expect(screen.getByRole("button", { name: "Ignore key rules · 预发宽松 (0)" })).toBeTruthy();
+    expect(container.querySelectorAll(".audit-cell.value.is-ignored")).toHaveLength(0);
+    expect(loadSettings().ignoreKeyRules.activePresetId).toBe(loose.id);
+    expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
+    expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);
+
+    // 手动预设优先于连接默认；点「跟随连接默认」清掉手动选择，矩阵立即回到各环境共同默认。
+    fireEvent.click(screen.getByRole("button", { name: "Ignore key rules · 预发宽松 (0)" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Follow connection default/ }));
+    await waitFor(() => expect(firstRowBadge(container)).toBe("Ignored"));
+    expect(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (1)" })).toBeTruthy();
+    expect(loadSettings().ignoreKeyRules.activePresetId).toBe("");
+    expect(container.querySelectorAll(".audit-cell.value.is-ignored")).toHaveLength(2);
+    expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
+    expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);
+  });
+
+  it("矩阵各环境默认不一致时回退全局默认；自动模式下快速忽略与撤销写当前生效预设且不改 activePresetId", async () => {
+    const prod = createIgnoreKeyPreset({ name: "生产通用" });
+    addRuleToIgnorePreset(prod.id, { pattern: "db.*" });
+    const loose = createIgnoreKeyPreset({ name: "预发宽松" });
+    setGlobalDefaultIgnorePreset(prod.id);
+    oneRowMatrix();
+    const [c1, c2] = twoEnvs();
+    const conns = [
+      { ...c1, defaultIgnorePresetId: prod.id },
+      { ...c2, defaultIgnorePresetId: loose.id },
+    ];
+    const { container } = render(<AuditView connections={conns} />);
+    const trigger = screen.getByRole("button", { name: "Ignore key rules · 生产通用 (1)" });
+    fireEvent.click(trigger);
+    const auto = screen.getByRole("menuitemradio", { name: /Follow connection default/ });
+    expect(auto).toHaveAttribute("aria-checked", "true");
+    expect(auto.textContent).toContain("Resolved: 生产通用 · from global default");
+    const prodOption = screen.getByRole("menuitemradio", { name: /^生产通用/ });
+    expect(prodOption.textContent).toContain("Global default");
+    expect(prodOption.textContent).not.toContain("Common environment default");
+    fireEvent.click(auto);
+
+    fireEvent.click(screen.getByText("Run Audit"));
+    await screen.findByText("server.port");
+    expect(firstRowBadge(container)).toBe("Consistent");
+    const listCalls = apiMocks.listAllConfigs.mock.calls.length;
+    const getCalls = apiMocks.getConfig.mock.calls.length;
+
+    fireEvent.click(container.querySelector(".audit-ignore-inline") as HTMLElement);
+    await waitFor(() => expect(firstRowBadge(container)).toBe("Ignored"));
+    let current = loadSettings().ignoreKeyRules;
+    expect(current.activePresetId).toBe("");
+    let prodRules = current.presets.find((preset) => preset.id === prod.id)!.rules;
+    expect(prodRules).toHaveLength(2);
+    expect(prodRules[1]).toMatchObject({
+      pattern: "server.port",
+      onlyDataId: "app.yaml",
+      reason: "Quick ignore from matrix",
+      enabled: true,
+    });
+    expect(current.presets.find((preset) => preset.id === loose.id)!.rules).toHaveLength(0);
+    expect(current.presets.find((preset) => preset.id === "preset-default")!.rules).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (2)" })).toBeTruthy();
+    expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
+    expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(firstRowBadge(container)).toBe("Consistent"));
+    current = loadSettings().ignoreKeyRules;
+    expect(current.activePresetId).toBe("");
+    expect(current.presets.find((preset) => preset.id === prod.id)!.rules).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (1)" })).toBeTruthy();
+    expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
+    expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);
+  });
+
+  it("手动 active 预设优先级最高：规则编辑、快速忽略与撤销都写它，不碰连接默认/全局默认预设", async () => {
+    const prod = createIgnoreKeyPreset({ name: "生产通用" });
+    addRuleToIgnorePreset(prod.id, { pattern: "db.*" });
+    const fallbackId = loadSettings().ignoreKeyRules.defaultPresetId;
+    expect(setActiveIgnorePreset(prod.id)).toBe(true);
+    oneRowMatrix();
+    const conns = twoEnvs().map((c) => ({ ...c, defaultIgnorePresetId: fallbackId }));
+    const { container } = render(<AuditView connections={conns} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (1)" }));
+    const auto = screen.getByRole("menuitemradio", { name: /Follow connection default/ });
+    expect(auto).toHaveAttribute("aria-checked", "false");
+    expect(auto.textContent).toContain("Auto mode: target connection → source connection → global default");
+    const prodOption = screen.getByRole("menuitemradio", { name: /^生产通用/ });
+    expect(prodOption).toHaveAttribute("aria-checked", "true");
+    // 手动模式只给选中勾；自动来源徽标（当前生效/连接默认/全局默认）不挂在手动选中项上。
+    expect(prodOption.textContent).not.toContain("Global default");
+    fireEvent.click(prodOption);
+
+    // 规则面板编辑写 active preset，而不是全局默认。
+    fireEvent.click(screen.getByRole("button", { name: "Edit rules" }));
+    fireEvent.change(screen.getByPlaceholderText("Key pattern, e.g. *.password"), { target: { value: "cache.*" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    let current = loadSettings().ignoreKeyRules;
+    expect(current.activePresetId).toBe(prod.id);
+    expect(current.presets.find((preset) => preset.id === prod.id)!.rules.map((rule) => rule.pattern)).toEqual(["db.*", "cache.*"]);
+    expect(current.presets.find((preset) => preset.id === fallbackId)!.rules).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (2)" })).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Run Audit"));
+    await screen.findByText("server.port");
+    expect(firstRowBadge(container)).toBe("Consistent");
+    const listCalls = apiMocks.listAllConfigs.mock.calls.length;
+    const getCalls = apiMocks.getConfig.mock.calls.length;
+
+    fireEvent.click(container.querySelector(".audit-ignore-inline") as HTMLElement);
+    await waitFor(() => expect(firstRowBadge(container)).toBe("Ignored"));
+    current = loadSettings().ignoreKeyRules;
+    expect(current.activePresetId).toBe(prod.id);
+    expect(current.presets.find((preset) => preset.id === prod.id)!.rules.map((rule) => rule.pattern)).toEqual([
+      "db.*",
+      "cache.*",
+      "server.port",
+    ]);
+    expect(current.presets.find((preset) => preset.id === fallbackId)!.rules).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (3)" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(firstRowBadge(container)).toBe("Consistent"));
+    current = loadSettings().ignoreKeyRules;
+    expect(current.activePresetId).toBe(prod.id);
+    expect(current.presets.find((preset) => preset.id === prod.id)!.rules.map((rule) => rule.pattern)).toEqual(["db.*", "cache.*"]);
+    expect(current.presets.find((preset) => preset.id === fallbackId)!.rules).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Ignore key rules · 生产通用 (2)" })).toBeTruthy();
+    expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
+    expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);
   });
 
   it("A3：换行档只改行高档位，窗口化的 spacer 跟着换到 108px/行", async () => {
