@@ -1085,7 +1085,7 @@ describe("AuditView", () => {
     await waitFor(() => expect(firstRowBadge(container)).toBe("Ignored"));
     let current = loadSettings().ignoreKeyRules;
     expect(current.activePresetId).toBe("");
-    let prodRules = current.presets.find((preset) => preset.id === prod.id)!.rules;
+    const prodRules = current.presets.find((preset) => preset.id === prod.id)!.rules;
     expect(prodRules).toHaveLength(2);
     expect(prodRules[1]).toMatchObject({
       pattern: "server.port",

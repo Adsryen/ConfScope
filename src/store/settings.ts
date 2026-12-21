@@ -513,7 +513,7 @@ function normalizeIgnorePreset(raw: unknown, index: number, seenIds: Set<string>
   let id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : `preset-${index + 1}`;
   while (seenIds.has(id)) id = `${id}-${index + 1}`;
   seenIds.add(id);
-  let baseName = (typeof input.name === "string" ? input.name.trim() : "").slice(0, MAX_IGNORE_PRESET_NAME_LENGTH) || `预设 ${index + 1}`;
+  const baseName = (typeof input.name === "string" ? input.name.trim() : "").slice(0, MAX_IGNORE_PRESET_NAME_LENGTH) || `预设 ${index + 1}`;
   let name = baseName;
   let n = 2;
   while (seenNames.has(name.toLowerCase())) name = `${baseName} ${n++}`.slice(0, MAX_IGNORE_PRESET_NAME_LENGTH);
