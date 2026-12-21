@@ -22,6 +22,38 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-21
+
+### Added
+- **全局忽略键预设方案库**：支持多预设、全局默认、当前手动选择、连接默认回退与矩阵多环境一致回退；旧 `rules` 迁移为内置「默认方案」规则，规则支持启停、原因、范围与独立删除确认
+  ([9eb2ac2](https://github.com/Adsryen/ConfScope/commit/9eb2ac2) · `src/store/settings.ts` · `src/lib/ignoreKeyPresets.ts`)
+- **独立「忽略键预设」管理页**：全宽两栏布局，搜索预设、卡片状态徽标、生效优先级说明、详情摘要、全局默认条、规则编辑、空态引导与连接引用；入口归入左侧「系统设置」组
+  ([9eb2ac2](https://github.com/Adsryen/ConfScope/commit/9eb2ac2) · `src/components/IgnoreKeyPresetManager.tsx` · `src/components/IgnorePresetsView.tsx`)
+- **行号快捷加入忽略规则**：行号悬浮/右键弹出结构化菜单，可按仅当前 dataId、全部配置或通配模式加入当前预设，带键槽、分组、参数胶囊与键盘提示
+  ([c1a49c5](https://github.com/Adsryen/ConfScope/commit/c1a49c5) · `src/components/DiffPanel.tsx` · `src/components/KeyLineActions.tsx`)
+- **配置对比三态注释处理**：新增参与对比、忽略纯注释行、忽略含行尾注释三态；纯注释与行尾注释按无差异灰显并带标签，统计与导出分类同步，偏好持久化且不重取数
+  ([c1a49c5](https://github.com/Adsryen/ConfScope/commit/c1a49c5) · `src/lib/ignoreComments.ts` · `src/components/IgnoreCommentsControl.tsx`)
+- **MCP 与操作持久审计**：MCP 每次 RPC/工具调用、权限拒绝、鉴权失败、限流与启停/令牌重置写入 `audit-trail.jsonl`；备份、快照、SSH、版本历史、凭据及前端预设/连接/设置变更同步留痕，凭据值、令牌、配置正文与 confirm 串不入日志
+  ([31fde2d](https://github.com/Adsryen/ConfScope/commit/31fde2d) · `internal/mcpdiag/server.go` · `internal/app/app_mcp_audit.go`)
+
+### Changed
+- **批量合并预览操作区改为两层**：上层展示合并预览状态、范围与预设切换，下层分组返回/统计/显示选项与过滤/导出/进入计划主操作
+  ([c1a49c5](https://github.com/Adsryen/ConfScope/commit/c1a49c5) · `src/components/DiffView.tsx`)
+- **连接管理增强**：连接检索支持规范化子序列匹配，连接表单可选择默认忽略预设并随连接保存，保留本地快照来源校验
+  ([6bc3eae](https://github.com/Adsryen/ConfScope/commit/6bc3eae) · `src/components/ConnectionManager.tsx`)
+- **设置与关于页信息架构重整**：设置页收敛为 8 节，移除重复的应用更新入口；关于页集中版本状态、跳过更新恢复提醒与相关链接
+  ([604ad4f](https://github.com/Adsryen/ConfScope/commit/604ad4f) · `src/components/SettingsView.tsx` · `src/components/About.tsx`)
+- **审计日志改为全宽表格**：类型计数筛选、搜索、显示配置内容、行内摘要/参数/事件时间线、原始 JSON、筛选空态与分页；不再使用左右列表+详情布局
+  ([31fde2d](https://github.com/Adsryen/ConfScope/commit/31fde2d) · `src/components/LogViewer.tsx` · `src/styles.css`)
+
+### Fixed
+- **审计覆盖遗漏与失败状态误判**：MCP 工具执行失败、只读档拒绝写工具、未知工具、解析失败与拒绝请求均如实落盘，审计日志页新增类型推断与可读标题
+  ([31fde2d](https://github.com/Adsryen/ConfScope/commit/31fde2d) · `src/components/LogViewer.tsx` · `src/lib/auditSession.ts`)
+- **忽略规则删除缺少二次确认**：预设规则、矩阵规则与名称归一化规则删除均改为应用内危险确认框，明确影响范围并默认聚焦取消
+  ([c1a49c5](https://github.com/Adsryen/ConfScope/commit/c1a49c5) · `src/components/AuditView.tsx` · `src/components/IgnoreKeyRules.tsx`)
+- **界面主题与可访问性细节**：设计稿与实现统一复用现有主题变量，修复表格列错位、文字居中、滚动复位、行键盘可达与单测/UX 守卫
+  ([354fda9](https://github.com/Adsryen/ConfScope/commit/354fda9) · `UI/UI.pen` · `docs/design/audit-log-table-redesign.md`)
+
 ## [1.13.4] - 2026-12-16
 
 ### Added
