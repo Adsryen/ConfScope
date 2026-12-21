@@ -674,7 +674,11 @@ describe("About", () => {
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
 
     expect(await screen.findByText(/已忽略 v1\.1\.0/)).toBeInTheDocument();
-    expect(screen.getByText(/设置 · 应用更新/)).toBeInTheDocument();
+    // 忽略不是死胡同：恢复提醒的入口跟着更新一起收在关于页，不再指向已移除的设置章节。
+    expect(screen.queryByText(/设置 · 应用更新/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "恢复提醒" }));
+    expect(screen.getByText("当前已是最新版本")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "恢复提醒" })).toBeNull();
   });
 
   it("点「忽略此版本」后当场改口，不留下「本来就是最新」的假象", async () => {

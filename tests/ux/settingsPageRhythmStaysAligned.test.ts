@@ -63,7 +63,6 @@ const SECTION_IDS = [
   "settings-backup",
   "settings-data-locations",
   "settings-diagnostics",
-  "settings-update",
   "settings-developer",
 ];
 
@@ -140,8 +139,8 @@ function separatorJudgement(css: string): { compound: boolean; legacyFirstOfType
 describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
   it("扫描口径不是空转：CSS 与组件都真的读到了", () => {
     expect(CSS.length).toBeGreaterThan(1000);
-    expect(SECTION_IDS).toHaveLength(9);
-    expect(view.match(/<section id="settings-[a-z-]+"/g) ?? []).toHaveLength(9);
+    expect(SECTION_IDS).toHaveLength(8);
+    expect(view.match(/<section id="settings-[a-z-]+"/g) ?? []).toHaveLength(8);
   });
 
   it("左栏不许自己滚动，也不许在键盘守卫里留僵尸登记（I1）", () => {
@@ -197,15 +196,6 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     expect(topLevelRule(CSS, ".search-input"), "不许动全站搜索框的 220px 节奏，那是工具栏的刻度").toContain("max-width: 220px;");
   });
 
-  it("窄屏靠换行让路，不靠溢出（I3）", () => {
-    const body = topLevelRule(CSS, ".settings-update-skip");
-    expect(body, "版本号 + 按钮是不可收缩的整体，720px 实测溢出 3px").toContain("flex-wrap: wrap;");
-    expect(body).toContain("justify-content: flex-end;");
-    const code = topLevelRule(CSS, ".settings-update-skip code");
-    expect(code, "长版本号（未来带构建号）要能在本块内断开").toContain("min-width: 0;");
-    expect(code).toContain("overflow-wrap: anywhere;");
-  });
-
   it("主数据文件行改堆叠，靠子元素 align-self 而不是抢媒体查询的活（V6）", () => {
     expect(dataFileRowMediaTheft(CSS), "堆叠只许由子元素的 align-self 承担，父级 align-items 会吃掉窄屏覆盖").toEqual([]);
     const child = topLevelRule(CSS, ".settings-setting-row.settings-data-file-row > div");
@@ -229,10 +219,10 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     expect(view.match(/className="test-msg ok settings-saved-flag"/g) ?? [], "工作区兜底徽章只能有一处模板").toHaveLength(1);
   });
 
-  it("九节各有就近徽章，且是自己那一节的第一个子节点（I2）", () => {
+  it("八节各有就近徽章，且是自己那一节的第一个子节点（I2）", () => {
     const calls = view.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? [];
-    expect(calls, "每一节都要有自己的徽章调用点，少一节就退回「页头远处闪一下」").toHaveLength(9);
-    expect(new Set(calls).size, "九节九个徽章，id 不许重复").toBe(9);
+    expect(calls, "每一节都要有自己的徽章调用点，少一节就退回「页头远处闪一下」").toHaveLength(8);
+    expect(new Set(calls).size, "八节八个徽章，id 不许重复").toBe(8);
     SECTION_IDS.forEach((id) => {
       const tag = view.indexOf(`<section id="${id}"`);
       const flag = view.indexOf(`savedFlagFor("${id}")`);
@@ -242,7 +232,7 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     });
     // 自检：删掉一处调用必须让计数红
     const oneFewer = view.replace(`savedFlagFor("settings-compare")`, "null");
-    expect((oneFewer.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? []).length, "探测器失去牙齿：少一节必须能被数出来").toBe(8);
+    expect((oneFewer.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? []).length, "探测器失去牙齿：少一节必须能被数出来").toBe(7);
   });
 
   it("徽章不再挂在页头，页头只留标题（I2）", () => {
@@ -261,8 +251,8 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     expect(stale, `展开的是渲染闭包里那份 settings，连续两次写盘会互相吃掉兄弟字段：\n${stale.join("\n")}`).toEqual([]);
     expect(
       view.match(/update\(\{.*\}, "settings-[a-z-]+"\)/g)?.length,
-      "四处落盘调用（代理 / 两个对比开关 / 恢复提醒）都要点名所在节，徽章才知道该落在哪"
-    ).toBe(4);
+      "三处落盘调用（代理 / 两个对比开关）都要点名所在节，徽章才知道该落在哪；恢复提醒已随应用更新收进关于页"
+    ).toBe(3);
     // 自检：退回整段展开必须判红
     const mutation = `${view}\nconst bad = () => update({ compare: { ...settings.compare, sortNamespaces: true } }, "settings-compare");\n`;
     expect(mutation.split("\n").some((line) => line.includes("update({") && line.includes("...settings.")), "探测器失去牙齿：退回展开写法必须被抓到").toBe(true);

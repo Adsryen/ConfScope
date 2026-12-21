@@ -660,6 +660,17 @@ export default function About({
             <button className="btn btn-ghost btn-sm" onClick={() => void runUpdateCheck()}>
               {t("about.checkUpdate")}
             </button>
+            {skippedVersion && (
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  updateUpdateSettings({ skipVersion: "" });
+                  setSkippedVersion("");
+                }}
+              >
+                {t("about.restoreUpdateReminder")}
+              </button>
+            )}
           </>
         );
 
@@ -728,130 +739,178 @@ export default function About({
     }
   };
 
+  const featureKeys = ["feature1", "feature2", "feature3", "feature4", "feature5"] as const;
+
   const content = (
     <>
-      <div className="about-header">
-        <div className="about-logo">
-          <img
-            src="/appicon.png"
-            alt="ConfScope"
-            className="about-icon"
-            onError={(e) => {
-              (e.target as HTMLImageElement).style.display = "none";
-              const fallback = document.createElement("div");
-              fallback.className = "about-icon-fallback";
-              fallback.textContent = "CS";
-              (e.target as HTMLImageElement).parentNode?.appendChild(fallback);
-            }}
-          />
+      <div className="about-topbar">
+        <div className="about-topbar-heading">
+          <div className="about-topbar-title">{t("about.title")}</div>
+          <div className="about-topbar-subtitle">{t("about.pageSubtitle")}</div>
         </div>
-        <h2 id={titleId}>{appInfo.name}</h2>
-        <p className="about-tagline">{t("about.tagline")}</p>
-        <p className="about-version">v{appInfo.version}</p>
-      </div>
-
-      <div className="about-content">
-        <div
-          className="about-section about-full"
-          ref={updateSectionRef}
-          id="about-update"
-          tabIndex={-1}
-          aria-labelledby="about-update-title"
-        >
-          <h3 id="about-update-title">{t("about.updateTitle")}</h3>
-          <div className="update-body">{renderUpdateSection()}</div>
-          <div className="update-source-list">
-            {(appInfo.updateSources.length ? appInfo.updateSources : []).map((source) => (
-              <span className="badge badge-planned" key={`${source.name}:${source.url}`} title={source.url}>
-                {source.name}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <div className="about-section">
-          <h3>{t("about.features")}</h3>
-          <ul>
-            <li>{t("about.feature1")}</li>
-            <li>{t("about.feature2")}</li>
-            <li>{t("about.feature3")}</li>
-            <li>{t("about.feature4")}</li>
-            <li>{t("about.feature5")}</li>
-          </ul>
-        </div>
-
-        <div className="about-section">
-          <h3>{t("about.techStack")}</h3>
-          <ul>
-            <li>{t("about.tech1")}</li>
-            <li>{t("about.tech2")}</li>
-            <li>{t("about.tech3")}</li>
-          </ul>
-        </div>
-
-        <div className="about-section about-full">
-          <h3>{t("about.supportedCenters")}</h3>
-          <div className="about-badges">
-            <span className="badge badge-success">{t("about.centerNacos")}</span>
-            <span className="badge badge-success">{t("about.centerApolloReadOnly")}</span>
-            <span className="badge badge-success">{t("about.centerConsulReadOnly")}</span>
-          </div>
-        </div>
-
-        <div className="about-section about-full about-feedback">
-          <h3>{t("about.feedback")}</h3>
-          <p>{t("about.feedbackIntro")}</p>
-          {feedbackEnvBlock ? (
-            <pre className="feedback-env" tabIndex={0} role="region" aria-label={t("about.environmentPreview")}>
-              {feedbackEnvBlock}
-            </pre>
-          ) : (
-            <div className="feedback-env-note" {...statusMessageProps("info")}>
-              <span className="feedback-env-note-text">
-                {t(feedbackFactsFailed ? "about.feedbackEnvFailed" : "about.feedbackEnvLoading")}
-              </span>
-              {/* 读不到就只给一条出路，不给「点了没反应」：预览换成说明，重读按钮只在失败时出现。 */}
-              {feedbackFactsFailed && (
-                <button className="btn btn-ghost btn-sm" onClick={() => setFeedbackReloadSeq((n) => n + 1)}>
-                  {t("about.feedbackEnvRetry")}
-                </button>
-              )}
-            </div>
-          )}
-          <div className="feedback-env-scope">{t("about.feedbackPrivacy")}</div>
-          <div className="feedback-actions">
-            {/* 复制只在用户明确点的时候动剪贴板（全站 CopyButton 口径）：
-                以前想过点「反馈」顺手复制，那会盖掉用户正在复制的东西且毫无提示。 */}
-            <CopyButton text={feedbackEnvBlock} label={t("about.copyEnvironment")} ariaLabel={t("about.copyEnvironmentAria")} />
-            <ExternalLink href={feedbackIssueUrl} className="btn btn-primary btn-sm">
-              {t("about.feedbackIssue")}
-            </ExternalLink>
-          </div>
-        </div>
-
-        <div className="about-section about-full about-links">
+        <div className="about-section about-links about-topbar-actions">
           <ExternalLink href="https://github.com/Adsryen/ConfScope" className="btn btn-ghost btn-sm">
             GitHub
           </ExternalLink>
-          {/* 占原来裸 /issues 那颗的位置：反馈已经有自己的预填出口，同一屏不留两颗 Issue。
-              标签用 openReleases 而不是流程里那颗 openDownload——「检查更新」落到手动下载
-              分支时同屏会出现两颗同名按钮，用户无从判断点哪颗。 */}
           <ExternalLink href={releasePageUrl} className="btn btn-ghost btn-sm">
             {t("about.openReleases")}
           </ExternalLink>
         </div>
       </div>
 
-      <div className="about-footer">
-        <p>
-          {t("about.madeWithPrefix")} <ExternalLink href="https://github.com/Adsryen">Adsryen</ExternalLink>{" "}
-          {t("about.madeWithSuffix")}
-        </p>
-        {!embedded && (
-          <button className="btn btn-primary" onClick={onClose}>
-            {t("about.close")}
-          </button>
-        )}
+      <div className="about-body">
+        <div className="about-header">
+          <div className="about-logo">
+            <img
+              src="/appicon.png"
+              alt="ConfScope"
+              className="about-icon"
+              onError={(e) => {
+                (e.target as HTMLImageElement).style.display = "none";
+                const fallback = document.createElement("div");
+                fallback.className = "about-icon-fallback";
+                fallback.textContent = "CS";
+                (e.target as HTMLImageElement).parentNode?.appendChild(fallback);
+              }}
+            />
+          </div>
+          <div className="about-identity">
+            <h2 id={titleId}>{appInfo.name}</h2>
+            <p className="about-tagline">{t("about.tagline")}</p>
+            <div className="about-header-meta">
+              <p className="about-version">v{appInfo.version}</p>
+              <span className="about-channel">{t("about.stableChannel")}</span>
+            </div>
+          </div>
+          <div className="about-diff-motif" aria-hidden="true">
+            <div className="about-diff-head">
+              <span>config.yaml</span>
+              <span>diff</span>
+            </div>
+            <div className="about-diff-lines">
+              <div className="about-diff-line about-diff-del">- server.port: 8080</div>
+              <div className="about-diff-line about-diff-add">+ server.port: 9090</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="about-content">
+          <div
+            className="about-section about-full about-update"
+            ref={updateSectionRef}
+            id="about-update"
+            tabIndex={-1}
+            aria-labelledby="about-update-title"
+          >
+            <div className="about-update-main">
+              <h3 id="about-update-title">{t("about.updateTitle")}</h3>
+              <p className="about-update-intro">{t("about.updateIntro")}</p>
+              <div className="update-body">{renderUpdateSection()}</div>
+              <div className="update-source-label">{t("about.updateSourcesLabel")}</div>
+              <div className="update-source-list">
+                {(appInfo.updateSources.length ? appInfo.updateSources : []).map((source) => (
+                  <span className="badge badge-planned" key={`${source.name}:${source.url}`} title={source.url}>
+                    {source.name}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="about-update-flow">
+              <div className="about-update-flow-title">{t("about.updateFlowTitle")}</div>
+              <div className="about-update-step">
+                <span className="about-step-no">1</span>
+                <span>{t("about.updateStepCheck")}</span>
+              </div>
+              <div className="about-update-step">
+                <span className="about-step-no">2</span>
+                <span>{t("about.updateStepDownload")}</span>
+              </div>
+              <div className="about-update-step">
+                <span className="about-step-no">3</span>
+                <span>{t("about.updateStepInstall")}</span>
+              </div>
+              <div className="about-update-flow-note">{t("about.updateFlowNote")}</div>
+            </div>
+          </div>
+
+          <div className="about-section about-features">
+            <h3>{t("about.features")}</h3>
+            <ul>
+              {featureKeys.map((key) => (
+                <li key={key}>
+                  <span className="about-feature-title">{t(`about.${key}`)}</span>
+                  <span className="about-feature-desc">{t(`about.${key}Desc` as "about.feature1Desc")}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="about-section about-tech">
+            <h3>{t("about.techStack")}</h3>
+            <ul>
+              <li>{t("about.tech1")}</li>
+              <li>{t("about.tech2")}</li>
+              <li>{t("about.tech3")}</li>
+            </ul>
+          </div>
+
+          <div className="about-section about-centers">
+            <h3>{t("about.supportedCenters")}</h3>
+            <div className="about-badges">
+              <span className="badge badge-success">{t("about.centerNacos")}</span>
+              <span className="badge badge-success">{t("about.centerApolloReadOnly")}</span>
+              <span className="badge badge-success">{t("about.centerConsulReadOnly")}</span>
+            </div>
+          </div>
+
+          <div className="about-section about-full about-feedback">
+            <div className="about-feedback-main">
+              <h3>{t("about.feedback")}</h3>
+              <p className="about-feedback-intro">{t("about.feedbackIntro")}</p>
+              <div className="feedback-env-scope">{t("about.feedbackPrivacy")}</div>
+              <div className="feedback-actions">
+                {/* 复制只在用户明确点的时候动剪贴板（全站 CopyButton 口径）：
+                    以前想过点「反馈」顺手复制，那会盖掉用户正在复制的东西且毫无提示。 */}
+                <CopyButton text={feedbackEnvBlock} label={t("about.copyEnvironment")} ariaLabel={t("about.copyEnvironmentAria")} />
+                <ExternalLink href={feedbackIssueUrl} className="btn btn-primary btn-sm">
+                  {t("about.feedbackIssue")}
+                </ExternalLink>
+              </div>
+            </div>
+            <div className="about-feedback-preview">
+              <div className="feedback-preview-label">{t("about.environmentPreview")}</div>
+              {feedbackEnvBlock ? (
+                <pre className="feedback-env" tabIndex={0} role="region" aria-label={t("about.environmentPreview")}>
+                  {feedbackEnvBlock}
+                </pre>
+              ) : (
+                <div className="feedback-env-note" {...statusMessageProps("info")}>
+                  <span className="feedback-env-note-text">
+                    {t(feedbackFactsFailed ? "about.feedbackEnvFailed" : "about.feedbackEnvLoading")}
+                  </span>
+                  {/* 读不到就只给一条出路，不给「点了没反应」：预览换成说明，重读按钮只在失败时出现。 */}
+                  {feedbackFactsFailed && (
+                    <button className="btn btn-ghost btn-sm" onClick={() => setFeedbackReloadSeq((n) => n + 1)}>
+                      {t("about.feedbackEnvRetry")}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="about-footer">
+          <p>
+            {t("about.madeWithPrefix")} <ExternalLink href="https://github.com/Adsryen">Adsryen</ExternalLink>{" "}
+            {t("about.madeWithSuffix")}
+          </p>
+          {!embedded && (
+            <button className="btn btn-primary" onClick={onClose}>
+              {t("about.close")}
+            </button>
+          )}
+        </div>
       </div>
     </>
   );

@@ -37,7 +37,7 @@ describe("设置页左栏的当前节指示（轮67 R67-WP3a）", () => {
     expect(ids.length, "扫描口径不能空转").toBeGreaterThanOrEqual(8);
     expect(domIds(), "索引表顺序与章节顺序不一致，高亮会稳定指错一格").toEqual(ids);
 
-    const labels = Array.from(settingsView.matchAll(/labelKey: "(settings\.[A-Za-z]+)"/g), (m) => m[1]);
+    const labels = Array.from(settingsView.matchAll(/labelKey: "((?:settings|ignorePresets)\.[A-Za-z]+)"/g), (m) => m[1]);
     expect(labels.length).toBe(ids.length);
     const zh = loadLocale("zh-CN.json");
     const en = loadLocale("en-US.json");

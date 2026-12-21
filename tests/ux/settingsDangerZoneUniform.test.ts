@@ -68,9 +68,6 @@ const NEW_COPY_KEYS = [
   "settings.noProxyPatternHint",
   "settings.proxyErrorUrl",
   "settings.proxyErrorNoProxyItem",
-  "settings.checkUpdatesInAbout",
-  "settings.checkUpdatesInAboutHint",
-  "settings.updateReminderRestored",
 ];
 
 const settings = readScannedSource(SETTINGS);
@@ -197,22 +194,22 @@ describe("提示落点与复制能力不许倒退（R-B1 / R-B5 / R-B6）", () =
     expect(css, "缺少 .settings-data-file-path 规则，长路径会把复制键顶出这一行").toMatch(/\.settings-data-file-path \{[^}]*\}/);
   });
 
-  it("检查更新只把人送去关于页，不在设置页复制第二份检查逻辑", () => {
-    expect(settings, "设置页 props 没有 onOpenAbout，这一节又成了只读不回的死信息").toMatch(/onOpenAbout: \(\) => void;/);
-    expect(settings, "检查更新的键没接到 onOpenAbout").toMatch(/<button type="button" className="btn btn-ghost btn-sm" onClick=\{onOpenAbout\}/);
+  it("设置页不再重复应用更新，检查与恢复提醒只在关于页消费 api/app", () => {
+    // 应用更新整节（索引 + 面板 + 跳转 prop）已移除：更新能力归关于页，不再留一个只读入口。
+    expect(settings, "设置页又长出了应用更新章节").not.toContain('"settings-update"');
+    expect(settings, "设置页又接回了关于页跳转 prop").not.toContain("onOpenAbout");
+    expect(app, "App 仍给设置页传旧的 onOpenAbout").not.toMatch(/<SettingsView[^>]*onOpenAbout/);
+    expect(app, "设置页入口标记：仍应把设置页渲染为无参组件").toMatch(/<SettingsView \/>/);
     // 检查 / 下载 / 校验 / 安装 / 交接这套能力都从 api/app 出口走，只有关于页消费它。
-    expect(settings, "检查逻辑在关于页只有一份实现，设置页不许再引 api/app 那一套").not.toContain('"../api/app"');
-    expect(settings).not.toMatch(/\bcheckForUpdates\b|\blaunchUpdateInstaller\b/);
-    expect(app, "App 没有把 onOpenAbout 接到关于页").toMatch(/<SettingsView onOpenAbout=\{openAboutAtUpdate\} \/>/);
-    // 轮74 D2：落地那一页得认得出自己是来干什么的。标记只由跳转方给、关于页消费完必须清掉，
-    // 否则下次从导航栏进关于页也会白闪一下。
-    expect(app, "关于页没收到到达标记：从设置页跳过去仍是一片静止的 logo 页").toMatch(
+    expect(settings, "检查逻辑只在关于页有一份实现，设置页不许再引 api/app 那一套").not.toContain('"../api/app"');
+    expect(settings).not.toMatch(/\bcheckForUpdates\b|\blaunchUpdateInstaller\b|\bupdateUpdateSettings\b/);
+    // 轮74 D2：落地那一页得认得出自己是来干什么的。版本提醒仍用同一个到达标记进关于页。
+    expect(app, "关于页没收到到达标记：从版本提醒跳过去仍是一片静止的 logo 页").toMatch(
       /<About embedded arriveAtUpdate=\{aboutArriveAtUpdate\} onArriveConsumed=\{\(\) => setAboutArriveAtUpdate\(false\)\} \/>/
     );
     expect(app, "新版本提醒另开了一条进关于页的路，标记会漏给关于页").toMatch(/onAction: openAboutAtUpdate,/);
-    // 恢复提醒是「点完屏幕上什么都不挪」的动作，必须补一条轻提示。
-    expect(settings, "清空跳过版本后没有任何回执").toMatch(/toast\(t\("settings\.updateReminderRestored"\), "success"\)/);
   });
+
 });
 
 describe("可点整行与两条对比说明（R-B4）", () => {

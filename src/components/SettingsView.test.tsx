@@ -4,7 +4,6 @@
 import { fireEvent, render, screen, waitFor, within } from "../test/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
-import { formatDateTime } from "../lib/formatDateTime";
 import { clearViewState, readViewState, writeViewState } from "../lib/viewState";
 import SettingsView from "./SettingsView";
 import type { ConfigRevisionPolicyView } from "../../wailsjs/go/app/App";
@@ -278,15 +277,12 @@ function installScrollTopProbe(): () => void {
   return () => Object.defineProperty(Element.prototype, "scrollTop", original!);
 }
 
-/** 「去关于页检查更新」的回调替身：设置页不自己检查更新，只负责把人送到那一页。 */
-const onOpenAbout = vi.fn();
-
 function renderSettings(locale: "zh-CN" | "en-US" = "en-US") {
   vi.stubGlobal("localStorage", new MemoryStorage());
   localStorage.setItem("locale", locale);
   return render(
     <I18nProvider>
-      <SettingsView onOpenAbout={onOpenAbout} />
+      <SettingsView />
     </I18nProvider>
   );
 }
@@ -338,7 +334,6 @@ describe("SettingsView", () => {
     historyMocks.clearOperationHistory.mockReset();
     cacheMocks.clearAppCache.mockReset();
     cacheMocks.clearAppCache.mockResolvedValue(0);
-    onOpenAbout.mockReset();
     toastMocks.toast.mockReset();
     clipboardMocks.copyText.mockReset();
     docInfoMocks.getAppDataDocInfo.mockReset();
@@ -623,16 +618,15 @@ describe("SettingsView", () => {
     expect(screen.getByText(/^When on, namespace dropdowns are sorted by name/)).toBeInTheDocument();
   });
 
-  it("应用更新一节把人送去关于页检查，不在这里复制第二份检查逻辑", () => {
+  it("设置页不再重复「应用更新」：索引与面板里都没有这一节，更新只留在关于页", () => {
     renderSettings("en-US");
 
-    expect(screen.getByText("Check, download and install updates")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Check for Updates" }));
-
-    expect(onOpenAbout).toHaveBeenCalledTimes(1);
-    // 检查 / 下载 / 校验 / 交接那套只在关于页有一份实现：设置页不该冒出它的容器
-    expect(document.querySelector(".update-handoff")).toBeNull();
-    expect(document.querySelector(".update-progress")).toBeNull();
+    expect(screen.queryByText("App Updates")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check for Updates" })).toBeNull();
+    expect(document.getElementById("settings-update")).toBeNull();
+    // 相邻章节照旧：MCP 服务与开发者仍在，顺序没有被打乱
+    expect(document.getElementById("settings-diagnostics")).toBeTruthy();
+    expect(document.getElementById("settings-developer")).toBeTruthy();
   });
 
   it("备份节的主数据文件路径带复制键", async () => {
@@ -913,61 +907,6 @@ describe("SettingsView", () => {
     expect(await screen.findByText(/Restart to apply it|需要重启/)).toBeInTheDocument();
   });
 
-  // ── 轮67 R67-WP2：被忽略的更新版本必须看得见、也能撤销 ──
-
-  it("应用更新小节把检查读数与被忽略的版本摆出来", () => {
-    vi.stubGlobal("localStorage", new MemoryStorage());
-    localStorage.setItem("locale", "en-US");
-    localStorage.setItem(
-      "cs.settings",
-      JSON.stringify({ update: { skipVersion: "1.9.8", lastCheckAt: "2026-10-23T01:23:45.678Z", lastSeenVersion: "1.9.7" } })
-    );
-    render(
-      <I18nProvider>
-        <SettingsView onOpenAbout={onOpenAbout} />
-      </I18nProvider>
-    );
-
-    expect(screen.getByRole("button", { name: "App Updates" })).toBeInTheDocument();
-    expect(screen.getByText("1.9.8")).toBeInTheDocument();
-    expect(screen.getByText("1.9.7")).toBeInTheDocument();
-    expect(screen.getByText(formatDateTime("2026-10-23T01:23:45.678Z"))).toBeInTheDocument();
-    // 裸 ISO 原文不许出现在界面上
-    expect(screen.queryByText("2026-10-23T01:23:45.678Z")).not.toBeInTheDocument();
-  });
-
-  it("恢复提醒清空 skipVersion，界面当场上报并停用按钮", () => {
-    vi.stubGlobal("localStorage", new MemoryStorage());
-    localStorage.setItem("locale", "en-US");
-    localStorage.setItem("cs.settings", JSON.stringify({ update: { skipVersion: "1.9.8", lastCheckAt: "", lastSeenVersion: "" } }));
-    render(
-      <I18nProvider>
-        <SettingsView onOpenAbout={onOpenAbout} />
-      </I18nProvider>
-    );
-
-    const restore = screen.getByRole("button", { name: "Restore reminders" });
-    expect(restore).toBeEnabled();
-    fireEvent.click(restore);
-
-    expect(JSON.parse(localStorage.getItem("cs.settings") || "{}").update.skipVersion).toBe("");
-    // 这一行的清空是「点完屏幕上什么都不挪」的动作（只有 1.2s 的已保存徽章），补一条轻提示说明后果
-    expect(toastMocks.toast).toHaveBeenCalledWith("Reminders restored. The next check will mention that version again.", "success");
-    expect(screen.queryByText("1.9.8")).not.toBeInTheDocument();
-    expect(screen.getByText("None")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Restore reminders" })).toBeDisabled();
-  });
-
-  it("没有忽略过版本时恢复提醒是停用态，且不拿 title 当说明", () => {
-    renderSettings("en-US");
-
-    const restore = screen.getByRole("button", { name: "Restore reminders" });
-    expect(restore).toBeDisabled();
-    expect(restore).not.toHaveAttribute("title");
-    expect(screen.getByText("None")).toBeInTheDocument();
-    expect(screen.getByText("Never checked")).toBeInTheDocument();
-  });
-
   // ── 轮67 R67-WP3a：左栏要回答「现在在哪一节」 ──
 
   it("点索引把当前节指示移到点的那一项", () => {
@@ -987,7 +926,7 @@ describe("SettingsView", () => {
 
   it("用户自己滚了就交还位置判定，指示不许赖在点过的那一节", () => {
     renderSettings("en-US");
-    const updates = screen.getByRole("button", { name: "App Updates" });
+    const updates = screen.getByRole("button", { name: "Backup" });
     fireEvent.click(updates);
     expect(updates).toHaveAttribute("aria-current", "true");
 
@@ -1000,7 +939,7 @@ describe("SettingsView", () => {
 
   it("输入框里的方向键不算用户滚动，容器上的才算", () => {
     renderSettings("en-US");
-    const updates = screen.getByRole("button", { name: "App Updates" });
+    const updates = screen.getByRole("button", { name: "Backup" });
     fireEvent.click(updates);
 
     // 索引点完焦点在章节上，容器里的方向键是真滚页面；但代理输入框里的同一个键只动光标
@@ -1021,7 +960,7 @@ describe("SettingsView", () => {
     renderSettings("en-US");
     const rail = screen.getByRole("complementary", { name: "Settings sections" });
     const items = within(rail).getAllByRole("button");
-    expect(items).toHaveLength(9);
+    expect(items).toHaveLength(8);
 
     const panels = document.querySelector(".settings-panels") as HTMLElement;
     const scrollTo = vi.fn();
@@ -1107,7 +1046,7 @@ describe("SettingsView", () => {
   it("每一节都有可聚焦目标与标题关联，索引点了不会把焦点丢在无名容器上", () => {
     renderSettings("en-US");
     const sections = Array.from(document.querySelectorAll<HTMLElement>(".settings-panels section[id^='settings-']"));
-    expect(sections.length).toBe(9);
+    expect(sections.length).toBe(8);
     sections.forEach((section) => {
       expect(section, `${section.id} 不能被设为焦点目标`).toHaveAttribute("tabindex", "-1");
       const labelId = section.getAttribute("aria-labelledby");

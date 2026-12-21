@@ -29,7 +29,6 @@ import {
   type UpdateSettings,
 } from "../store/settings";
 import { useSettings } from "../lib/useSettings";
-import { toast } from "../lib/toast";
 import { PROXY_FIELDS, isSameProxy, readProxyField, type ProxyField, type ProxyIssue } from "../lib/proxySettings";
 import AppDataBackupPanel from "./AppDataBackupPanel";
 import BusyLabel from "./BusyLabel";
@@ -79,7 +78,6 @@ const SECTION_NAV: ReadonlyArray<{ id: string; labelKey: string }> = [
   { id: "settings-backup", labelKey: "settings.backup" },
   { id: "settings-data-locations", labelKey: "settings.dataLocations" },
   { id: "settings-diagnostics", labelKey: "settings.mcpTitle" },
-  { id: "settings-update", labelKey: "settings.update" },
   { id: "settings-developer", labelKey: "settings.developer" },
 ];
 const SECTION_IDS = SECTION_NAV.map((item) => item.id);
@@ -130,16 +128,7 @@ const PROXY_ISSUE_KEYS: Record<ProxyIssue, string> = {
   noProxyItem: "settings.proxyErrorNoProxyItem",
 };
 
-interface SettingsViewProps {
-  /**
-   * 「检查更新」与下载/安装整套动作都在关于页（About）里，设置页不复制第二份检查逻辑：
-   * 这颗键只把用户送到那一页（轮72 R-B6）。原先设置页的「应用更新」一节只读不回，
-   * 用户在这儿看完「上次检查：三天前」只能自己回想关于页在哪儿。
-   */
-  onOpenAbout: () => void;
-}
-
-export default function SettingsView({ onOpenAbout }: SettingsViewProps) {
+export default function SettingsView() {
   const { t } = useTranslation();
   // 关闭键与全局轻提示共用 common.close（轮67 R67-WP7）：两处都是「这条我看完了」，
   // 不该有第二种念法；不新增文案键。
@@ -1170,59 +1159,6 @@ export default function SettingsView({ onOpenAbout }: SettingsViewProps) {
               <div className="settings-panel-description">{t("settings.mcpHint")}</div>
             </div>
             <McpDiagnosticsPanel />
-          </section>
-
-          <section id="settings-update" className="settings-panel" tabIndex={-1} aria-labelledby="settings-update-title">
-            {savedFlagFor("settings-update")}
-            <div className="settings-panel-head">
-              <h4 id="settings-update-title">{t("settings.update")}</h4>
-              <div className="settings-panel-description">{t("settings.updateDescription")}</div>
-            </div>
-            <div className="settings-setting-row">
-              <div>
-                <strong>{t("settings.lastUpdateCheck")}</strong>
-              </div>
-              <code>{settings.update.lastCheckAt ? formatDateTime(settings.update.lastCheckAt) : t("settings.updateNeverChecked")}</code>
-            </div>
-            <div className="settings-setting-row">
-              <div>
-                <strong>{t("settings.lastSeenUpdateVersion")}</strong>
-              </div>
-              <code>{settings.update.lastSeenVersion || t("settings.noSeenUpdateVersion")}</code>
-            </div>
-            <div className="settings-setting-row">
-              <div>
-                <strong>{t("settings.skippedUpdateVersion")}</strong>
-                <div className="settings-panel-description">{t("settings.updateSkipHint")}</div>
-              </div>
-              <div className="settings-update-skip">
-                <code>{settings.update.skipVersion || t("settings.noSkippedUpdateVersion")}</code>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={!settings.update.skipVersion}
-                  onClick={() => {
-                    update({ update: { skipVersion: "" } }, "settings-update");
-                    // 清空是「点了一下、但屏幕上什么都没挪」的动作（右上角那条徽章 1.2s 就没了），
-                    // 补一条轻提示说明接下来会发生什么：下次检查会重新提示这个版本。
-                    toast(t("settings.updateReminderRestored"), "success");
-                  }}
-                >
-                  {t("settings.restoreUpdateReminder")}
-                </button>
-              </div>
-            </div>
-            {/* 检查更新的整套动作（检查 / 下载 / 校验 / 安装 / 交接）只在关于页有一份实现，
-                这里不复制第二个按钮逻辑，只负责把人送过去（轮72 R-B6）。 */}
-            <div className="settings-setting-row">
-              <div>
-                <strong>{t("settings.checkUpdatesInAbout")}</strong>
-                <div className="settings-panel-description">{t("settings.checkUpdatesInAboutHint")}</div>
-              </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenAbout}>
-                {t("about.checkUpdate")}
-              </button>
-            </div>
           </section>
 
           <section id="settings-developer" className="settings-panel" tabIndex={-1} aria-labelledby="settings-developer-title">
