@@ -51,7 +51,7 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
   ([31fde2d](https://github.com/Adsryen/ConfScope/commit/31fde2d) · `src/components/LogViewer.tsx` · `src/lib/auditSession.ts`)
 - **忽略规则删除缺少二次确认**：预设规则、矩阵规则与名称归一化规则删除均改为应用内危险确认框，明确影响范围并默认聚焦取消
   ([c1a49c5](https://github.com/Adsryen/ConfScope/commit/c1a49c5) · `src/components/AuditView.tsx` · `src/components/IgnoreKeyRules.tsx`)
-- **界面主题与可访问性细节**：设计稿与实现统一复用现有主题变量，修复表格列错位、文字居中、滚动复位、行键盘可达与单测/UX 守卫
+- **界面主题与可访问性细节**：设计稿与实现统一复用现有主题变量，修复表格列错位、文字居中、滚动复位，并让日志表格行可用键盘操作
   ([354fda9](https://github.com/Adsryen/ConfScope/commit/354fda9) · `UI/UI.pen` · `docs/design/audit-log-table-redesign.md`)
 
 ## [1.13.4] - 2026-12-16
