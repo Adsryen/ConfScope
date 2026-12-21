@@ -2,6 +2,7 @@
 
 import { DeleteLargeSecret } from "../../wailsjs/go/app/App";
 import type { ConnectionSecretField, LargeSecretPointer, SSHSecretField, StoredSecretPointer } from "../lib/credentialSecrets";
+import { auditOperation } from "../lib/operationAudit";
 
 export interface SSHConfig {
   /** SSH 服务器地址 */
@@ -60,6 +61,8 @@ export interface Connection {
   envRole?: ConnectionEnvRole;
   /** 写入确认策略。留空 = 未声明（同 protected-only）。 */
   writeConfirmPolicy?: ConnectionWriteConfirmPolicy;
+  /** 默认忽略键预设 id；空/未设置 = 跟随全局默认。连接只存 id 引用，不复制规则。 */
+  defaultIgnorePresetId?: string;
   sourceName?: string;
   sourceType?: ConfigSourceType;
   localPath?: string;
@@ -167,12 +170,26 @@ export function upsertConnection(conn: Omit<Connection, "id"> & { id?: string })
       const updated = normalizeConnection({ ...list[idx], ...conn, id: conn.id });
       list[idx] = updated;
       saveAll(list);
+      auditOperation("connection_update", `更新连接「${updated.name}」`, {
+        connectionId: updated.id,
+        project: connectionProjectName(updated),
+        environment: connectionEnvironmentName(updated),
+        provider: updated.provider ?? "",
+        changedFields: Object.keys(conn).filter((key) => key !== "id"),
+      });
       return updated;
     }
   }
   const created = normalizeConnection({ ...conn, id: genId() });
   list.push(created);
   saveAll(list);
+  auditOperation("connection_create", `创建连接「${created.name}」`, {
+    connectionId: created.id,
+    project: connectionProjectName(created),
+    environment: connectionEnvironmentName(created),
+    provider: created.provider ?? "",
+    sourceType: created.sourceType ?? "",
+  });
   return created;
 }
 
@@ -180,15 +197,44 @@ export function updateConnection(id: string, patch: Partial<Omit<Connection, "id
   const list = loadConnections();
   const idx = list.findIndex((c) => c.id === id);
   if (idx < 0) return list;
+  const before = list[idx];
   list[idx] = normalizeConnection({ ...list[idx], ...patch, id });
   saveAll(list);
+  const changedFields = Object.keys(patch).filter((key) => JSON.stringify((before as unknown as Record<string, unknown>)[key]) !== JSON.stringify((list[idx] as unknown as Record<string, unknown>)[key]));
+  if (changedFields.length > 0) {
+    auditOperation("connection_update", `更新连接「${list[idx].name}」`, { connectionId: id, changedFields });
+  }
   return list;
+}
+
+/** 删除预设后清理所有引用它的连接默认值；返回被清理的连接 id。 */
+export function clearIgnorePresetReferences(presetId: string): string[] {
+  if (!presetId) return [];
+  const list = loadConnections();
+  const affected: string[] = [];
+  for (const conn of list) {
+    if (conn.defaultIgnorePresetId === presetId) {
+      delete conn.defaultIgnorePresetId;
+      affected.push(conn.id);
+    }
+  }
+  if (affected.length > 0) {
+    saveAll(list);
+    auditOperation("connection_preset_reference_clear", "清理连接上的预设默认引用", { presetId, affectedConnections: affected.length });
+  }
+  return affected;
 }
 
 export function deleteConnection(id: string) {
   const list = loadConnections();
   const target = list.find((c) => c.id === id);
   saveAll(list.filter((c) => c.id !== id));
+  auditOperation("connection_delete", `删除连接「${target?.name ?? id}」`, {
+    connectionId: id,
+    project: target ? connectionProjectName(target) : "",
+    environment: target ? connectionEnvironmentName(target) : "",
+    provider: target?.provider ?? "",
+  });
   purgeSSHSecretPointers(target?.sshSecretRefs);
 }
 
@@ -213,6 +259,7 @@ export function renameProject(oldName: string, newName: string): Connection[] {
 
   const next = list.map((conn) => (connectionProjectName(conn) === from ? normalizeConnection({ ...conn, projectName: to }) : conn));
   saveAll(next);
+  auditOperation("project_rename", `重命名项目「${from}」→「${to}」`, { oldName: from, newName: to, affectedConnections: next.filter((conn) => connectionProjectName(conn) === to).length });
   return next;
 }
 
@@ -229,6 +276,7 @@ export function renameEnvironment(projectName: string, oldName: string, newName:
       : conn
   );
   saveAll(next);
+  auditOperation("environment_rename", `重命名环境「${from}」→「${to}」`, { project, oldName: from, newName: to, affectedConnections: next.filter((conn) => connectionProjectName(conn) === project && connectionEnvironmentName(conn) === to).length });
   return next;
 }
 
@@ -277,6 +325,9 @@ function normalizeStoredConnection(value: unknown): Connection | null {
     "sourceType",
     "localPath",
     "forceLocalSnapshot",
+    "envRole",
+    "writeConfirmPolicy",
+    "defaultIgnorePresetId",
     "localValidation",
     "readonly",
     "isDefaultSource",
@@ -415,6 +466,7 @@ function normalizeConnection(raw: Partial<Connection> & { id?: string }): Connec
     environmentName: raw.environmentName?.trim() || DEFAULT_ENVIRONMENT_NAME,
     envRole: normalizeConnectionEnvRole(raw.envRole),
     writeConfirmPolicy: normalizeConnectionWriteConfirmPolicy(raw.writeConfirmPolicy),
+    defaultIgnorePresetId: raw.defaultIgnorePresetId?.trim() || undefined,
     sourceName: raw.sourceName?.trim() || raw.name || "",
     sourceType: raw.sourceType ?? "nacos",
     localPath: raw.localPath?.trim() || "",

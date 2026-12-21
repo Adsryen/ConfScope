@@ -1,3 +1,5 @@
+import { auditOperation } from "../lib/operationAudit";
+
 export interface ProxySettings {
   httpProxy: string;
   httpsProxy: string;
@@ -16,6 +18,44 @@ export interface CompareSettings {
   sortConnections: boolean;
   sortNamespaces: boolean;
 }
+
+/** 配置对比 / 配置矩阵共用的忽略键规则（键名模式 + 可选 dataId 范围 + 可选原因说明）。 */
+export interface IgnoreKeyRule {
+  id: string;
+  /** 必填；键名模式，* = 任意字符（复用 audit.wildcardMatch）。 */
+  pattern: string;
+  /** 可选；只在该 dataId 生效，空串表示全部配置。 */
+  onlyDataId: string;
+  /** 可选；展示在规则卡片里的原因说明。 */
+  reason: string;
+  /** 关闭后规则保留但不参与匹配，也不再计入「生效」条数。 */
+  enabled: boolean;
+}
+
+export interface IgnoreKeyPreset {
+  id: string;
+  /** 预设显示名；同一份设置内忽略大小写唯一。 */
+  name: string;
+  /** 可选方案说明。 */
+  description?: string;
+  rules: IgnoreKeyRule[];
+  /** 内置「默认方案」不可删除；规则仍可编辑。 */
+  builtIn?: boolean;
+}
+
+export interface IgnoreKeySettings {
+  presets: IgnoreKeyPreset[];
+  /** 全局默认回退预设 id（必须指向存在的预设）；保底为内置 "preset-default"。 */
+  defaultPresetId: string;
+  /** "" = 跟随连接默认（自动）；非空 = 用户手动选择的全局当前预设 id。 */
+  activePresetId: string;
+  /** 对比 / 矩阵是否显示被忽略的行（灰显为无差异）；关闭后仅隐藏显示，规则与统计口径不变。 */
+  showIgnored: boolean;
+}
+
+export const DEFAULT_IGNORE_PRESET_ID = "preset-default";
+export const DEFAULT_IGNORE_PRESET_NAME = "默认方案";
+export const MAX_IGNORE_PRESET_NAME_LENGTH = 40;
 
 export interface StartupSettings {
   lastOpenedVersion: string;
@@ -52,6 +92,7 @@ export interface AppSettings {
   compare: CompareSettings;
   startup: StartupSettings;
   duplicateCheck: DuplicateCheckSettings;
+  ignoreKeyRules: IgnoreKeySettings;
   mcpDiagnostics: McpDiagnosticsSettings;
 }
 
@@ -98,6 +139,12 @@ const defaults: AppSettings = {
   startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
   // r110 重复检查：两判据默认开（PRD R1），忽略清单默认空。
   duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
+  ignoreKeyRules: {
+    presets: [{ id: DEFAULT_IGNORE_PRESET_ID, name: DEFAULT_IGNORE_PRESET_NAME, rules: [], builtIn: true }],
+    defaultPresetId: DEFAULT_IGNORE_PRESET_ID,
+    activePresetId: "",
+    showIgnored: true,
+  },
 };
 
 export function loadSettings(): AppSettings {
@@ -112,8 +159,98 @@ export function loadSettings(): AppSettings {
 }
 
 export function saveSettings(settings: AppSettings) {
-  localStorage.setItem(KEY, JSON.stringify(normalizeSettings(settings)));
+  const previous = loadSettings();
+  const next = normalizeSettings(settings);
+  localStorage.setItem(KEY, JSON.stringify(next));
   notifySettingsChanged();
+  auditSettingsDiff(previous, next);
+}
+
+/** 所有设置变更汇聚到 saveSettings：比较前后快照生成语义操作审计（不记录令牌与代理凭据）。 */
+function auditSettingsDiff(prev: AppSettings, next: AppSettings) {
+  const changedKeys = (a: object, b: object) => {
+    const before = a as Record<string, unknown>;
+    const after = b as Record<string, unknown>;
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+  };
+  const proxyKeys = changedKeys(prev.proxy, next.proxy);
+  if (proxyKeys.length) auditOperation("settings_proxy_update", "更新网络代理设置", { changedFields: proxyKeys });
+  const compareKeys = changedKeys(prev.compare, next.compare);
+  if (compareKeys.length) auditOperation("settings_compare_update", "更新对比设置", { changedFields: compareKeys });
+  const updateKeys = changedKeys(prev.update, next.update);
+  if (updateKeys.length) auditOperation("settings_update_update", "更新升级设置", { changedFields: updateKeys });
+  const startupKeys = changedKeys(prev.startup, next.startup);
+  if (startupKeys.length) auditOperation("settings_startup_update", "更新启动设置", { changedFields: startupKeys });
+  const dupKeys = changedKeys(prev.duplicateCheck, next.duplicateCheck);
+  if (dupKeys.length) auditOperation("settings_duplicate_check_update", "更新重复检查设置", { changedFields: dupKeys });
+  const m = prev.mcpDiagnostics;
+  const n = next.mcpDiagnostics;
+  const mcpFields: Array<keyof McpDiagnosticsSettings> = ["enabled", "bind", "port", "permission", "restrictConnections"];
+  if (mcpFields.some((field) => m[field] !== n[field]) || JSON.stringify(m.allowedConnectionIds) !== JSON.stringify(n.allowedConnectionIds)) {
+    auditOperation("settings_mcp_update", "更新 MCP 服务设置", {
+      enabled: n.enabled,
+      bind: n.bind,
+      port: n.port,
+      permission: n.permission,
+      restrictConnections: n.restrictConnections,
+      allowedCount: n.allowedConnectionIds.length,
+    });
+  }
+
+  const beforeIgnore = prev.ignoreKeyRules;
+  const afterIgnore = next.ignoreKeyRules;
+  const beforePresets = new Map(beforeIgnore.presets.map((preset) => [preset.id, preset]));
+  const afterPresets = new Map(afterIgnore.presets.map((preset) => [preset.id, preset]));
+  for (const preset of afterIgnore.presets) {
+    const old = beforePresets.get(preset.id);
+    if (!old) {
+      auditOperation("preset_create", `新建忽略预设「${preset.name}」`, { presetId: preset.id, ruleCount: preset.rules.length });
+      continue;
+    }
+    if (old.name !== preset.name) {
+      auditOperation("preset_rename", `重命名忽略预设「${old.name}」→「${preset.name}」`, { presetId: preset.id, oldName: old.name, newName: preset.name });
+    }
+    if ((old.description ?? "") !== (preset.description ?? "")) {
+      auditOperation("preset_description_update", `修改忽略预设说明「${preset.name}」`, { presetId: preset.id });
+    }
+    const oldRules = new Map(old.rules.map((rule) => [rule.id, rule]));
+    const newRules = new Map(preset.rules.map((rule) => [rule.id, rule]));
+    for (const rule of preset.rules) {
+      const prior = oldRules.get(rule.id);
+      const detail = { presetId: preset.id, presetName: preset.name, ruleId: rule.id, pattern: rule.pattern, onlyDataId: rule.onlyDataId };
+      if (!prior) {
+        auditOperation("rule_add", `添加忽略规则 ${rule.pattern} →「${preset.name}」`, { ...detail, enabled: rule.enabled });
+        continue;
+      }
+      if (prior.enabled !== rule.enabled) {
+        auditOperation("rule_toggle", `${rule.enabled ? "启用" : "停用"}忽略规则 ${rule.pattern} →「${preset.name}」`, { ...detail, enabled: rule.enabled });
+      }
+      if (prior.reason !== rule.reason) {
+        auditOperation("rule_reason_update", `修改忽略规则原因 ${rule.pattern} →「${preset.name}」`, detail);
+      }
+      if (prior.pattern !== rule.pattern || prior.onlyDataId !== rule.onlyDataId) {
+        auditOperation("rule_update", `修改忽略规则 ${prior.pattern} → ${rule.pattern}（「${preset.name}」）`, detail);
+      }
+    }
+    for (const rule of old.rules) {
+      if (!newRules.has(rule.id)) {
+        auditOperation("rule_delete", `删除忽略规则 ${rule.pattern} ←「${preset.name}」`, { presetId: preset.id, presetName: preset.name, ruleId: rule.id, pattern: rule.pattern, onlyDataId: rule.onlyDataId });
+      }
+    }
+  }
+  for (const preset of beforeIgnore.presets) {
+    if (!afterPresets.has(preset.id)) {
+      auditOperation("preset_delete", `删除忽略预设「${preset.name}」`, { presetId: preset.id, ruleCount: preset.rules.length });
+    }
+  }
+  if (beforeIgnore.defaultPresetId !== afterIgnore.defaultPresetId) {
+    const target = afterPresets.get(afterIgnore.defaultPresetId);
+    auditOperation("preset_set_default", `设为全局默认忽略预设「${target?.name ?? afterIgnore.defaultPresetId}」`, { presetId: afterIgnore.defaultPresetId });
+  }
+  if (beforeIgnore.activePresetId !== afterIgnore.activePresetId) {
+    const target = afterPresets.get(afterIgnore.activePresetId);
+    auditOperation("preset_select", target ? `手动选择忽略预设「${target.name}」` : "忽略预设切回跟随连接默认", { presetId: afterIgnore.activePresetId, mode: target ? "manual" : "auto" });
+  }
 }
 
 export function updateProxySettings(proxy: Partial<ProxySettings>) {
@@ -183,6 +320,251 @@ export function updateDuplicateCheckSettings(patch: Partial<DuplicateCheckSettin
   });
 }
 
+/** 忽略键规则设置（对比 / 矩阵共用）的通用 patch；业务操作建议优先用下面的预设专用 helper。 */
+export function updateIgnoreKeySettings(patch: Partial<IgnoreKeySettings>) {
+  const current = loadSettings();
+  saveSettings({
+    ...current,
+    ignoreKeyRules: {
+      ...current.ignoreKeyRules,
+      ...patch,
+    },
+  });
+}
+
+function newIgnorePresetId(): string {
+  return `preset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function newPresetRuleId(): string {
+  return `ignore_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function uniquePresetName(baseName: string, presets: IgnoreKeyPreset[], excludeId?: string): string {
+  const trimmedBase = baseName.trim().slice(0, MAX_IGNORE_PRESET_NAME_LENGTH) || "新预设";
+  const taken = new Set(presets.filter((p) => p.id !== excludeId).map((p) => p.name.trim().toLowerCase()));
+  if (!taken.has(trimmedBase.toLowerCase())) return trimmedBase;
+  let n = 2;
+  while (taken.has(`${trimmedBase} ${n}`.toLowerCase())) n += 1;
+  return `${trimmedBase} ${n}`.slice(0, MAX_IGNORE_PRESET_NAME_LENGTH);
+}
+
+/** 新建预设：名称重复时自动追加 " 2" / " 3"；返回创建出来的预设（已持久化）。 */
+export function createIgnoreKeyPreset(input: { name: string; description?: string; rules?: IgnoreKeyRule[] }): IgnoreKeyPreset {
+  const current = loadSettings();
+  const presets = current.ignoreKeyRules.presets;
+  const preset: IgnoreKeyPreset = {
+    id: newIgnorePresetId(),
+    name: uniquePresetName(input.name, presets),
+    ...(input.description?.trim() ? { description: input.description.trim() } : {}),
+    rules: normalizeIgnoreRules(input.rules ?? [], "preset-rule"),
+  };
+  saveSettings({ ...current, ignoreKeyRules: { ...current.ignoreKeyRules, presets: [...presets, preset] } });
+  return preset;
+}
+
+export function renameIgnoreKeyPreset(id: string, name: string): boolean {
+  const current = loadSettings();
+  const trimmed = name.trim().slice(0, MAX_IGNORE_PRESET_NAME_LENGTH);
+  if (!trimmed) return false;
+  const target = current.ignoreKeyRules.presets.find((p) => p.id === id);
+  if (!target) return false;
+  if (current.ignoreKeyRules.presets.some((p) => p.id !== id && p.name.trim().toLowerCase() === trimmed.toLowerCase())) return false;
+  saveSettings({
+    ...current,
+    ignoreKeyRules: { ...current.ignoreKeyRules, presets: current.ignoreKeyRules.presets.map((p) => (p.id === id ? { ...p, name: trimmed } : p)) },
+  });
+  return true;
+}
+
+export function setIgnoreKeyPresetDescription(id: string, description: string): void {
+  const current = loadSettings();
+  saveSettings({
+    ...current,
+    ignoreKeyRules: {
+      ...current.ignoreKeyRules,
+      presets: current.ignoreKeyRules.presets.map((p) => (p.id === id ? { ...p, description: description.trim() || undefined } : p)),
+    },
+  });
+}
+
+/** 覆盖某预设的整份规则（规则清洗/去重后保存）。 */
+export function setIgnoreKeyPresetRules(id: string, rules: IgnoreKeyRule[]): void {
+  const current = loadSettings();
+  if (!current.ignoreKeyRules.presets.some((p) => p.id === id)) return;
+  const clean = normalizeIgnoreRules(rules, "preset-rule");
+  saveSettings({
+    ...current,
+    ignoreKeyRules: { ...current.ignoreKeyRules, presets: current.ignoreKeyRules.presets.map((p) => (p.id === id ? { ...p, rules: clean } : p)) },
+  });
+}
+
+/** 复制预设（规则也换成新 id，副本不继承 builtIn / 默认引用）。 */
+export function duplicateIgnoreKeyPreset(id: string): IgnoreKeyPreset | null {
+  const current = loadSettings();
+  const source = current.ignoreKeyRules.presets.find((p) => p.id === id);
+  if (!source) return null;
+  const copy: IgnoreKeyPreset = {
+    id: newIgnorePresetId(),
+    name: uniquePresetName(`${source.name} 副本`, current.ignoreKeyRules.presets),
+    ...(source.description ? { description: source.description } : {}),
+    rules: source.rules.map((rule) => ({ ...rule, id: newPresetRuleId() })),
+  };
+  saveSettings({ ...current, ignoreKeyRules: { ...current.ignoreKeyRules, presets: [...current.ignoreKeyRules.presets, copy] } });
+  return copy;
+}
+
+/** 删除预设：内置默认方案拒绝删除；被删项若为全局默认则回退内置默认；active 指向它则回到自动模式。 */
+export function deleteIgnoreKeyPreset(id: string): { deleted: boolean; reason?: "missing" | "builtin" } {
+  const current = loadSettings();
+  const target = current.ignoreKeyRules.presets.find((p) => p.id === id);
+  if (!target) return { deleted: false, reason: "missing" };
+  if (target.builtIn || id === DEFAULT_IGNORE_PRESET_ID) return { deleted: false, reason: "builtin" };
+  const presets = current.ignoreKeyRules.presets.filter((p) => p.id !== id);
+  const fallback = presets.find((p) => p.id === DEFAULT_IGNORE_PRESET_ID) ?? presets.find((p) => p.builtIn) ?? presets[0];
+  const defaultPresetId = current.ignoreKeyRules.defaultPresetId === id ? (fallback?.id ?? DEFAULT_IGNORE_PRESET_ID) : current.ignoreKeyRules.defaultPresetId;
+  const activePresetId = current.ignoreKeyRules.activePresetId === id ? "" : current.ignoreKeyRules.activePresetId;
+  saveSettings({ ...current, ignoreKeyRules: { ...current.ignoreKeyRules, presets, defaultPresetId, activePresetId } });
+  return { deleted: true };
+}
+
+export function setGlobalDefaultIgnorePreset(id: string): boolean {
+  const current = loadSettings();
+  if (!current.ignoreKeyRules.presets.some((p) => p.id === id)) return false;
+  saveSettings({ ...current, ignoreKeyRules: { ...current.ignoreKeyRules, defaultPresetId: id } });
+  return true;
+}
+
+/** activePresetId 传 "" 表示跟随连接默认；传非空必须指向存在预设。 */
+export function setActiveIgnorePreset(id: string): boolean {
+  const current = loadSettings();
+  if (id && !current.ignoreKeyRules.presets.some((p) => p.id === id)) return false;
+  if (current.ignoreKeyRules.activePresetId === id) return true;
+  saveSettings({ ...current, ignoreKeyRules: { ...current.ignoreKeyRules, activePresetId: id } });
+  return true;
+}
+
+/**
+ * 往指定预设添加规则：同 (pattern, onlyDataId) 已存在时——已启用返回 duplicate；原来停用则重新启用并返回 enabled。
+ * 成功新增返回 added 和规则本体。
+ */
+export function addRuleToIgnorePreset(
+  presetId: string,
+  input: { pattern: string; onlyDataId?: string; reason?: string; enabled?: boolean }
+): { status: "added" | "enabled" | "duplicate" | "missing-preset"; rule?: IgnoreKeyRule } {
+  const current = loadSettings();
+  const preset = current.ignoreKeyRules.presets.find((p) => p.id === presetId);
+  if (!preset) return { status: "missing-preset" };
+  const pattern = input.pattern.trim();
+  const onlyDataId = (input.onlyDataId ?? "").trim();
+  if (!pattern) return { status: "duplicate" };
+  const existing = preset.rules.find((r) => r.pattern.trim() === pattern && r.onlyDataId.trim() === onlyDataId);
+  if (existing) {
+    if (existing.enabled) return { status: "duplicate", rule: existing };
+    const enabledRule = { ...existing, enabled: true, ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}) };
+    const rules = preset.rules.map((r) => (r.id === existing.id ? enabledRule : r));
+    saveSettings({ ...current, ignoreKeyRules: { ...current.ignoreKeyRules, presets: current.ignoreKeyRules.presets.map((p) => (p.id === presetId ? { ...p, rules } : p)) } });
+    return { status: "enabled", rule: enabledRule };
+  }
+  const rule: IgnoreKeyRule = {
+    id: newPresetRuleId(),
+    pattern,
+    onlyDataId,
+    reason: (input.reason ?? "").trim(),
+    enabled: input.enabled !== false,
+  };
+  saveSettings({
+    ...current,
+    ignoreKeyRules: {
+      ...current.ignoreKeyRules,
+      presets: current.ignoreKeyRules.presets.map((p) => (p.id === presetId ? { ...p, rules: [...p.rules, rule] } : p)),
+    },
+  });
+  return { status: "added", rule };
+}
+
+function normalizeIgnoreRules(rawRules: unknown, idPrefix: string): IgnoreKeyRule[] {
+  if (!Array.isArray(rawRules)) return [];
+  const seen = new Set<string>();
+  const out: IgnoreKeyRule[] = [];
+  rawRules.forEach((raw, index) => {
+    if (!raw || typeof raw !== "object") return;
+    const rule = raw as Partial<IgnoreKeyRule>;
+    const pattern = typeof rule.pattern === "string" ? rule.pattern.trim() : "";
+    if (!pattern) return;
+    const onlyDataId = typeof rule.onlyDataId === "string" ? rule.onlyDataId.trim() : "";
+    const dedupeKey = `${pattern}\u0000${onlyDataId}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    out.push({
+      id: typeof rule.id === "string" && rule.id.trim() ? rule.id : `${idPrefix}-${index + 1}`,
+      pattern,
+      onlyDataId,
+      reason: typeof rule.reason === "string" ? rule.reason.trim() : "",
+      enabled: typeof rule.enabled === "boolean" ? rule.enabled : true,
+    });
+  });
+  return out;
+}
+
+function normalizeIgnorePreset(raw: unknown, index: number, seenIds: Set<string>, seenNames: Set<string>): IgnoreKeyPreset | null {
+  if (!raw || typeof raw !== "object") return null;
+  const input = raw as Partial<IgnoreKeyPreset>;
+  let id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : `preset-${index + 1}`;
+  while (seenIds.has(id)) id = `${id}-${index + 1}`;
+  seenIds.add(id);
+  let baseName = (typeof input.name === "string" ? input.name.trim() : "").slice(0, MAX_IGNORE_PRESET_NAME_LENGTH) || `预设 ${index + 1}`;
+  let name = baseName;
+  let n = 2;
+  while (seenNames.has(name.toLowerCase())) name = `${baseName} ${n++}`.slice(0, MAX_IGNORE_PRESET_NAME_LENGTH);
+  seenNames.add(name.toLowerCase());
+  const description = typeof input.description === "string" ? input.description.trim() : "";
+  return {
+    id,
+    name,
+    ...(description ? { description } : {}),
+    rules: normalizeIgnoreRules(input.rules, "ignore-key"),
+    ...(input.builtIn === true || id === DEFAULT_IGNORE_PRESET_ID ? { builtIn: true } : {}),
+  };
+}
+
+function normalizeIgnoreKeySettings(input: unknown): IgnoreKeySettings {
+  const raw = (input && typeof input === "object" ? input : {}) as Partial<IgnoreKeySettings> & { rules?: unknown };
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  let presets: IgnoreKeyPreset[] = [];
+  if (Array.isArray(raw.presets)) {
+    raw.presets.forEach((item, index) => {
+      const preset = normalizeIgnorePreset(item, index, seenIds, seenNames);
+      if (preset) presets.push(preset);
+    });
+  }
+  if (presets.length === 0) {
+    // 旧版单份 ignoreKeyRules.rules → 无损迁入「我的规则」；旧版为空则建立内置默认方案。
+    const legacyRules = normalizeIgnoreRules(raw.rules, "ignore-key");
+    if (legacyRules.length > 0) {
+      presets = [{ id: "preset-migrated", name: "我的规则", description: "从旧版忽略键规则迁移", rules: legacyRules }];
+    } else {
+      presets = [{ id: DEFAULT_IGNORE_PRESET_ID, name: DEFAULT_IGNORE_PRESET_NAME, rules: [], builtIn: true }];
+    }
+  }
+  const ids = new Set(presets.map((p) => p.id));
+  const rawDefault = typeof raw.defaultPresetId === "string" ? raw.defaultPresetId : "";
+  const defaultPresetId = ids.has(rawDefault)
+    ? rawDefault
+    : ids.has(DEFAULT_IGNORE_PRESET_ID)
+      ? DEFAULT_IGNORE_PRESET_ID
+      : presets.find((p) => p.builtIn)?.id ?? presets[0].id;
+  const rawActive = typeof raw.activePresetId === "string" ? raw.activePresetId : "";
+  const activePresetId = rawActive && ids.has(rawActive) ? rawActive : "";
+  return {
+    presets,
+    defaultPresetId,
+    activePresetId,
+    showIgnored: boolValue(raw.showIgnored, defaults.ignoreKeyRules.showIgnored),
+  };
+}
+
 function normalizeSettings(value: unknown): AppSettings {
   const input = value as Partial<AppSettings>;
   return {
@@ -217,6 +599,7 @@ function normalizeSettings(value: unknown): AppSettings {
       lastShownWelcomeVersion: stringValue(input?.startup?.lastShownWelcomeVersion),
       lastShownChangelogVersion: stringValue(input?.startup?.lastShownChangelogVersion),
     },
+    ignoreKeyRules: normalizeIgnoreKeySettings(input?.ignoreKeyRules),
     // 旧文档没有这一节：全部落到默认值（两判据开、忽略清单空），不动 schemaVersion。
     duplicateCheck: {
       keyDupEnabled: boolValue(input?.duplicateCheck?.keyDupEnabled, defaults.duplicateCheck.keyDupEnabled),

@@ -33,6 +33,14 @@ export interface AuditCell {
   namespace?: string;
 }
 
+/** 配置对比 / 矩阵共用的简化键规则（settings.ignoreKeyRules.rules 的结构子集）。 */
+export interface KeyIgnoreRule {
+  pattern: string;
+  onlyDataId?: string;
+  reason?: string;
+  enabled?: boolean;
+}
+
 export interface AuditRow {
   id: string;
   providerType: string;
@@ -44,10 +52,14 @@ export interface AuditRow {
   values: Record<string, AuditCell>;
   originalDataIds: Record<string, string>;
   ignoreReason?: string;
+  /** 命中的键模式（如 *.password）；矩阵的已忽略副文案用它。 */
+  ignorePattern?: string;
 }
 
 export interface BuildAuditMatrixOptions {
   ignoreRules?: IgnoreRule[];
+  /** 共享忽略键规则：键名模式 + 可选精确 dataId 范围 + 可选原因。 */
+  ignoreKeyRules?: KeyIgnoreRule[];
   normalizeName?: (name: string) => string;
 }
 
@@ -86,7 +98,17 @@ function matchingIgnoreRule(row: RowBucket, rules: IgnoreRule[]): IgnoreRule | u
   );
 }
 
-function statusOf(row: RowBucket, envIds: string[], ignoreRule?: IgnoreRule): AuditStatus {
+function matchingKeyIgnoreRule(row: RowBucket, rules: KeyIgnoreRule[]): KeyIgnoreRule | undefined {
+  return rules.find(
+    (rule) =>
+      rule.enabled !== false &&
+      !!rule.pattern.trim() &&
+      (!rule.onlyDataId || rule.onlyDataId === row.dataId) &&
+      wildcardMatch(rule.pattern, row.key)
+  );
+}
+
+function statusOf(row: RowBucket, envIds: string[], ignoreRule?: IgnoreRule | KeyIgnoreRule): AuditStatus {
   if (ignoreRule) return "ignored";
 
   const cells = envIds.map((envId) => row.values[envId] ?? { exists: false });
@@ -144,6 +166,8 @@ export function buildAuditMatrix(sources: AuditSource[], options: BuildAuditMatr
       for (const envId of envIds) values[envId] = bucket.values[envId] ?? { exists: false };
 
       const ignoreRule = matchingIgnoreRule(bucket, options.ignoreRules ?? []);
+      const keyIgnoreRule = !ignoreRule ? matchingKeyIgnoreRule(bucket, options.ignoreKeyRules ?? []) : undefined;
+      const effectiveIgnore = ignoreRule ?? keyIgnoreRule;
       return {
         id: rowId(bucket.group, bucket.dataId, bucket.key),
         providerType: bucket.providerType,
@@ -151,10 +175,15 @@ export function buildAuditMatrix(sources: AuditSource[], options: BuildAuditMatr
         group: bucket.group,
         dataId: bucket.dataId,
         key: bucket.key,
-        status: statusOf({ ...bucket, values }, envIds, ignoreRule),
+        status: statusOf({ ...bucket, values }, envIds, effectiveIgnore),
         values,
         originalDataIds: bucket.originalDataIds,
-        ...(ignoreRule ? { ignoreReason: ignoreRule.reason } : {}),
+        ...(effectiveIgnore
+          ? {
+              ignoreReason: effectiveIgnore.reason ?? "",
+              ignorePattern: ignoreRule ? (ignoreRule.key ?? "*") : keyIgnoreRule!.pattern,
+            }
+          : {}),
       };
     })
     .sort((a, b) => a.id.localeCompare(b.id));

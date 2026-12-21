@@ -44,6 +44,12 @@ describe("settings store", () => {
       compare: { sortConnections: true, sortNamespaces: true },
       startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
+      ignoreKeyRules: {
+        presets: [{ id: "preset-default", name: "默认方案", rules: [], builtIn: true }],
+        defaultPresetId: "preset-default",
+        activePresetId: "",
+        showIgnored: true,
+      },
     });
 
     localStorage.setItem("cs.settings", "{bad json");
@@ -55,6 +61,12 @@ describe("settings store", () => {
       compare: { sortConnections: true, sortNamespaces: true },
       startup: { lastOpenedVersion: "", lastShownWelcomeVersion: "", lastShownChangelogVersion: "" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
+      ignoreKeyRules: {
+        presets: [{ id: "preset-default", name: "默认方案", rules: [], builtIn: true }],
+        defaultPresetId: "preset-default",
+        activePresetId: "",
+        showIgnored: true,
+      },
     });
   });
 
@@ -80,6 +92,12 @@ describe("settings store", () => {
       compare: { sortConnections: false, sortNamespaces: true },
       startup: { lastOpenedVersion: "1.2.0", lastShownWelcomeVersion: "", lastShownChangelogVersion: "1.2.0" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: ["*.tmp"] },
+      ignoreKeyRules: {
+        presets: [{ id: "preset-default", name: "默认方案", rules: [], builtIn: true }],
+        defaultPresetId: "preset-default",
+        activePresetId: "",
+        showIgnored: true,
+      },
     });
 
     updateProxySettings({ httpProxy: "http://proxy.local:8080" });
@@ -91,6 +109,12 @@ describe("settings store", () => {
       compare: { sortConnections: false, sortNamespaces: true },
       startup: { lastOpenedVersion: "1.2.0", lastShownWelcomeVersion: "", lastShownChangelogVersion: "1.2.0" },
       duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: ["*.tmp"] },
+      ignoreKeyRules: {
+        presets: [{ id: "preset-default", name: "默认方案", rules: [], builtIn: true }],
+        defaultPresetId: "preset-default",
+        activePresetId: "",
+        showIgnored: true,
+      },
     });
   });
 

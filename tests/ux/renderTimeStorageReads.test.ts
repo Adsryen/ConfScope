@@ -165,7 +165,7 @@ describe("渲染期不摸磁盘（轮47 R47-05）", () => {
     expect(store).toMatch(/export function subscribeSettings/);
     expect(store).toMatch(/export function notifySettingsChanged/);
     expect(store, "所有写入方都汇聚到 saveSettings，通知点也只该有这一个").toMatch(
-      /export function saveSettings\(settings: AppSettings\) \{\s*\n\s*localStorage\.setItem\([\s\S]{0,120}?\n\s*notifySettingsChanged\(\);/
+      /export function saveSettings\(settings: AppSettings\) \{\s*\n(?:\s*const previous = loadSettings\(\);\s*\n\s*const next = normalizeSettings\(settings\);\s*\n)?\s*localStorage\.setItem\(KEY, JSON\.stringify\((?:normalizeSettings\(settings\)|next)\)\);\s*\n\s*notifySettingsChanged\(\);/
     );
     const hook = read(USE_SETTINGS);
     expect(hook, "读方初值必须惰性").toMatch(/useState<AppSettings>\(\(\) => loadSettings\(\)\)/);

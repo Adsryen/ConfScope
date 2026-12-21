@@ -104,12 +104,15 @@ describe("符号按钮必须有可读名", () => {
     expect(symbolButtonsWithoutAccessibleName()).toEqual([]);
   });
 
-  it("审计页规则行的删除按钮带可读名（同时保留 × 文本，别把既有断言弄丢）", () => {
+  it("规则行的删除按钮带可读名（同时保留 × 文本，别把既有断言弄丢）", () => {
     const audit = readFileSync(join(SRC, "components/AuditView.tsx"), "utf8");
-    // 两处规则列表（忽略规则 / 名称归一化）都要有，只补一处不算过
-    expect((audit.match(/aria-label=\{t\("audit\.removeRule"\)\}/g) ?? []).length).toBe(2);
-    expect((audit.match(/title=\{t\("audit\.removeRule"\)\}/g) ?? []).length).toBe(2);
-    expect((audit.match(/×/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    const panel = readFileSync(join(SRC, "components/IgnoreKeyRules.tsx"), "utf8");
+    // 名称归一化还在审计设置里；忽略键规则已收敛到共享面板组件（对比 / 矩阵同一份）。
+    expect((audit.match(/aria-label=\{t\("audit\.removeRule"\)\}/g) ?? []).length).toBe(1);
+    expect((audit.match(/title=\{t\("audit\.removeRule"\)\}/g) ?? []).length).toBe(1);
+    expect((panel.match(/aria-label=\{t\("ignoreKeys\.removeAria"/g) ?? []).length).toBe(1);
+    expect((panel.match(/title=\{t\("ignoreKeys\.removeAria"/g) ?? []).length).toBe(1);
+    expect((audit.match(/×/g) ?? []).length + (panel.match(/×/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
 
   it("侧栏折叠按钮不只是「< / >」，还报出展开状态", () => {

@@ -484,6 +484,28 @@ describe("App", () => {
     });
   });
 
+  it("侧栏底部显示版本号与紧凑收起按钮，收起后隐藏版本号并可再展开", async () => {
+    render(
+      <I18nProvider>
+        <App />
+      </I18nProvider>
+    );
+    expect(await screen.findByText("v1.3.0")).toBeInTheDocument();
+    const collapse = screen.getByRole("button", { name: "Collapse sidebar" });
+    expect(collapse).toHaveAttribute("aria-expanded", "true");
+    expect(collapse.querySelector("svg.sidebar-toggle-icon")).toBeTruthy();
+
+    fireEvent.click(collapse);
+    expect(screen.queryByText("v1.3.0")).toBeNull();
+    const expand = screen.getByRole("button", { name: "Expand sidebar" });
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".sidebar")?.classList.contains("collapsed")).toBe(true);
+
+    fireEvent.click(expand);
+    expect(await screen.findByText("v1.3.0")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Collapse sidebar" })).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("opens the about page even when there are no connections", async () => {
     localStorage.clear();
     localStorage.setItem("locale", "en-US");

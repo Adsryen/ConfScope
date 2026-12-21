@@ -42,8 +42,10 @@ const SITES: Record<string, number> = {
   "src/components/DeleteConfirm.tsx": 1,
   "src/components/EditorDialog.tsx": 1,
   "src/components/ErrorDialog.tsx": 1,
+  // 删除被连接引用的预设：二次确认弹窗遮罩；按下/释放/点击都必须落在遮罩自身才取消。
+  "src/components/IgnoreKeyPresetManager.tsx": 1,
 };
-const EXPECTED_TOTAL = 11; // r136 起含长文本编辑弹层外壳 EditorDialog
+const EXPECTED_TOTAL = 12; // r136 起含长文本编辑弹层外壳 EditorDialog；新增忽略键预设删除确认遮罩
 
 /** 从 `<div` 的尖括号起取到开标签结束（带括号深度与引号状态，别被 JSX 表达式里的 `>` 截断）。 */
 function openingTagAt(source: string, start: number): string | null {

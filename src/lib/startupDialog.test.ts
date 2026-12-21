@@ -31,6 +31,12 @@ function settings(startup: Partial<AppSettings["startup"]> = {}): AppSettings {
       ...startup,
     },
     duplicateCheck: { keyDupEnabled: true, exactBodyEnabled: true, ignoredKeyPatterns: [] },
+    ignoreKeyRules: {
+        presets: [{ id: "preset-default", name: "默认方案", rules: [], builtIn: true }],
+        defaultPresetId: "preset-default",
+        activePresetId: "",
+        showIgnored: true,
+      },
   };
 }
 
