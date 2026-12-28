@@ -1,53 +1,72 @@
 /**
- * 设置页左栏跳章节必须把焦点交给目标那一节，且交接方式是「只给焦点、不再滚一次」（轮67 R67-WP3b）。
- *
- * 量出来的原缺陷：7（现 8）个 `<section>` 的 `tabIndex` 与 `aria-labelledby` 全为 null，
- * 点完索引焦点仍留在左栏按钮上，读屏只念出按钮自己的名字——用户不知道自己被带到了哪一节。
- *
- * 为什么这条要落静态守卫而不是只靠组件用例：
- * - 焦点交接本身组件用例能测（`document.activeElement`），但 `preventScroll` 测不出来——
- *   jsdom 没有布局，`focus()` 到底会不会二次滚动无从判定。而少了这个参数，
- *   浏览器会把章节顶到**视口**上缘，与 `container.scrollTo` 算出的容器内偏移互相打架
- *   （章节头被 sticky 页头盖住，看起来像跳过头了）。
- * - 章节多挂 `tabIndex={-1}` 也一样看不见：漏掉的那一节在真机上点索引 = 焦点原地不动。
+ * 设置页已改为「一个 tab 一页」：每个 rail tab 必须通过 aria-controls 指向自己的 tabpanel，
+ * 面板必须可被程序聚焦（tabIndex={-1}）并用内部 H4 标题做 aria-labelledby；
+ * 从其它页面跳进指定章节时只切 activeSection，不再滚动几何、不再使用 scroll-spy。
  */
 import { describe, expect, it } from "vitest";
 import { readScannedSource } from "./scanUtils";
 
 const settingsView = readScannedSource("src/components/SettingsView.tsx");
-const sectionSpy = readScannedSource("src/lib/sectionSpy.ts");
 
-/** 逐个 `<section id="settings-*">` 开标签，带回它的属性文本。 */
-function sectionTags(): Array<{ id: string; tag: string }> {
-  return Array.from(settingsView.matchAll(/<section id="(settings-[a-z-]+)"([^>]*)>/g)).map((match) => ({ id: match[1], tag: match[2] }));
+interface PanelTag {
+  base: string;
+  tag: string;
 }
 
-describe("设置页索引的焦点交接（轮67 R67-WP3b）", () => {
-  it("扫描口径不是空转：确实扫到 8 个章节", () => {
-    expect(sectionTags().length).toBe(8);
+/** 逐个匹配跨行的 `<section ...>` 开标签，只取设置章节 panel（id="settings-*-panel"）。 */
+function panelTags(src = settingsView): PanelTag[] {
+  const found: PanelTag[] = [];
+  for (const match of src.matchAll(/<section\s+([\s\S]*?)>/g)) {
+    const tag = match[1] ?? "";
+    const id = /id="(settings-[a-z-]+)-panel"/.exec(tag);
+    if (!id) continue;
+    found.push({ base: id[1]!, tag });
+  }
+  return found;
+}
+
+function panelViolations(panels: PanelTag[], src = settingsView): string[] {
+  const violations: string[] = [];
+  for (const { base, tag } of panels) {
+    if (!tag.includes('role="tabpanel"')) violations.push(`${base} 缺少 role="tabpanel"`);
+    if (!tag.includes("tabIndex={-1}")) violations.push(`${base} 不能被设为焦点目标（缺 tabIndex={-1}）`);
+    if (!tag.includes(`aria-labelledby="${base}-title"`)) violations.push(`${base} 没有关联到 ${base}-title`);
+    if (!src.includes(`<h4 id="${base}-title">`)) violations.push(`${base} 的标题没挂 id，aria-labelledby 会指向空气`);
+  }
+  return violations;
+}
+
+describe("设置页 tab 与 tabpanel 的关联/焦点（原轮67 R67-WP3b，已随 tab 一页重构）", () => {
+  it("扫描口径不是空转：确实扫到 9 个带 role=tabpanel 的设置章节", () => {
+    const panels = panelTags();
+    expect(panels).toHaveLength(9);
+    expect(new Set(panels.map((panel) => panel.base)).size).toBe(9);
   });
 
-  it("每一节都可作为焦点目标，并把标题关联到自己身上", () => {
-    sectionTags().forEach(({ id, tag }) => {
-      expect(tag, `${id} 不能被设为焦点目标（缺 tabIndex={-1}）`).toContain("tabIndex={-1}");
-      expect(tag, `${id} 没有标题关联，焦点过去读屏念不出章节名`).toContain(`aria-labelledby="${id}-title"`);
-      expect(settingsView, `${id} 的标题没挂 id，aria-labelledby 会指向空气`).toContain(`<h4 id="${id}-title">`);
-    });
+  it("每一节都是 role=tabpanel、可聚焦、aria-labelledby 关联到自己的 H4 标题", () => {
+    expect(panelViolations(panelTags())).toEqual([]);
   });
 
-  it("跳转只交焦点不再滚一次，且 scrollTo 缺实现时只放弃滚动", () => {
-    expect(sectionSpy, "焦点交接丢了：点索引后读屏仍停在左栏按钮").toMatch(/target\.focus\(\{\s*preventScroll:\s*true\s*\}\)/);
-    expect(sectionSpy, "写了 focus 但没带 preventScroll：浏览器会在我们算好的位置上再滚一次").not.toMatch(/target\.focus\(\s*\)/);
-    expect(sectionSpy, "老 WebView 没有 Element.prototype.scrollTo，未判空会让整次跳转抛错").toMatch(
-      /typeof container\.scrollTo === "function"/
-    );
+  it("rail tab 用 aria-controls 指向自己的 panel，焦点交接只发生在 pending 跳转/键盘切 tab", () => {
+    expect(settingsView).toContain('role="tablist"');
+    expect(settingsView).toContain('aria-orientation="vertical"');
+    expect(settingsView).toContain('role="tab"');
+    expect(settingsView).toContain("aria-controls={`${item.id}-panel`}");
+    expect(settingsView).toContain("onClick={() => setActiveSection(item.id)}");
+    // pending 跳转后把焦点交给目标 panel；普通点击/键盘切换保持焦点在 tab 上。
+    expect(settingsView).toMatch(/document\.getElementById\(`\$\{activeSection\}-panel`\)\?\.focus\(\)/);
+    expect(settingsView).toContain("if (pendingPanelFocusRef.current !== activeSection) return;");
+    expect(settingsView, "tab 一页后用 state 切换，不应再调用 scroll-spy 的 jumpToSection").not.toContain("jumpToSection");
+    expect(settingsView, "设置页不再自己算滚动几何").not.toContain(".scrollTo(");
+    expect(settingsView, "设置页不再使用 scrollIntoView 模拟跳章节").not.toContain("scrollIntoView");
+    expect(settingsView, "不应再引入 useSectionSpy").not.toContain("useSectionSpy");
   });
 
-  it("跳转几何只有一份实现，组件侧只许调用不许再算一遍", () => {
-    // 组件里留一份 scrollTo/focus 副本，就是下一轮「高亮与实际位置不一致」的出处
-    expect(settingsView, "组件没接 useSectionSpy，索引点了没人判当前节").toContain("useSectionSpy(panelsRef, SECTION_IDS)");
-    expect(settingsView).toContain("onClick={() => jumpToSection(item.id)}");
-    expect(settingsView, "组件自己又算了一遍滚动").not.toContain(".scrollTo(");
-    expect(settingsView, "组件自己又交了一遍焦点").not.toContain(".focus(");
+  it("自检：去掉 role=tabpanel 或 aria-labelledby 必须判红", () => {
+    const panels = panelTags();
+    const regressed = settingsView.replace('role="tabpanel"', "");
+    expect(regressed).not.toBe(settingsView);
+    expect(panelViolations(panelTags(regressed), regressed).join("|")).toContain('缺少 role="tabpanel"');
+    expect(panels.length).toBeGreaterThan(0);
   });
 });

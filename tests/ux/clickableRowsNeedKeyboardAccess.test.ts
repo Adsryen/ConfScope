@@ -55,6 +55,12 @@ const OVERLAY_QUOTA: Record<string, number> = {
   "src/components/DeleteConfirm.tsx": 1,
   "src/components/EditorDialog.tsx": 1,
   "src/components/ErrorDialog.tsx": 1,
+  // 1.15.0：连接全局变量与 AI 服务配置弹层复用遮罩关闭，键盘出口由各自 dialog 焦点陷阱/Esc 注册提供。
+  "src/components/ConnectionVariablesDialog.tsx": 1,
+  // AI 模型选择弹窗本体 stopPropagation 的点击豁免（键盘出口由 dialog 焦点陷阱/Esc 提供）。
+  "src/components/AiSettingsPanel.tsx": 1,
+  // SSH 档案引用处理弹窗本体 stopPropagation 的点击豁免（键盘出口由焦点陷阱/Esc 提供）。
+  "src/components/SSHProfileReferenceDialog.tsx": 1,
 };
 
 // role="option" 的行由外层 listbox 统一接管按键（配置浏览就是这套），行上不再重复写 onKeyDown。

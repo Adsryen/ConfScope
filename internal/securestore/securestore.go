@@ -37,7 +37,8 @@ var (
 	ErrSecretServiceUnavailable = errors.New("系统凭据库（secret service）不可用，当前环境不支持")
 )
 
-// Store 是系统凭据库 PoC 的最小读写接口。
+// Store 是凭据存储的最小读写接口。
+// 自管实现为 VaultStore（应用凭据库，正常路径使用）；平台实现仅作旧数据兼容。
 type Store interface {
 	Put(ctx context.Context, ref SecretRef, value []byte) error
 	Get(ctx context.Context, ref SecretRef) ([]byte, error)
@@ -136,14 +137,14 @@ func ValidateLargeSecretValue(value []byte) error {
 	return nil
 }
 
-// LargeStore 是大 secret 的平台存储接口。
-// 与 Store 并列而不是复用：Windows 小凭据走 Credential Manager（2560 上限），
-// 大凭据走 DPAPI 加密文件；macOS/Linux 两侧共用各自的系统凭据库。
+// LargeStore 是大 secret 的存储接口。
+// 自管实现 VaultStore 与 Store 共用同一凭据库；平台实现
+// （dpapi-file / keychain / secret-service）仅作旧数据兼容读取/清理。
 type LargeStore interface {
 	PutLarge(ctx context.Context, ref LargeRef, value []byte) error
 	GetLarge(ctx context.Context, ref LargeRef) ([]byte, error)
 	DeleteLarge(ctx context.Context, ref LargeRef) error
-	// StorageKind 返回实现名（keychain / secret-service / dpapi-file），
+	// StorageKind 返回实现名（自管凭据库为 app-vault；旧平台为 keychain / secret-service / dpapi-file），
 	// 供前端指针记录「这份凭据当时落在哪种存储」，便于换机排查。
 	StorageKind() string
 }

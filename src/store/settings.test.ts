@@ -50,6 +50,8 @@ describe("settings store", () => {
         activePresetId: "",
         showIgnored: true,
       },
+      ai: { providers: [], activeProviderId: "", systemPrompt: "你是 ConfScope 的配置管理助手。回答简洁、准确，优先给出可执行步骤；不要编造未提供的配置内容。", temperature: 0.2, maxTokens: 2048, permissionMode: "readonly" },
+      connectionVariables: [],
     });
 
     localStorage.setItem("cs.settings", "{bad json");
@@ -67,6 +69,8 @@ describe("settings store", () => {
         activePresetId: "",
         showIgnored: true,
       },
+      ai: { providers: [], activeProviderId: "", systemPrompt: "你是 ConfScope 的配置管理助手。回答简洁、准确，优先给出可执行步骤；不要编造未提供的配置内容。", temperature: 0.2, maxTokens: 2048, permissionMode: "readonly" },
+      connectionVariables: [],
     });
   });
 
@@ -98,6 +102,8 @@ describe("settings store", () => {
         activePresetId: "",
         showIgnored: true,
       },
+      ai: { providers: [], activeProviderId: "", systemPrompt: "", temperature: 0.2, maxTokens: 2048, permissionMode: "readonly" },
+      connectionVariables: [],
     });
 
     updateProxySettings({ httpProxy: "http://proxy.local:8080" });
@@ -115,6 +121,8 @@ describe("settings store", () => {
         activePresetId: "",
         showIgnored: true,
       },
+      ai: { providers: [], activeProviderId: "", systemPrompt: "你是 ConfScope 的配置管理助手。回答简洁、准确，优先给出可执行步骤；不要编造未提供的配置内容。", temperature: 0.2, maxTokens: 2048, permissionMode: "readonly" },
+      connectionVariables: [],
     });
   });
 

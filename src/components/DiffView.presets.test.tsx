@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "../test/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import type { Connection } from "../store/connections";
-import { createIgnoreKeyPreset, loadSettings, setGlobalDefaultIgnorePreset } from "../store/settings";
+import { createIgnoreKeyPreset, loadSettings, setGlobalDefaultIgnorePreset, updateIgnoreKeySettings } from "../store/settings";
 import { loadDiffViewPreferences } from "../store/diffPreferences";
 import type { IgnoreKeyRule } from "../store/settings";
 import DiffView from "./DiffView";
@@ -222,7 +222,8 @@ describe("DiffView 忽略预设切换与行号加入当前预设", () => {
     expect(statsEls(".diff-row.ignored").map((row) => row.textContent ?? "").join("\n")).not.toContain("db-b/app");
   });
 
-  it("保留显示/隐藏已忽略行的可见性开关，并即时同步到 DiffPanel", async () => {
+  it("回归：历史 showIgnored=false 不再隐藏被忽略的行，仍显示原文与已忽略徽标", async () => {
+    updateIgnoreKeySettings({ showIgnored: false });
     const prod = createIgnoreKeyPreset({
       name: "生产通用",
       rules: [rule("rule-prod-password", "spring.datasource.password")],
@@ -230,19 +231,15 @@ describe("DiffView 忽略预设切换与行号加入当前预设", () => {
     renderWithParams([connection("left"), connection("right", { defaultIgnorePresetId: prod.id })], "app.yaml");
     expect(await screen.findByText("new-secret")).toBeInTheDocument();
     await waitFor(() => expect(document.querySelector(".diff-row.ignored")).not.toBeNull());
-
-    const toggle = screen.getByRole("checkbox", { name: "显示已忽略的行（灰显为无差异）" }) as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
-    fireEvent.click(toggle);
-    await waitFor(() => expect(document.querySelector(".diff-row.ignored")).toBeNull());
+    const ignored = document.querySelector(".diff-row.ignored")!;
+    expect(ignored.textContent).toContain("old-secret");
+    expect(ignored.textContent).toContain("new-secret");
+    expect(ignored.querySelectorAll(".diff-ignored-tag")).toHaveLength(2);
+    expect(screen.queryByRole("checkbox", { name: "显示已忽略的行（灰显为无差异）" })).toBeNull();
+    // 旧设置值留在存储里但不再具有隐藏能力；规则、统计与展示原文都不受影响。
     expect(loadSettings().ignoreKeyRules.showIgnored).toBe(false);
-    // 只是隐藏显示，忽略规则与统计口径不变。
     expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");
     expect(document.querySelector(".stat-mod")).toHaveTextContent("~2 修改");
-
-    fireEvent.click(screen.getByRole("checkbox", { name: "显示已忽略的行（灰显为无差异）" }));
-    await waitFor(() => expect(document.querySelector(".diff-row.ignored")).not.toBeNull());
-    expect(loadSettings().ignoreKeyRules.showIgnored).toBe(true);
   });
 
   it("YAML 文本模式行号加入：默认写入当前生效预设的仅当前文件规则，全部配置为空 onlyDataId，重复尝试不追加", async () => {

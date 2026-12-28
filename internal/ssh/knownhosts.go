@@ -112,6 +112,13 @@ type KnownHosts struct {
 	mu    sync.Mutex
 	path  string
 	lines []knownHostsLine
+
+	// challengeMu 只保护下面这组「最近一次未通过裁决」的挑战快照（见 challenge.go），
+	// 与 mu 分开：读挑战不回读文件、不阻塞握手；锁序固定为 mu → challengeMu。
+	challengeMu       sync.Mutex
+	pendingChallenges map[string]hostKeyChallengeEntry
+	lastChallenge     *hostKeyChallengeEntry
+	challengeSeq      uint64
 }
 
 // NewKnownHosts 创建 known_hosts 存储。
@@ -166,40 +173,65 @@ func (k *KnownHosts) HostKeyCallback(host string, port int) ssh.HostKeyCallback 
 		if h, _, err := net.SplitHostPort(hostname); err == nil {
 			hostname = h
 		}
+		wire := key.Marshal()
+		id := recordID(host, port)
+		// 挑战快照是 HostKeyError 的结构化镜像：同一份 key/wire 同时填两边，
+		// 保证前端拿到的指纹、base64 公钥与实际裁决用的完全一致。
+		baseChallenge := HostKeyChallenge{
+			Host:           host,
+			Port:           port,
+			RecordID:       id,
+			KeyType:        key.Type(),
+			Fingerprint:    fingerprintOf(wire),
+			KeyBase64:      base64.StdEncoding.EncodeToString(wire),
+			KnownHostsPath: k.path,
+		}
 		if hostname != host {
+			challenge := baseChallenge
+			challenge.Verdict = HostKeyMismatch
+			challenge.Hostname = hostname
+			k.recordHostKeyChallenge(challenge)
 			return &HostKeyError{
 				Verdict:     HostKeyMismatch,
 				Hostname:    hostname,
 				Host:        host,
 				Port:        port,
-				RecordID:    recordID(host, port),
+				RecordID:    id,
 				KeyType:     key.Type(),
-				Fingerprint: fingerprintOf(key.Marshal()),
+				Fingerprint: fingerprintOf(wire),
 			}
 		}
 		entries := k.lookupLocked(host, port)
 		if len(entries) == 0 {
+			challenge := baseChallenge
+			challenge.Verdict = HostKeyUnknown
+			k.recordHostKeyChallenge(challenge)
 			return &HostKeyError{
 				Verdict:     HostKeyUnknown,
 				Host:        host,
 				Port:        port,
-				RecordID:    recordID(host, port),
+				RecordID:    id,
 				KeyType:     key.Type(),
-				Fingerprint: fingerprintOf(key.Marshal()),
+				Fingerprint: fingerprintOf(wire),
 				Path:        k.path,
 			}
 		}
-		wire := key.Marshal()
 		for _, entry := range entries {
 			if bytes.Equal(entry.key, wire) {
+				// 已信任的握手不带待确认挑战：此前同一记录留下的旧挑战就此失效。
+				k.clearHostKeyChallenge(id)
 				return nil
 			}
 		}
+		challenge := baseChallenge
+		challenge.Verdict = HostKeyChanged
+		challenge.RecordFingerprint = fingerprintOf(entries[0].key)
+		k.recordHostKeyChallenge(challenge)
 		return &HostKeyError{
 			Verdict:           HostKeyChanged,
 			Host:              host,
 			Port:              port,
-			RecordID:          recordID(host, port),
+			RecordID:          id,
 			KeyType:           key.Type(),
 			Fingerprint:       fingerprintOf(wire),
 			RecordFingerprint: fingerprintOf(entries[0].key),
@@ -323,30 +355,44 @@ func (k *KnownHosts) Add(host string, port int, keyType, keyB64 string) error {
 		key:     raw,
 	}
 
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	canonicalKeyB64 := base64.StdEncoding.EncodeToString(raw)
 
+	k.mu.Lock()
 	for _, existing := range k.snapshotLocked() {
 		for _, pattern := range existing.hosts {
 			if !isExactHostPortPattern(pattern, host, port) {
 				continue
 			}
 			if bytes.Equal(existing.key, raw) {
-				return nil // 幂等
+				k.mu.Unlock()
+				// 幂等信任成功：若待确认的正是这把出示的钥匙，对应挑战就此失效。
+				k.clearHostKeyChallengeForKey(id, canonicalKeyB64)
+				return nil
 			}
-			return fmt.Errorf(
+			err := fmt.Errorf(
 				"known_hosts 里 %s 已记录了另一把钥匙（指纹 %s）；请先手动删除该记录，再决定是否信任新钥匙",
 				id, fingerprintOf(existing.key),
 			)
+			k.mu.Unlock()
+			return err // 失败保留待确认挑战
 		}
 	}
 
 	line.raw = fmt.Sprintf("%s %s %s", id, publicKey.Type(), keyB64)
 	if k.path == "" {
 		k.lines = append(k.lines, line)
+		k.mu.Unlock()
+		k.clearHostKeyChallengeForKey(id, canonicalKeyB64)
 		return nil
 	}
-	return k.writeAllLocked(append(k.snapshotLocked(), line))
+	err = k.writeAllLocked(append(k.snapshotLocked(), line))
+	k.mu.Unlock()
+	if err != nil {
+		return err // 落盘失败：未信任，保留待确认挑战
+	}
+	// 信任成功后清理该记录对应的待确认挑战（仅当挑战出示的正是这把钥匙）。
+	k.clearHostKeyChallengeForKey(id, canonicalKeyB64)
+	return nil
 }
 
 // lookup 返回所有主机模式匹配 (host, port) 的记录。

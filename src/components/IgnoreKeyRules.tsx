@@ -7,8 +7,6 @@ import ConfirmModal from "./ConfirmModal";
 export interface IgnoreKeyRulesPanelProps {
   rules: IgnoreKeyRule[];
   onRulesChange: (rules: IgnoreKeyRule[]) => void;
-  showIgnored: boolean;
-  onShowIgnoredChange: (checked: boolean) => void;
   /** 每条规则在当前对比里的命中键数，按 rule.id 索引。 */
   hitCounts?: Record<string, number>;
   variant?: "diff" | "matrix";
@@ -16,14 +14,11 @@ export interface IgnoreKeyRulesPanelProps {
 
 /**
  * 「忽略键规则」规则列表 + 新增表单（配置对比弹层 / 配置矩阵整行面板共用）。
- * 组件自身不读写存储：rules / showIgnored 全由调用方接到同一份 settings.ignoreKeyRules，
- * 所以在一处增删改或开关，另一处立即跟着变。
+ * 组件自身不读写存储：rules 全由调用方接到当前生效的忽略预设。
  */
 export default function IgnoreKeyRulesPanel({
   rules,
   onRulesChange,
-  showIgnored,
-  onShowIgnoredChange,
   hitCounts,
   variant = "diff",
 }: IgnoreKeyRulesPanelProps) {
@@ -68,10 +63,6 @@ export default function IgnoreKeyRulesPanel({
           <strong className="ignore-key-title">{t("ignoreKeys.title")}</strong>
           <span className="ignore-key-active-count">{t("ignoreKeys.activeSummary", { count: effectiveCount })}</span>
         </div>
-        <label className="check-row ignore-key-show">
-          <input type="checkbox" checked={showIgnored} onChange={(e) => onShowIgnoredChange(e.target.checked)} />
-          <span>{t("ignoreKeys.showIgnored")}</span>
-        </label>
       </div>
       <p className="ignore-key-desc">{variant === "matrix" ? t("ignoreKeys.matrixSummary", { count: effectiveCount }) : t("ignoreKeys.subtitle")}</p>
 

@@ -44,8 +44,14 @@ const SITES: Record<string, number> = {
   "src/components/ErrorDialog.tsx": 1,
   // 删除被连接引用的预设：二次确认弹窗遮罩；按下/释放/点击都必须落在遮罩自身才取消。
   "src/components/IgnoreKeyPresetManager.tsx": 1,
+  // 1.15.0：连接全局变量管理弹层 / 内置 AI 服务配置弹层（均复用 modal-overlay + useOverlayDismiss）。
+  "src/components/ConnectionVariablesDialog.tsx": 1,
+  // 设置页 AI 模型选择弹窗（modal-overlay + useOverlayDismiss；关闭不改草稿）。
+  "src/components/AiSettingsPanel.tsx": 1,
+  // SSH 档案引用处理弹窗（modal-overlay + useOverlayDismiss；关闭不改连接和档案）。
+  "src/components/SSHProfileReferenceDialog.tsx": 1,
 };
-const EXPECTED_TOTAL = 12; // r136 起含长文本编辑弹层外壳 EditorDialog；新增忽略键预设删除确认遮罩
+const EXPECTED_TOTAL = 15; // r136 起含长文本编辑弹层外壳 EditorDialog；1.15.0 新增连接全局变量、AI 模型选择与 SSH 引用处理弹窗
 
 /** 从 `<div` 的尖括号起取到开标签结束（带括号深度与引号状态，别被 JSX 表达式里的 `>` 截断）。 */
 function openingTagAt(source: string, start: number): string | null {

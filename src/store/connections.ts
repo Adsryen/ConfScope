@@ -193,12 +193,28 @@ export function upsertConnection(conn: Omit<Connection, "id"> & { id?: string })
   return created;
 }
 
-export function updateConnection(id: string, patch: Partial<Omit<Connection, "id">>): Connection[] {
+export interface UpdateConnectionOptions {
+  /**
+   * 清除 SSH 档案引用时把空的 sshProfileId 从落盘记录里摘下。
+   * 旧调用仍保持原形态（空串），避免改动其它页面的既有行为。
+   */
+  omitEmptySSHProfileId?: boolean;
+}
+
+export function updateConnection(
+  id: string,
+  patch: Partial<Omit<Connection, "id">>,
+  options?: UpdateConnectionOptions
+): Connection[] {
   const list = loadConnections();
   const idx = list.findIndex((c) => c.id === id);
   if (idx < 0) return list;
   const before = list[idx];
-  list[idx] = normalizeConnection({ ...list[idx], ...patch, id });
+  const next = normalizeConnection({ ...list[idx], ...patch, id });
+  if (options?.omitEmptySSHProfileId && !next.sshProfileId) {
+    delete next.sshProfileId;
+  }
+  list[idx] = next;
   saveAll(list);
   const changedFields = Object.keys(patch).filter((key) => JSON.stringify((before as unknown as Record<string, unknown>)[key]) !== JSON.stringify((list[idx] as unknown as Record<string, unknown>)[key]));
   if (changedFields.length > 0) {
@@ -307,6 +323,12 @@ function stringValue(value: unknown): string {
 function normalizeStoredConnection(value: unknown): Connection | null {
   if (!isObjectRecord(value)) return null;
   const conn = normalizeConnection(value);
+  // 落盘记录里没有 sshProfileId 时保持「没有这个字段」；上面 normalizeConnection 为空串兜底，
+  // 若原样回写，前面刚摘干净的引用又会被后续批量更新重新种回来。
+  // 旧记录显式存了空串的仍保留空串，兼容只按字段判断的既有调用方。
+  if (!Object.prototype.hasOwnProperty.call(value, "sshProfileId")) {
+    delete conn.sshProfileId;
+  }
   // 安全存储迁移会重写 cs.connections（只回写 secretRefs + 已解引用字段）。
   // 历史版本的回写清单漏了 defaultGroup，导致持久化连接丢失默认 group、
   // group 筛选/下拉回退成"全部分组"。这里按字段白名单合并原始记录，

@@ -277,7 +277,7 @@ describe("本地快照连接的保存与表单分化（r145）", () => {
     await clickSave();
 
     expect(saved().name).toBe("改了备注");
-    expect(banner()?.textContent).toContain("凭据没能写入系统凭据库");
+    expect(banner()?.textContent).toContain("凭据没能写入应用凭据库");
     expect(banner()?.textContent).toContain("明文");
   });
 

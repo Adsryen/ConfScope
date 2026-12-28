@@ -20,6 +20,8 @@ export interface PasswordFieldProps {
   labelClassName?: string;
   placeholder?: string;
   disabled?: boolean;
+  /** 必填语义：仅加 aria-required，不启用浏览器原生校验弹窗，保留页面自己的错误展示。 */
+  required?: boolean;
 }
 
 /**
@@ -73,6 +75,7 @@ export default function PasswordField({
   labelClassName,
   placeholder,
   disabled,
+  required,
 }: PasswordFieldProps) {
   const { t } = useTranslation();
   const captionId = useId();
@@ -80,7 +83,14 @@ export default function PasswordField({
 
   return (
     <label className={`field${labelClassName ? ` ${labelClassName}` : ""}`}>
-      <span id={captionId}>{label}</span>
+      <span className="pwd-label">
+        <span id={captionId}>{label}</span>
+        {required && (
+          <span className="required-mark field-required-mark" aria-hidden="true">
+            *
+          </span>
+        )}
+      </span>
       <span className="pwd-field">
         <input
           className={className ?? "search-input"}
@@ -89,10 +99,12 @@ export default function PasswordField({
           name={name}
           autoComplete={autoComplete}
           aria-labelledby={captionId}
+          aria-label={required && typeof label === "string" ? label : undefined}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
           disabled={disabled}
+          aria-required={required ? "true" : undefined}
           placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
         />

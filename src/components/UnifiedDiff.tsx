@@ -7,6 +7,7 @@ import { escapeHtml, highlightLine } from "../lib/highlight";
 import { baseIndexForSide, marksForRowSide, toLineHits, type DiffFindRow, type DiffSide } from "../lib/diffFind";
 import { useFindLayer } from "../lib/useFindLayer";
 import { useScrollResetOnContentChange } from "../lib/useScrollResetOnContentChange";
+import { useWheelBoundaryChain } from "../lib/useWheelBoundaryChain";
 import FindBar, { FindOpenButton } from "./FindBar";
 
 interface Props {
@@ -35,13 +36,26 @@ interface Props {
   active?: boolean;
   /** 关掉查找入口（只读小面板复用本组件时用）。 */
   enableFind?: boolean;
+  /**
+   * 嵌在可滚详情列里时打开：`.udiff` 自己滚到边界、或内容短到没有溢出时，把滚轮接力给最近的可滚祖先。
+   * 不打开时保持原有 `overscroll-behavior: contain` 语义（历史版本页等整块正文场景）。
+   */
+  wheelBoundaryChain?: boolean;
 }
 
 type LineType = "ctx" | "add" | "del";
 
 /** 统一（单列）差异视图：以「当前版本」为主，改动行用背景色高亮——
  *  新增绿、删除红、修改展开为红(旧)+绿(新)。用于「这一版改了哪些」。 */
-export default function UnifiedDiff({ oldText, newText, format, searchTerm, active = true, enableFind = true }: Props) {
+export default function UnifiedDiff({
+  oldText,
+  newText,
+  format,
+  searchTerm,
+  active = true,
+  enableFind = true,
+  wheelBoundaryChain = false,
+}: Props) {
   const { t } = useTranslation();
   const hl = format && format !== "TEXT";
   const [onlyChanges, setOnlyChanges] = useState(false);
@@ -51,6 +65,9 @@ export default function UnifiedDiff({ oldText, newText, format, searchTerm, acti
   const rootRef = useRef<HTMLDivElement>(null);
   /** `.udiff` 是本视图唯一的滚动容器：定位命中行按它量，关栏后焦点也还给这一层（R62）。 */
   const bodyRef = useRef<HTMLDivElement>(null);
+  // 嵌在可滚详情列里时（操作历史「本次改动」），内层滚到边界/内容不足要把滚轮接力给外层详情列；
+  // 否则 `.udiff` 的 `overscroll-behavior: contain` 会把短内容或边界的滚轮吞掉。
+  useWheelBoundaryChain(bodyRef, wheelBoundaryChain);
   const findBarRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   /** ⌕ 浮标的 ref 只服务于本文件的 JSX，共享层不读它。 */

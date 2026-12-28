@@ -1,3 +1,11 @@
+import {
+  buildSSHHostKeyTrustFailureError,
+  extractSSHHostKeyRecordId,
+  isSSHHostKeyUnknownError,
+  parseTrustableSSHHostKeyChallenge,
+  requestSSHHostKeyTrust,
+} from "../../../src/lib/sshHostKeyTrust";
+
 // UpdateProxyConfig 是检查与下载共用的代理口径（对齐 internal/updatecheck.ProxyConfig）。
 // 下载必须带上它，否则直连不通的用户查得到版本却下不动包。
 export type UpdateProxyConfig = {
@@ -76,7 +84,12 @@ type GoApp = {
   ConfigCenterGetHistoryDetail(profile: any, ref: any, id: string): Promise<any>;
   ConfigCenterTestConnection(profile: any): Promise<void>;
   ConfigCenterServiceCapability(profile: any): Promise<boolean>;
-  StartMcpDiagnostics(bind: string, port: number, token: string, permission: string): Promise<{
+  StartMcpDiagnostics(
+    bind: string,
+    port: number,
+    token: string,
+    permission: string
+  ): Promise<{
     running: boolean;
     bind: string;
     port: number;
@@ -117,10 +130,12 @@ type GoApp = {
     token: string;
     clientConfig: string;
   }>;
-  ListMcpDiagnosticsLogs(): Promise<
-    { at: string; remote: string; tool: string; ok: boolean; durationMs: number; note: string }[]
-  >;
-  DiagnoseServiceRegistry(profile: any, namespace: string, group: string): Promise<{
+  ListMcpDiagnosticsLogs(): Promise<{ at: string; remote: string; tool: string; ok: boolean; durationMs: number; note: string }[]>;
+  DiagnoseServiceRegistry(
+    profile: any,
+    namespace: string,
+    group: string
+  ): Promise<{
     version: string;
     connection: {
       provider: string;
@@ -226,8 +241,16 @@ type GoApp = {
     group: string
   ): Promise<void>;
   CreateSSHTunnel(connectionId: string, config: any): Promise<number>;
+  AIChat(request: any): Promise<any>;
+  AITestConnection(request: any): Promise<any>;
+  CCSwitchScanProviders(): Promise<any>;
+  CCSwitchImportProviders(keys: string[]): Promise<any[]>;
+  AIListModels(request: any): Promise<any>;
+  AIGetBuiltinCatalog(permission: string): Promise<any>;
   TestSSHConnection(config: any): Promise<any>;
   ProbeSSHHostKey(config: any): Promise<any>;
+  SSHGetLastHostKeyChallenge(): Promise<any>;
+  SSHGetHostKeyChallenge(recordID: string): Promise<any>;
   TrustSSHHostKey(host: string, port: number, keyType: string, keyBase64: string): Promise<void>;
   StopSSHTunnel(connectionId: string): Promise<void>;
   StopAllSSHTunnels(): Promise<void>;
@@ -243,6 +266,8 @@ type GoApp = {
   WriteAppDataBackupFile(path: string, plaintextJson: string, password: string, meta: any): Promise<any>;
   ReadAppDataBackupFile(path: string, password: string): Promise<any>;
   CreateAppDataRecoveryPoint(plaintextJson: string, password: string, meta: any): Promise<any>;
+  CreateAppDataAutoBackup(plaintextJson: string, password: string, meta: any): Promise<any>;
+  ListAppDataAutoBackups(): Promise<any[]>;
   ListAppDataSnapshotFiles(): Promise<any[]>;
   RestoreAppDataSnapshotFiles(files: any[]): Promise<void>;
   TestAppDataWebDAV(target: any): Promise<void>;
@@ -532,10 +557,58 @@ function call<K extends keyof GoApp>(name: K, ...args: Parameters<GoApp[K]>): Re
     const method = candidate as (...a: Parameters<GoApp[K]>) => ReturnType<GoApp[K]>;
     return method(...args);
   };
+  // 主机密钥信任链路专用：直接调用原始绑定，不再回到 call()。
+  // 取挑战、写 known_hosts、重试原方法都不经过拦截，参数原样透传（重试与首次调用逐字一致）。
+  const invokeRaw = (methodName: string, rawArgs: unknown[]): Promise<unknown> =>
+    Promise.resolve().then(() => {
+      const api = window.go?.app?.App as unknown as Record<string, unknown> | undefined;
+      const candidate = api ? api[methodName] : undefined;
+      if (typeof candidate !== "function") throw new MissingNativeBindingError(methodName);
+      return (candidate as (...a: unknown[]) => unknown)(...rawArgs);
+    });
+  const retryOriginalOnce = (): Promise<unknown> => invokeRaw(String(name), [...args]);
+  const fetchHostKeyChallenge = (originalError: unknown): Promise<unknown> => {
+    const recordId = extractSSHHostKeyRecordId(originalError);
+    const viaRecord = recordId
+      ? invokeRaw("SSHGetHostKeyChallenge", [recordId]).then((value) =>
+          value ? value : Promise.reject(new Error("no pending challenge for record"))
+        )
+      : Promise.reject(new Error("no recordId in host key error"));
+    // 优先按错误文本里的 recordId 取对应挑战（并发连多台主机时不串台）；
+    // 取不到或旧后端没有该方法时退回「最近一次挑战」。
+    return viaRecord.then(undefined, () => invokeRaw("SSHGetLastHostKeyChallenge", []));
+  };
+  const recoverHostKeyTrust = (originalError: unknown): Promise<unknown> =>
+    fetchHostKeyChallenge(originalError).then(
+      (rawChallenge) => {
+        // 只有结构化裁决确实是 hostKeyUnknown 且字段齐全才弹确认；
+        // changed / mismatch / null / 缺字段一律回退原错误，绝不写入信任。
+        const challenge = parseTrustableSSHHostKeyChallenge(rawChallenge);
+        if (!challenge) return Promise.reject(originalError);
+        return requestSSHHostKeyTrust(challenge).then((approved) => {
+          if (!approved) return Promise.reject(originalError);
+          const trustArgs = [challenge.host, challenge.port, challenge.keyType, challenge.keyBase64];
+          return invokeRaw("TrustSSHHostKey", trustArgs).then(
+            () => retryOriginalOnce(),
+            (trustError) => Promise.reject(buildSSHHostKeyTrustFailureError(trustError, originalError))
+          );
+        });
+      },
+      // 后端尚未提供挑战接口 / 读取失败：不弹窗、不信任，保留原错误。
+      () => Promise.reject(originalError)
+    );
   // 走 Promise.resolve().then 而不是 async 包装：GoApp 的方法一律声明成 Promise<...>，
   // 这样每个包装的对外签名与改造前**逐字一致**（调用点零漂移），而 invoke 里的同步抛错
   // 已经被 .then 的边界吃成 rejection —— 这正是这一层要买的唯一东西。
-  return Promise.resolve().then(invoke) as ReturnType<GoApp[K]>;
+  const attempt = Promise.resolve().then(invoke);
+  // 挑战读取与信任写入自身永远不拦截，避免把它们的失败拖回弹窗循环。
+  if (name === "SSHGetLastHostKeyChallenge" || name === "SSHGetHostKeyChallenge" || name === "TrustSSHHostKey") {
+    return attempt as ReturnType<GoApp[K]>;
+  }
+  return attempt.then(undefined, (error: unknown) => {
+    if (!isSSHHostKeyUnknownError(error)) throw error;
+    return recoverHostKeyTrust(error);
+  }) as unknown as ReturnType<GoApp[K]>;
 }
 
 export const GetAppInfo = () => call("GetAppInfo");
@@ -638,10 +711,19 @@ export const StartMcpDiagnostics = (bind: string, port: number, token: string, p
   call("StartMcpDiagnostics", bind, port, token, permission);
 export const StopMcpDiagnostics = () => call("StopMcpDiagnostics");
 export const ResetMcpDiagnosticsToken = () => call("ResetMcpDiagnosticsToken");
-export const SetMcpDiagnosticsAllowedConnections = (ids: string[]) =>
-  call("SetMcpDiagnosticsAllowedConnections", ids);
+export const SetMcpDiagnosticsAllowedConnections = (ids: string[]) => call("SetMcpDiagnosticsAllowedConnections", ids);
 export const GetMcpDiagnosticsStatus = () => call("GetMcpDiagnosticsStatus");
 export const ListMcpDiagnosticsLogs = () => call("ListMcpDiagnosticsLogs");
+
+// 内置 AI 助手（OpenAI 兼容接口 / 中转站）
+export const AIChat = (request: any) => call("AIChat", request);
+export const AITestConnection = (request: any) => call("AITestConnection", request);
+
+// 从本机 CC Switch 导入 AI 服务配置（只读扫描；导入时由前端写入系统凭据库）
+export const CCSwitchScanProviders = () => call("CCSwitchScanProviders");
+export const CCSwitchImportProviders = (keys: string[]) => call("CCSwitchImportProviders", keys);
+export const AIListModels = (request: any) => call("AIListModels", request);
+export const AIGetBuiltinCatalog = (permission: string) => call("AIGetBuiltinCatalog", permission);
 
 export const DiagnoseServiceRegistry = (profile: any, namespace: string, group: string) =>
   call("DiagnoseServiceRegistry", profile, namespace, group);
@@ -649,10 +731,8 @@ export const DiagnoseServiceRegistry = (profile: any, namespace: string, group: 
 export const ConfigCenterProbeService = (profile: any) => call("ConfigCenterProbeService", profile);
 
 export const ConfigCenterServiceCapability = (profile: any) => call("ConfigCenterServiceCapability", profile);
-export const ConfigCenterListServices = (profile: any, request: any) =>
-  call("ConfigCenterListServices", profile, request);
-export const ConfigCenterGetService = (profile: any, ref: any, request: any) =>
-  call("ConfigCenterGetService", profile, ref, request);
+export const ConfigCenterListServices = (profile: any, request: any) => call("ConfigCenterListServices", profile, request);
+export const ConfigCenterGetService = (profile: any, ref: any, request: any) => call("ConfigCenterGetService", profile, ref, request);
 
 export const NacosDetectVersion = (baseUrl: string) => call("NacosDetectVersion", baseUrl);
 
@@ -749,7 +829,12 @@ export const TestSSHConnection = (config: any) => call("TestSSHConnection", conf
 
 export const ProbeSSHHostKey = (config: any) => call("ProbeSSHHostKey", config);
 
-export const TrustSSHHostKey = (host: string, port: number, keyType: string, keyBase64: string) => call("TrustSSHHostKey", host, port, keyType, keyBase64);
+export const SSHGetLastHostKeyChallenge = () => call("SSHGetLastHostKeyChallenge");
+
+export const SSHGetHostKeyChallenge = (recordID: string) => call("SSHGetHostKeyChallenge", recordID);
+
+export const TrustSSHHostKey = (host: string, port: number, keyType: string, keyBase64: string) =>
+  call("TrustSSHHostKey", host, port, keyType, keyBase64);
 
 export const StopSSHTunnel = (connectionId: string) => call("StopSSHTunnel", connectionId);
 
@@ -779,6 +864,11 @@ export const ReadAppDataBackupFile = (path: string, password: string) => call("R
 
 export const CreateAppDataRecoveryPoint = (plaintextJson: string, password: string, meta: any) =>
   call("CreateAppDataRecoveryPoint", plaintextJson, password, meta);
+
+export const CreateAppDataAutoBackup = (plaintextJson: string, password: string, meta: any) =>
+  call("CreateAppDataAutoBackup", plaintextJson, password, meta);
+
+export const ListAppDataAutoBackups = () => call("ListAppDataAutoBackups");
 
 export const ListAppDataSnapshotFiles = () => call("ListAppDataSnapshotFiles");
 

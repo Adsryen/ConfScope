@@ -153,7 +153,7 @@ function HistoryChangeItemRow({
                   {item.action === "delete" ? t("operationHistory.changeDetailAfterDeleted") : t("operationHistory.changeDetailAfterWritten")}
                 </span>
               </div>
-              <UnifiedDiff oldText={item.beforeText} newText={item.afterText} format={item.format} />
+              <UnifiedDiff oldText={item.beforeText} newText={item.afterText} format={item.format} wheelBoundaryChain />
             </>
           )}
         </div>

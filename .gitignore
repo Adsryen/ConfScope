@@ -6,6 +6,7 @@ vendor/
 dist/
 dist-test/
 build/bin/
+build/preview/
 *.exe
 *.dll
 *.so

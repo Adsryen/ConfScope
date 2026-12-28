@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { McpDiagnosticsPanel } from "./McpDiagnosticsPanel";
 import { useTranslation } from "../i18n";
 import { countMigratableStoredCredentials, migrateStoredCredentials, type CredentialMigrationSummary } from "../lib/credentialSecrets";
@@ -31,6 +32,7 @@ import {
 import { useSettings } from "../lib/useSettings";
 import { PROXY_FIELDS, isSameProxy, readProxyField, type ProxyField, type ProxyIssue } from "../lib/proxySettings";
 import AppDataBackupPanel from "./AppDataBackupPanel";
+import AiSettingsPanel from "./AiSettingsPanel";
 import BusyLabel from "./BusyLabel";
 import ConfirmModal from "./ConfirmModal";
 import CopyButton from "./CopyButton";
@@ -54,12 +56,10 @@ import {
   type RuntimeLayoutInfo,
 } from "../../wailsjs/go/app/App";
 import LanguageSwitch from "./LanguageSwitch";
-import { moveRailFocus, useSectionSpy } from "../lib/sectionSpy";
-import { useWheelColumnResolver, useWheelSurface } from "../lib/useWheelColumnResolver";
-import { useScrollMemory } from "../lib/viewState";
 import { errorText } from "../lib/errorText";
 import { statusMessageProps } from "../lib/statusSemantics";
 import { useKeepVisible } from "../lib/useKeepVisible";
+import { OPEN_SETTINGS_SECTION_EVENT, consumePendingSettingsSection } from "../lib/ignorePresetNavigation";
 
 /** 数据根三条在途流程（空串 = 空闲）。既是「别再点第二下」的闸，也是忙态信号该挂在哪颗键上的依据。 */
 type DataRootPhase = "" | "change" | "migrate" | "rollback";
@@ -74,6 +74,7 @@ const SECTION_NAV: ReadonlyArray<{ id: string; labelKey: string }> = [
   { id: "settings-general", labelKey: "settings.groupBasic" },
   { id: "settings-network", labelKey: "settings.groupNetwork" },
   { id: "settings-compare", labelKey: "settings.comparePreferences" },
+  { id: "settings-ai", labelKey: "settings.aiTitle" },
   { id: "settings-credentials", labelKey: "settings.credentials" },
   { id: "settings-backup", labelKey: "settings.backup" },
   { id: "settings-data-locations", labelKey: "settings.dataLocations" },
@@ -204,31 +205,54 @@ export default function SettingsView() {
   } | null>(null);
   const askConfirm = (title: string, message: string, action: () => void, details?: string[], danger = true) =>
     setPendingConfirm({ title, message, details, danger, action });
+  // 一个 tab 一个页面：右栏只渲染 activeSection 对应的那一节；左栏 tab 键盘切换即激活。
+  const [activeSection, setActiveSection] = useState<string>(SECTION_IDS[0]!);
+  const activeSectionRef = useRef(activeSection);
+  activeSectionRef.current = activeSection;
   const panelsRef = useRef<HTMLDivElement | null>(null);
+  const pendingPanelFocusRef = useRef<string | null>(null);
   /*
-   * 切走再回设置页不丢阅读位置（轮67 R67-WP3c）：真机量过——面板滚到 800 → 去配置浏览 →
-   * 回来 scrollTop=0，2762px 的内容每次都要从头找那一节。位置记在 lib/viewState 那份
-   * 唯一的模块内存里（与审计/历史/备份同口径，不进浏览器持久存储：用户要的是切 Tab 不丢，
-   * 不是重启还记得）。listVersion 给常量 0：8 节同屏渲染、挂载即有完整高度，
-   * 不存在「列表还没到被夹回 0」那种要按条数再恢复一次的场景。
-   * 传 panelsRef 进来：同一个容器还要喂给 scroll-spy，两处不能各攥一份。
+   * 从其它页面（AI 助手空态「配置 AI 服务」）跳进设置页的指定章节：
+   * 挂载或收到 OPEN_SETTINGS_SECTION_EVENT 时消费一次性 pending 意图，仅接受本页 SECTION_IDS；
+   * ignorePresets / connections 等独立页面模式直接忽略。不再滚动定位，直接切到目标 tab 页。
    */
-  const panelsScroll = useScrollMemory("settings.scroll.panels", 0, panelsRef);
-  const { activeId, jumpToSection, releasePin } = useSectionSpy(panelsRef, SECTION_IDS);
-  /*
-   * 滚轮兜底（轮73 R73-I1 的另一半，改 CSS 只是必要条件不是充分条件）。
-   * 左栏原先自己滚动（max-height + overflow-y:auto + overscroll-behavior:contain），删掉它之后
-   * 实测仍然死：afterRail 0 / afterHead 600——因为左栏不是 .settings-panels 的子孙，浏览器顺着
-   * 祖先链找不到任何可滚容器，这一格滚轮无处可去。全站 chrome 死区由 lib/useWheelColumnResolver
-   * 那一份实现接管（按几何挑靶面、把滚轮档位换算成像素、夹界、写偏移），这里只登记两件事：
-   * 「这一页要兜底」挂在 .settings-workbench（页头在它之外，与差异对比同一形状），
-   * 「投给谁」递 panelsRef 本身——递 .current 等于节点快照，兜底静默失活。
-   * syncScroll 交 releasePin：兜底直接写 scrollTop，容器上的 wheel 监听收不到，
-   * 不交还位置判定的话高亮会赖在刚才点过的那一节。
-   */
-  const workbenchRef = useRef<HTMLDivElement | null>(null);
-  useWheelColumnResolver(workbenchRef);
-  useWheelSurface(panelsRef, { syncScroll: releasePin });
+  useEffect(() => {
+    const tryConsumePendingSection = () => {
+      const target = consumePendingSettingsSection();
+      if (!target || !SECTION_IDS.includes(target)) return;
+      if (target === activeSectionRef.current) {
+        document.getElementById(`${target}-panel`)?.focus();
+        return;
+      }
+      pendingPanelFocusRef.current = target;
+      setActiveSection(target);
+    };
+    tryConsumePendingSection();
+    window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, tryConsumePendingSection);
+    return () => {
+      window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, tryConsumePendingSection);
+    };
+  }, []);
+  useEffect(() => {
+    if (pendingPanelFocusRef.current !== activeSection) return;
+    pendingPanelFocusRef.current = null;
+    document.getElementById(`${activeSection}-panel`)?.focus();
+  }, [activeSection]);
+  function handleRailKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+    const { key } = event;
+    if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+    const currentIndex = SECTION_IDS.indexOf(activeSection);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    let nextIndex = currentIndex;
+    if (key === "ArrowDown") nextIndex = (currentIndex + 1) % SECTION_IDS.length;
+    else if (key === "ArrowUp") nextIndex = (currentIndex - 1 + SECTION_IDS.length) % SECTION_IDS.length;
+    else if (key === "Home") nextIndex = 0;
+    else nextIndex = SECTION_IDS.length - 1;
+    const nextId = SECTION_IDS[nextIndex]!;
+    setActiveSection(nextId);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus();
+  }
   const savedTimerRef = useRef<number | null>(null);
   /*
    * 数据目录一节的三条提示通道也接「出现即滚进可视区」（轮67 R67-WP7）。
@@ -690,7 +714,7 @@ export default function SettingsView() {
           <div className="page-subtitle">{t("app.settingsSubtitle")}</div>
         </div>
       </div>
-      <div className="settings-workbench" ref={workbenchRef}>
+      <div className="settings-workbench">
         {/*
          * 兜底落点（轮73 R73-I2）：调用方没点名是哪一节时（新写的开关忘了传 savedIn、
          * 或改动不属于任何一节），徽章仍出现在内容区右上角——宁可远一点，也不能没有。
@@ -700,496 +724,616 @@ export default function SettingsView() {
             {t("settings.settingsSaved")}
           </div>
         )}
-        <aside className="settings-rail" aria-label={t("settings.railAriaLabel")} onKeyDown={moveRailFocus}>
+        <aside
+          className="settings-rail"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={t("settings.railAriaLabel")}
+          onKeyDown={handleRailKeyDown}
+        >
           {sectionLinks.map((item) => (
             <button
               key={item.id}
               type="button"
-              className={`settings-rail-item${activeId === item.id ? " active" : ""}`}
-              aria-current={activeId === item.id ? "true" : undefined}
-              onClick={() => jumpToSection(item.id)}
+              id={`${item.id}-tab`}
+              role="tab"
+              aria-selected={activeSection === item.id}
+              aria-controls={`${item.id}-panel`}
+              tabIndex={activeSection === item.id ? 0 : -1}
+              className={`settings-rail-item${activeSection === item.id ? " active" : ""}`}
+              onClick={() => setActiveSection(item.id)}
             >
               {item.label}
             </button>
           ))}
         </aside>
 
-        <div ref={panelsScroll.ref} className="settings-panels" onScroll={panelsScroll.onScroll}>
-          <section id="settings-general" className="settings-panel" tabIndex={-1} aria-labelledby="settings-general-title">
-            {savedFlagFor("settings-general")}
-            <div className="settings-panel-head">
-              <h4 id="settings-general-title">{t("settings.groupBasic")}</h4>
-              <div className="settings-panel-description">{t("settings.generalDescription")}</div>
-            </div>
-            <label className="settings-setting-row">
-              <span>{t("app.language")}</span>
-              <LanguageSwitch />
-            </label>
-            <div className="settings-panel-note">{t("settings.connectionScopedNote")}</div>
-          </section>
+        <div ref={panelsRef} className="settings-panels">
+          {activeSection === "settings-general" && (
+            <section
+              id="settings-general-panel"
+              className="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-general-title"
+              tabIndex={-1}
+            >
+              {savedFlagFor("settings-general")}
+              <div className="settings-panel-head">
+                <h4 id="settings-general-title">{t("settings.groupBasic")}</h4>
+                <div className="settings-panel-description">{t("settings.generalDescription")}</div>
+              </div>
+              <label className="settings-setting-row">
+                <span>{t("app.language")}</span>
+                <LanguageSwitch />
+              </label>
+              <div className="settings-panel-note">{t("settings.connectionScopedNote")}</div>
+            </section>
+          )}
 
-          <section id="settings-network" className="settings-panel" tabIndex={-1} aria-labelledby="settings-network-title">
-            {savedFlagFor("settings-network")}
-            <div className="settings-panel-head">
-              <h4 id="settings-network-title">{t("settings.groupNetwork")}</h4>
-              <div className="settings-panel-description">{t("settings.networkDescription")}</div>
-            </div>
-            <div className="settings-proxy-grid">
-              {PROXY_FIELDS.map((field) => {
-                const issue = proxyIssues[field];
-                return (
-                  <label key={field} className="field">
-                    <span>{t(PROXY_LABEL_KEYS[field])}</span>
-                    <input
-                      type="text"
-                      className="search-input"
-                      spellCheck={false}
-                      value={proxyDraft[field]}
-                      placeholder={PROXY_PLACEHOLDERS[field]}
-                      onChange={(e) => setProxyDraft((draft) => ({ ...draft, [field]: e.target.value }))}
-                      onBlur={(e) => commitProxyField(field, e.target.value)}
-                      onKeyDown={(e) => {
-                        // Enter 提交；输入法组词期间的 Enter 是「选这个词」，不能当提交（与查找框同口径）
-                        if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-                        e.preventDefault();
-                        // currentTarget 才是这一框（React 给 onKeyDown 的 target 只标到 EventTarget，取不到 value）
-                        commitProxyField(field, e.currentTarget.value);
-                      }}
-                    />
-                    {issue && (
-                      <span className="field-error" role="alert">
-                        {t(PROXY_ISSUE_KEYS[issue.issue], { item: issue.detail })}
-                      </span>
-                    )}
-                  </label>
-                );
-              })}
-            </div>
-            {/* 两条早就写好却没被显示出来的说明（轮72）：proxyOnlyForUpdate 是 settings 里躺着的死键，
+          {activeSection === "settings-network" && (
+            <section
+              id="settings-network-panel"
+              className="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-network-title"
+              tabIndex={-1}
+            >
+              {savedFlagFor("settings-network")}
+              <div className="settings-panel-head">
+                <h4 id="settings-network-title">{t("settings.groupNetwork")}</h4>
+                <div className="settings-panel-description">{t("settings.networkDescription")}</div>
+              </div>
+              <div className="settings-proxy-grid">
+                {PROXY_FIELDS.map((field) => {
+                  const issue = proxyIssues[field];
+                  return (
+                    <label key={field} className="field">
+                      <span>{t(PROXY_LABEL_KEYS[field])}</span>
+                      <input
+                        type="text"
+                        className="search-input"
+                        spellCheck={false}
+                        value={proxyDraft[field]}
+                        placeholder={PROXY_PLACEHOLDERS[field]}
+                        onChange={(e) => setProxyDraft((draft) => ({ ...draft, [field]: e.target.value }))}
+                        onBlur={(e) => commitProxyField(field, e.target.value)}
+                        onKeyDown={(e) => {
+                          // Enter 提交；输入法组词期间的 Enter 是「选这个词」，不能当提交（与查找框同口径）
+                          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                          e.preventDefault();
+                          // currentTarget 才是这一框（React 给 onKeyDown 的 target 只标到 EventTarget，取不到 value）
+                          commitProxyField(field, e.currentTarget.value);
+                        }}
+                      />
+                      {issue && (
+                        <span className="field-error" role="alert">
+                          {t(PROXY_ISSUE_KEYS[issue.issue], { item: issue.detail })}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+              {/* 两条早就写好却没被显示出来的说明（轮72）：proxyOnlyForUpdate 是 settings 里躺着的死键，
                 用户按「网络」这一节的标题会以为代理管着 Nacos 请求，实际上它只管更新检查与下载。 */}
-            <div className="field-hint">{t("settings.proxyOnlyForUpdate")}</div>
-            <div className="field-hint">{t("settings.noProxyPatternHint")}</div>
-          </section>
+              <div className="field-hint">{t("settings.proxyOnlyForUpdate")}</div>
+              <div className="field-hint">{t("settings.noProxyPatternHint")}</div>
+            </section>
+          )}
 
-          <section id="settings-compare" className="settings-panel" tabIndex={-1} aria-labelledby="settings-compare-title">
-            {savedFlagFor("settings-compare")}
-            <div className="settings-panel-head">
-              <h4 id="settings-compare-title">{t("settings.comparePreferences")}</h4>
-              <div className="settings-panel-description">{t("settings.compareDescription")}</div>
-            </div>
-            {/*
-             * 整行可点（轮72 R-B4）：原先只有那颗 16px 的方框能按，点标题什么都不发生。
-             * label 包住「标题 + 复选框」，说明文字放在 label 外面——包进去会连整句说明
-             * 一起变成这个复选框的可访问名（读屏每按一次就念一遍说明书）。
-             */}
-            <label className="settings-setting-row settings-setting-row-clickable">
-              <span>{t("settings.sortConnections")}</span>
-              <input
-                type="checkbox"
-                checked={settings.compare.sortConnections}
-                onChange={(e) => update({ compare: { sortConnections: e.target.checked } }, "settings-compare")}
-              />
-            </label>
-            <div className="field-hint">{t("settings.compareSortConnectionsHint")}</div>
-            <label className="settings-setting-row settings-setting-row-clickable">
-              <span>{t("settings.sortNamespaces")}</span>
-              <input
-                type="checkbox"
-                checked={settings.compare.sortNamespaces}
-                onChange={(e) => update({ compare: { sortNamespaces: e.target.checked } }, "settings-compare")}
-              />
-            </label>
-            <div className="field-hint">{t("settings.compareSortNamespacesHint")}</div>
-          </section>
-
-          <section id="settings-credentials" className="settings-panel" tabIndex={-1} aria-labelledby="settings-credentials-title">
-            {savedFlagFor("settings-credentials")}
-            <div className="settings-panel-head">
-              <h4 id="settings-credentials-title">{t("settings.credentials")}</h4>
-              <div className="settings-panel-description">{t("settings.credentialsDescription")}</div>
-            </div>
-            <div className="settings-setting-row">
-              <div>
-                <strong>{t("settings.credentialMigrationTitle")}</strong>
-                <div className="settings-panel-description">
-                  {credentialPending > 0
-                    ? t("settings.credentialMigrationPending", { count: credentialPending })
-                    : t("settings.credentialMigrationNone")}
-                </div>
+          {activeSection === "settings-compare" && (
+            <section
+              id="settings-compare-panel"
+              className="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-compare-title"
+              tabIndex={-1}
+            >
+              {savedFlagFor("settings-compare")}
+              <div className="settings-panel-head">
+                <h4 id="settings-compare-title">{t("settings.comparePreferences")}</h4>
+                <div className="settings-panel-description">{t("settings.compareDescription")}</div>
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={credentialBusy || credentialPending === 0}
-                onClick={runCredentialMigration}
-              >
-                <BusyLabel busy={credentialBusy} idle={t("settings.migrateCredentials")} busyText={t("settings.migratingCredentials")} />
-              </button>
-            </div>
-            {credentialSummary && (
-              <div className="test-msg ok" {...statusMessageProps("success")}>
-                <span className="test-msg-text">
-                  {t("settings.credentialMigrationSummary", {
-                    migrated: credentialSummary.migrated,
-                    unsupported: credentialSummary.unsupported,
-                    failed: credentialSummary.failed,
-                  })}
-                </span>
-              </div>
-            )}
-            {credentialError && <InlineError title={t("settings.credentialMigrationFailed")} message={credentialError} />}
-          </section>
+              {/*
+               * 整行可点（轮72 R-B4）：原先只有那颗 16px 的方框能按，点标题什么都不发生。
+               * label 包住「标题 + 复选框」，说明文字放在 label 外面——包进去会连整句说明
+               * 一起变成这个复选框的可访问名（读屏每按一次就念一遍说明书）。
+               */}
+              <label className="settings-setting-row settings-setting-row-clickable">
+                <span>{t("settings.sortConnections")}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.compare.sortConnections}
+                  onChange={(e) => update({ compare: { sortConnections: e.target.checked } }, "settings-compare")}
+                />
+              </label>
+              <div className="field-hint">{t("settings.compareSortConnectionsHint")}</div>
+              <label className="settings-setting-row settings-setting-row-clickable">
+                <span>{t("settings.sortNamespaces")}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.compare.sortNamespaces}
+                  onChange={(e) => update({ compare: { sortNamespaces: e.target.checked } }, "settings-compare")}
+                />
+              </label>
+              <div className="field-hint">{t("settings.compareSortNamespacesHint")}</div>
+              <div className="settings-panel-note settings-scope-note">{t("settings.compareScopeNote")}</div>
+            </section>
+          )}
 
-          <section id="settings-backup" className="settings-panel settings-backup" tabIndex={-1} aria-labelledby="settings-backup-title">
-            {savedFlagFor("settings-backup")}
-            <div className="settings-panel-head">
-              <h4 id="settings-backup-title">{t("settings.backup")}</h4>
-              <div className="settings-panel-description">{t("settings.backupDescription")}</div>
-            </div>
-            {docInfo && (
-              <div className="settings-setting-row settings-data-file-row">
+          {activeSection === "settings-ai" && (
+            <section id="settings-ai-panel" className="settings-panel" role="tabpanel" aria-labelledby="settings-ai-title" tabIndex={-1}>
+              {savedFlagFor("settings-ai")}
+              <div className="settings-panel-head">
+                <h4 id="settings-ai-title">{t("settings.aiTitle")}</h4>
+                <div className="settings-panel-description">{t("settings.aiDescription")}</div>
+              </div>
+              <AiSettingsPanel />
+            </section>
+          )}
+
+          {activeSection === "settings-credentials" && (
+            <section
+              id="settings-credentials-panel"
+              className="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-credentials-title"
+              tabIndex={-1}
+            >
+              {savedFlagFor("settings-credentials")}
+              <div className="settings-panel-head">
+                <h4 id="settings-credentials-title">{t("settings.credentials")}</h4>
+                <div className="settings-panel-description">{t("settings.credentialsDescription")}</div>
+              </div>
+              <div className="settings-setting-row">
                 <div>
-                  <strong>{t("settings.dataFile")}</strong>
-                  <div className="settings-panel-description">{t("settings.dataFileDescription")}</div>
-                </div>
-                <div className="data-file-info">
-                  {/* 路径可复制（轮72 R-B5）：这一节右边七行数据位置每行都有复制键，
-                      偏偏最该抄的主数据文件路径没有——排查问题时用户要的正是这一串。 */}
-                  <div className="settings-data-file-path">
-                    <span>{t("settings.dataFilePath")}</span>
-                    <code>{docInfo.path || t("settings.dataFileNone")}</code>
-                    {!!docInfo.path && (
-                      <CopyButton text={docInfo.path} ariaLabel={t("settings.copyPathAria", { name: t("settings.dataFile") })} />
-                    )}
+                  <strong>{t("settings.credentialMigrationTitle")}</strong>
+                  <div className="settings-panel-description">
+                    {credentialPending > 0
+                      ? t("settings.credentialMigrationPending", { count: credentialPending })
+                      : t("settings.credentialMigrationNone")}
                   </div>
-                  {docInfo.savedAt && (
-                    <div>
-                      {t("settings.dataFileLastSaved")}: {formatDateTime(docInfo.savedAt)}
-                    </div>
-                  )}
-                  {lastBackupAt ? (
-                    <div>
-                      {t("settings.dataFileLastBackup")}: {formatDateTime(lastBackupAt)}
-                    </div>
-                  ) : null}
                 </div>
-              </div>
-            )}
-            <AppDataBackupPanel onActivitiesChange={setBackupActivities} />
-            <div className="settings-setting-row settings-danger-zone">
-              <div>
-                <strong>{t("settings.dangerZone")}</strong>
-                <div className="settings-panel-description">{t("settings.clearHistoryHint")}</div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-danger"
-                onClick={() => askConfirm(t("settings.clearLocalHistory"), t("operationHistory.confirmClear"), clearOperationHistory)}
-              >
-                {t("settings.clearLocalHistory")}
-              </button>
-            </div>
-          </section>
-
-          <section id="settings-data-locations" className="settings-panel" tabIndex={-1} aria-labelledby="settings-data-locations-title">
-            {savedFlagFor("settings-data-locations")}
-            <div className="settings-panel-head">
-              <h4 id="settings-data-locations-title">{t("settings.dataLocations")}</h4>
-              <div className="settings-panel-description">{t("settings.dataLocationsDescription")}</div>
-            </div>
-            {/*
-             * 三条提示挂在节首、紧挨着「更改位置…」上方（轮67 R67-WP7）。
-             * 挂在节尾时真机量到两个毛病：① 提示顶边落在可视区外 86px；② 接上「出现即滚进可视区」
-             * 之后仍然差 23px——迁移成功后 refreshDataSurfaces() 才落地，它上方那 7 行路径长高，
-             * 把刚滚进框的提示又顶了出去（关闭键正好被裁掉）。
-             * 挂到节首让「提示之上只有静态标题」，迟到的内容一律在它下方生长，落点就稳了；
-             * 与 AppDataBackupPanel 的提示位也同口径。
-             */}
-            {restartNotice && (
-              /*
-               * 关闭键挂在 div 上、不挂进 label（轮67 R67-WP9 量过 label 的代价：整行 accname
-               * 会把按钮的 × 也算进去）。tone 与播报语义一个字不动，只多一条「我看完了」的出口——
-               * 这条提示原先没有任何关闭手段，重启前它一直占着界面。
-               */
-              <div ref={restartNoticeRef} className="test-msg warn" {...statusMessageProps("info")}>
-                <span className="test-msg-text">{restartNotice}</span>
                 <button
                   type="button"
-                  className="test-msg-close"
-                  title={closeLabel}
-                  aria-label={closeLabel}
-                  onClick={() => setRestartNotice("")}
+                  className="btn btn-primary"
+                  disabled={credentialBusy || credentialPending === 0}
+                  onClick={runCredentialMigration}
                 >
-                  ×
+                  <BusyLabel busy={credentialBusy} idle={t("settings.migrateCredentials")} busyText={t("settings.migratingCredentials")} />
                 </button>
               </div>
-            )}
-            {dataRootError && (
-              <div ref={dataRootErrorRef} className="inline-error" role="alert">
-                {t("settings.dataRootActionFailed", { error: dataRootError })}
-              </div>
-            )}
-            {openFolderError && (
-              <div ref={openFolderErrorRef} className="inline-error" role="alert">
-                {t("settings.openFolderFailed", { error: openFolderError })}
-              </div>
-            )}
-            {/* 运行形态：便携版跟着 exe 走、安装版落系统用户数据目录，出问题时第一件要看的就是
-                「它到底命中了哪一档解析规则」，所以档位、判定依据和备注都摆在这一层，不藏进 tooltip。 */}
-            {runtimeLayout && (
-              <div className="settings-setting-row settings-data-root-row">
-                <div>
-                  <strong>{t("settings.dataRootRuntime")}</strong>
-                  <div className="settings-data-root-facts">
-                    <span>
-                      {t("settings.dataRootMode")}：
-                      <code>{t(`settings.dataRootMode${runtimeLayout.mode.charAt(0).toUpperCase()}${runtimeLayout.mode.slice(1)}`)}</code>
-                    </span>
-                    <span>
-                      {t("settings.dataRootSource")}：
-                      <code>{t(DATA_ROOT_SOURCE_KEYS[runtimeLayout.source] ?? "settings.dataRootSourceUnknown")}</code>
-                    </span>
-                  </div>
-                  {(runtimeLayout.notes?.length ?? 0) > 0 && (
-                    <ul className="settings-data-root-notes">
-                      {runtimeLayout.notes.map((note) => (
-                        <li key={note}>{note}</li>
-                      ))}
-                    </ul>
-                  )}
+              {credentialSummary && (
+                <div className="test-msg ok" {...statusMessageProps("success")}>
+                  <span className="test-msg-text">
+                    {t("settings.credentialMigrationSummary", {
+                      migrated: credentialSummary.migrated,
+                      unsupported: credentialSummary.unsupported,
+                      failed: credentialSummary.failed,
+                    })}
+                  </span>
                 </div>
-                <div className="settings-data-location-actions">
-                  {/* 轮74 A4：这三颗原先忙时只禁用、不换文案，点下去 1~3s 屏幕上没有任何「在进行」的信号。
+              )}
+              {credentialError && <InlineError title={t("settings.credentialMigrationFailed")} message={credentialError} />}
+              <div className="settings-quiet-notes">
+                <p>{t("settings.credentialsVaultNoteOs")}</p>
+                <p>{t("settings.credentialsVaultNoteRef")}</p>
+                <p>{t("settings.credentialsVaultNoteRepeat")}</p>
+              </div>
+            </section>
+          )}
+
+          {activeSection === "settings-backup" && (
+            <section
+              id="settings-backup-panel"
+              className="settings-panel settings-backup"
+              role="tabpanel"
+              aria-labelledby="settings-backup-title"
+              tabIndex={-1}
+            >
+              {savedFlagFor("settings-backup")}
+              <div className="settings-panel-head">
+                <h4 id="settings-backup-title">{t("settings.backup")}</h4>
+                <div className="settings-panel-description">{t("settings.backupDescription")}</div>
+              </div>
+              {docInfo && (
+                <div className="settings-setting-row settings-data-file-row">
+                  <div>
+                    <strong>{t("settings.dataFile")}</strong>
+                    <div className="settings-panel-description">{t("settings.dataFileDescription")}</div>
+                  </div>
+                  <div className="data-file-info">
+                    {/* 路径可复制（轮72 R-B5）：这一节右边七行数据位置每行都有复制键，
+                      偏偏最该抄的主数据文件路径没有——排查问题时用户要的正是这一串。 */}
+                    <div className="settings-data-file-path">
+                      <span>{t("settings.dataFilePath")}</span>
+                      <code>{docInfo.path || t("settings.dataFileNone")}</code>
+                      {!!docInfo.path && (
+                        <CopyButton text={docInfo.path} ariaLabel={t("settings.copyPathAria", { name: t("settings.dataFile") })} />
+                      )}
+                    </div>
+                    {docInfo.savedAt && (
+                      <div>
+                        {t("settings.dataFileLastSaved")}: {formatDateTime(docInfo.savedAt)}
+                      </div>
+                    )}
+                    {lastBackupAt ? (
+                      <div>
+                        {t("settings.dataFileLastBackup")}: {formatDateTime(lastBackupAt)}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+              <AppDataBackupPanel onActivitiesChange={setBackupActivities} />
+              <div className="settings-setting-row settings-danger-zone">
+                <div>
+                  <strong>{t("settings.dangerZone")}</strong>
+                  <div className="settings-panel-description">{t("settings.clearHistoryHint")}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-danger"
+                  onClick={() => askConfirm(t("settings.clearLocalHistory"), t("operationHistory.confirmClear"), clearOperationHistory)}
+                >
+                  {t("settings.clearLocalHistory")}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {activeSection === "settings-data-locations" && (
+            <section
+              id="settings-data-locations-panel"
+              className="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-data-locations-title"
+              tabIndex={-1}
+            >
+              {savedFlagFor("settings-data-locations")}
+              <div className="settings-panel-head">
+                <h4 id="settings-data-locations-title">{t("settings.dataLocations")}</h4>
+                <div className="settings-panel-description">{t("settings.dataLocationsDescription")}</div>
+              </div>
+              {/*
+               * 三条提示挂在节首、紧挨着「更改位置…」上方（轮67 R67-WP7）。
+               * 挂在节尾时真机量到两个毛病：① 提示顶边落在可视区外 86px；② 接上「出现即滚进可视区」
+               * 之后仍然差 23px——迁移成功后 refreshDataSurfaces() 才落地，它上方那 7 行路径长高，
+               * 把刚滚进框的提示又顶了出去（关闭键正好被裁掉）。
+               * 挂到节首让「提示之上只有静态标题」，迟到的内容一律在它下方生长，落点就稳了；
+               * 与 AppDataBackupPanel 的提示位也同口径。
+               */}
+              {restartNotice && (
+                /*
+                 * 关闭键挂在 div 上、不挂进 label（轮67 R67-WP9 量过 label 的代价：整行 accname
+                 * 会把按钮的 × 也算进去）。tone 与播报语义一个字不动，只多一条「我看完了」的出口——
+                 * 这条提示原先没有任何关闭手段，重启前它一直占着界面。
+                 */
+                <div ref={restartNoticeRef} className="test-msg warn" {...statusMessageProps("info")}>
+                  <span className="test-msg-text">{restartNotice}</span>
+                  <button
+                    type="button"
+                    className="test-msg-close"
+                    title={closeLabel}
+                    aria-label={closeLabel}
+                    onClick={() => setRestartNotice("")}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+              {dataRootError && (
+                <div ref={dataRootErrorRef} className="inline-error" role="alert">
+                  {t("settings.dataRootActionFailed", { error: dataRootError })}
+                </div>
+              )}
+              {openFolderError && (
+                <div ref={openFolderErrorRef} className="inline-error" role="alert">
+                  {t("settings.openFolderFailed", { error: openFolderError })}
+                </div>
+              )}
+              {/* 运行形态：便携版跟着 exe 走、安装版落系统用户数据目录，出问题时第一件要看的就是
+                「它到底命中了哪一档解析规则」，所以档位、判定依据和备注都摆在这一层，不藏进 tooltip。 */}
+              {runtimeLayout && (
+                <div className="settings-setting-row settings-data-root-row">
+                  <div>
+                    <strong>{t("settings.dataRootRuntime")}</strong>
+                    <div className="settings-data-root-facts">
+                      <span>
+                        {t("settings.dataRootMode")}：
+                        <code>{t(`settings.dataRootMode${runtimeLayout.mode.charAt(0).toUpperCase()}${runtimeLayout.mode.slice(1)}`)}</code>
+                      </span>
+                      <span>
+                        {t("settings.dataRootSource")}：
+                        <code>{t(DATA_ROOT_SOURCE_KEYS[runtimeLayout.source] ?? "settings.dataRootSourceUnknown")}</code>
+                      </span>
+                    </div>
+                    {(runtimeLayout.notes?.length ?? 0) > 0 && (
+                      <ul className="settings-data-root-notes">
+                        {runtimeLayout.notes.map((note) => (
+                          <li key={note}>{note}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="settings-data-location-actions">
+                    {/* 轮74 A4：这三颗原先忙时只禁用、不换文案，点下去 1~3s 屏幕上没有任何「在进行」的信号。
                       dataRootBusy 是三条流程（更改 / 迁移 / 回退）共用的闸，信号只许挂在真在忙的那颗上，
                       否则点「回退」时「更改位置…」也跟着亮。 */}
-                  <button type="button" className="btn btn-ghost btn-sm" disabled={dataRootBusy} onClick={() => void runChangeDataRoot()}>
-                    <BusyLabel
-                      busy={dataRootPhase === "change" || dataRootPhase === "migrate"}
-                      idle={t("settings.dataRootChange")}
-                      busyText={t("settings.changingDataRoot")}
-                    />
-                  </button>
-                  {rollbackStatus?.available && (
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={dataRootBusy} onClick={askRollbackDataRoot}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={dataRootBusy}
+                      onClick={() => void runChangeDataRoot()}
+                    >
                       <BusyLabel
-                        busy={dataRootPhase === "rollback"}
-                        idle={t("settings.dataRootRollback")}
-                        busyText={t("settings.rollingBackDataRoot")}
+                        busy={dataRootPhase === "change" || dataRootPhase === "migrate"}
+                        idle={t("settings.dataRootChange")}
+                        busyText={t("settings.changingDataRoot")}
                       />
                     </button>
-                  )}
+                    {rollbackStatus?.available && (
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={dataRootBusy} onClick={askRollbackDataRoot}>
+                        <BusyLabel
+                          busy={dataRootPhase === "rollback"}
+                          idle={t("settings.dataRootRollback")}
+                          busyText={t("settings.rollingBackDataRoot")}
+                        />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-            {dataLocations ? (
-              <div className="settings-data-locations">
-                {dataLocations.entries.map((entry) => {
-                  const rowName = t(`settings.dataLoc${entry.key.charAt(0).toUpperCase()}${entry.key.slice(1)}`);
-                  return (
-                    <div key={entry.key} className="settings-setting-row">
-                      <div>
-                        <strong>
-                          {rowName}
-                          {!entry.exists && <span className="settings-data-location-missing">{t("settings.dataLocMissing")}</span>}
-                        </strong>
-                        <div className="settings-data-location-path" title={entry.path}>
-                          <code>{entry.path}</code>
+              )}
+              {dataLocations ? (
+                <div className="settings-data-locations">
+                  {dataLocations.entries.map((entry) => {
+                    const rowName = t(`settings.dataLoc${entry.key.charAt(0).toUpperCase()}${entry.key.slice(1)}`);
+                    return (
+                      <div key={entry.key} className="settings-setting-row">
+                        <div>
+                          <strong>
+                            {rowName}
+                            {!entry.exists && <span className="settings-data-location-missing">{t("settings.dataLocMissing")}</span>}
+                          </strong>
+                          <div className="settings-data-location-path" title={entry.path}>
+                            <code>{entry.path}</code>
+                          </div>
                         </div>
-                      </div>
-                      {/*
+                        {/*
                         轮67 R67-WP5：7 行 14 颗按钮原先的可访问名全是「复制」「打开」各刷 7 遍
                         （真机 aria-label 全 null），键盘走到第 34 颗时听不出这是日志目录还是备份快照。
                         可见文字一个字不动，只给读屏点名是哪一行；按 WCAG 2.5.3 把可见文字含在名字里。
                       */}
-                      <div className="settings-data-location-actions">
-                        <CopyButton text={entry.path} ariaLabel={t("settings.copyPathAria", { name: rowName })} />
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          aria-label={t("settings.openFolderAria", { name: rowName })}
-                          disabled={openFolderBusy || !entry.exists}
-                          onClick={() => {
-                            if (openFolderBusy || !entry.exists) return;
-                            void runOpenDataFolder(entry.key);
-                          }}
-                        >
-                          <BusyLabel
-                            busy={openingFolderKey === entry.key}
-                            idle={t("settings.openFolder")}
-                            busyText={t("settings.openingFolder")}
-                          />
-                        </button>
+                        <div className="settings-data-location-actions">
+                          <CopyButton text={entry.path} ariaLabel={t("settings.copyPathAria", { name: rowName })} />
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            aria-label={t("settings.openFolderAria", { name: rowName })}
+                            disabled={openFolderBusy || !entry.exists}
+                            onClick={() => {
+                              if (openFolderBusy || !entry.exists) return;
+                              void runOpenDataFolder(entry.key);
+                            }}
+                          >
+                            <BusyLabel
+                              busy={openingFolderKey === entry.key}
+                              idle={t("settings.openFolder")}
+                              busyText={t("settings.openingFolder")}
+                            />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="settings-panel-note">{t("settings.dataLocationsUnavailable")}</div>
-            )}
-            {revisionPolicy && (
-              <div className="settings-setting-row">
-                <div>
-                  <strong>{t("settings.revisionKeep")}</strong>
-                  <div className="settings-panel-description">
-                    {t("settings.revisionKeepHint", { min: revisionPolicy.minKeepPerKey, max: revisionPolicy.maxKeepPerKey })}
-                  </div>
-                  <div className="settings-data-root-facts">
-                    <span>{revisionKeepSourceCopy(revisionPolicy)}</span>
-                    <span>{t("settings.revisionFactsPinned", { count: revisionPolicy.pinnedCount })}</span>
-                    <span>{t("settings.revisionPruneOverQuota", { count: revisionPolicy.unpinnedOverQuota })}</span>
-                  </div>
+                    );
+                  })}
                 </div>
-                <div className="settings-data-location-actions">
-                  <NumberField
-                    value={revisionKeepDraft}
-                    onChange={setRevisionKeepDraft}
-                    min={revisionPolicy.minKeepPerKey}
-                    max={revisionPolicy.maxKeepPerKey}
-                    fallback={revisionPolicy.defaultKeepPerKey}
-                    validate={validateRevisionKeep}
-                    ariaLabel={t("settings.revisionKeep")}
-                    disabled={revisionKeepBusy}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    disabled={revisionKeepBusy || revisionPruneBusy || validateRevisionKeep(revisionKeepDraft) !== undefined}
-                    onClick={() => void runSaveRevisionKeep()}
-                  >
-                    <BusyLabel busy={revisionKeepBusy} idle={t("settings.revisionKeepSave")} busyText={t("settings.revisionKeepSaving")} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    disabled={revisionPruneBusy || revisionKeepBusy}
-                    onClick={() =>
-                      askConfirm(t("settings.revisionPrune"), t("settings.confirmPruneRevisions"), () => void runPruneRevisionsByPolicy(), [
-                        t("settings.revisionPruneOverQuota", { count: revisionPolicy.unpinnedOverQuota }),
-                        t("settings.revisionFactsServerUntouched"),
-                      ])
-                    }
-                  >
-                    <BusyLabel busy={revisionPruneBusy} idle={t("settings.revisionPrune")} busyText={t("settings.revisionPruning")} />
-                  </button>
-                </div>
+              ) : (
+                <div className="settings-panel-note">{t("settings.dataLocationsUnavailable")}</div>
+              )}
+              <div className="settings-quiet-notes settings-data-locations-notes">
+                <p>{t("settings.dataLocationsFlowHint")}</p>
+                <p>{t("settings.dataLocationsCleanupHint")}</p>
               </div>
-            )}
-            {revisionKeepResult === "saved" && (
-              <div ref={revisionKeepOkRef} className="test-msg ok" {...statusMessageProps("success")}>
-                {t("settings.revisionKeepSaved", { count: revisionPolicy?.keepPerKey ?? 0 })}
+            </section>
+          )}
+          {activeSection === "settings-diagnostics" && (
+            <section
+              id="settings-diagnostics-panel"
+              className="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-diagnostics-title"
+              tabIndex={-1}
+            >
+              {savedFlagFor("settings-diagnostics")}
+              <div className="settings-panel-head">
+                <h4 id="settings-diagnostics-title">{t("settings.mcpTitle")}</h4>
+                <div className="settings-panel-description">{t("settings.mcpHint")}</div>
               </div>
-            )}
-            {revisionKeepResult === "clamped" && (
-              <div ref={revisionKeepOkRef} className="test-msg warn" {...statusMessageProps("info")}>
-                {t("settings.revisionKeepSourceOutOfRange")}
+              <McpDiagnosticsPanel />
+            </section>
+          )}
+
+          {activeSection === "settings-developer" && (
+            <section
+              id="settings-developer-panel"
+              className="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-developer-title"
+              tabIndex={-1}
+            >
+              {savedFlagFor("settings-developer")}
+              <div className="settings-panel-head">
+                <h4 id="settings-developer-title">{t("settings.developer")}</h4>
+                <div className="settings-panel-description">{t("settings.developerDescription")}</div>
               </div>
-            )}
-            {revisionKeepError && (
-              <InlineError title={t("settings.revisionKeepFailed")} message={revisionKeepError} containerRef={revisionKeepErrorRef} />
-            )}
-            {revisionPruneResult === "done" && (
-              <div ref={revisionPruneOkRef} className="test-msg ok" {...statusMessageProps("success")}>
-                {t("settings.revisionPruneDone", { count: revisionPruneRemoved })}
-              </div>
-            )}
-            {revisionPruneResult === "none" && (
-              <div ref={revisionPruneOkRef} className="test-msg ok" {...statusMessageProps("success")}>
-                {t("settings.revisionPruneNone")}
-              </div>
-            )}
-            {revisionPruneError && (
-              <InlineError title={t("settings.revisionPruneFailed")} message={revisionPruneError} containerRef={revisionPruneErrorRef} />
-            )}
-            {/*
-             * 本机版本历史的体量与清除入口（R57-WP14）。行标题用动作名而不是数据名：
-             * 上面清单里已经有一行叫「本机版本历史」（那是文件位置），再来同名的一行
-             * 就成了两行一个名字，用户分不清哪行才是能按的。形状照「清理缓存」那行抄：
-             * 标题 = 动作、说明 = 后果、右侧 = 一颗同名的键。
-             */}
-            {revisionFacts && (
               <div className="settings-setting-row settings-danger-zone">
                 <div>
-                  <strong>{t("settings.clearRevisions")}</strong>
-                  <div className="settings-panel-description">{t("settings.revisionHistoryHint")}</div>
-                  <div className="settings-data-root-facts">
-                    <span>{t("settings.revisionFactsRecords", { count: revisionFacts.records })}</span>
-                    <span>{t("settings.revisionFactsKeys", { count: revisionFacts.keys })}</span>
-                    <span>{t("settings.revisionFactsSize", { size: formatBytes(revisionFacts.sizeBytes) })}</span>
-                    <span>{t("settings.revisionFactsKeep", { count: revisionFacts.keepPerKey })}</span>
-                    {revisionFacts.pinnedCount > 0 && (
-                      <span>{t("settings.revisionFactsPinned", { count: revisionFacts.pinnedCount })}</span>
-                    )}
+                  <strong>{t("settings.clearCache")}</strong>
+                  <div className="settings-panel-description">{t("settings.clearCacheHint")}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-danger"
+                  disabled={cacheBusy}
+                  onClick={() => askConfirm(t("settings.clearCache"), t("settings.confirmClearCache"), () => void runClearCache())}
+                >
+                  <BusyLabel busy={cacheBusy} idle={t("settings.clearCache")} busyText={t("settings.clearingCache")} />
+                </button>
+              </div>
+              {cacheResult === "ok" && (
+                <div className="test-msg ok" {...statusMessageProps("success")}>
+                  {t("settings.clearCacheSuccess")}
+                </div>
+              )}
+              {cacheResult === "fail" && cacheError && (
+                <InlineError title={t("settings.clearCacheFailed")} message={cacheError} containerRef={cacheErrorRef} />
+              )}
+              {dataLocations?.entries.find((entry) => entry.key === "revisions") && (
+                <div className="settings-panel-note settings-revision-path">
+                  <span>{t("settings.dataLocRevisions")}</span>{" "}
+                  <code>{dataLocations.entries.find((entry) => entry.key === "revisions")!.path}</code>
+                </div>
+              )}
+              {revisionPolicy && (
+                <div className="settings-setting-row">
+                  <div>
+                    <strong>{t("settings.revisionKeep")}</strong>
+                    <div className="settings-panel-description">
+                      {t("settings.revisionKeepHint", { min: revisionPolicy.minKeepPerKey, max: revisionPolicy.maxKeepPerKey })}
+                    </div>
+                    <div className="settings-data-root-facts">
+                      <span>{revisionKeepSourceCopy(revisionPolicy)}</span>
+                      <span>{t("settings.revisionFactsPinned", { count: revisionPolicy.pinnedCount })}</span>
+                      <span>{t("settings.revisionPruneOverQuota", { count: revisionPolicy.unpinnedOverQuota })}</span>
+                    </div>
+                  </div>
+                  <div className="settings-data-location-actions">
+                    <NumberField
+                      value={revisionKeepDraft}
+                      onChange={setRevisionKeepDraft}
+                      min={revisionPolicy.minKeepPerKey}
+                      max={revisionPolicy.maxKeepPerKey}
+                      fallback={revisionPolicy.defaultKeepPerKey}
+                      validate={validateRevisionKeep}
+                      ariaLabel={t("settings.revisionKeep")}
+                      disabled={revisionKeepBusy}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={revisionKeepBusy || revisionPruneBusy || validateRevisionKeep(revisionKeepDraft) !== undefined}
+                      onClick={() => void runSaveRevisionKeep()}
+                    >
+                      <BusyLabel
+                        busy={revisionKeepBusy}
+                        idle={t("settings.revisionKeepSave")}
+                        busyText={t("settings.revisionKeepSaving")}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={revisionPruneBusy || revisionKeepBusy}
+                      onClick={() =>
+                        askConfirm(
+                          t("settings.revisionPrune"),
+                          t("settings.confirmPruneRevisions"),
+                          () => void runPruneRevisionsByPolicy(),
+                          [
+                            t("settings.revisionPruneOverQuota", { count: revisionPolicy.unpinnedOverQuota }),
+                            t("settings.revisionFactsServerUntouched"),
+                          ]
+                        )
+                      }
+                    >
+                      <BusyLabel busy={revisionPruneBusy} idle={t("settings.revisionPrune")} busyText={t("settings.revisionPruning")} />
+                    </button>
                   </div>
                 </div>
-                <div className="settings-data-location-actions">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-danger"
-                    disabled={revisionBusy}
-                    onClick={() =>
-                      askConfirm(t("settings.clearRevisions"), t("settings.confirmClearRevisions"), () => void runClearConfigRevisions(), [
-                        t("settings.revisionFactsRecords", { count: revisionFacts.records }),
-                        t("settings.revisionFactsSize", { size: formatBytes(revisionFacts.sizeBytes) }),
-                        t("settings.revisionFactsServerUntouched"),
-                      ])
-                    }
-                  >
-                    <BusyLabel busy={revisionBusy} idle={t("settings.clearRevisions")} busyText={t("settings.clearingRevisions")} />
-                  </button>
+              )}
+              {revisionKeepResult === "saved" && (
+                <div ref={revisionKeepOkRef} className="test-msg ok" {...statusMessageProps("success")}>
+                  {t("settings.revisionKeepSaved", { count: revisionPolicy?.keepPerKey ?? 0 })}
                 </div>
-              </div>
-            )}
-            {/* 原生侧在但读不到体量（旧 Go 二进制没有这颗绑定）才补一句说明：
+              )}
+              {revisionKeepResult === "clamped" && (
+                <div ref={revisionKeepOkRef} className="test-msg warn" {...statusMessageProps("info")}>
+                  {t("settings.revisionKeepSourceOutOfRange")}
+                </div>
+              )}
+              {revisionKeepError && (
+                <InlineError title={t("settings.revisionKeepFailed")} message={revisionKeepError} containerRef={revisionKeepErrorRef} />
+              )}
+              {revisionPruneResult === "done" && (
+                <div ref={revisionPruneOkRef} className="test-msg ok" {...statusMessageProps("success")}>
+                  {t("settings.revisionPruneDone", { count: revisionPruneRemoved })}
+                </div>
+              )}
+              {revisionPruneResult === "none" && (
+                <div ref={revisionPruneOkRef} className="test-msg ok" {...statusMessageProps("success")}>
+                  {t("settings.revisionPruneNone")}
+                </div>
+              )}
+              {revisionPruneError && (
+                <InlineError title={t("settings.revisionPruneFailed")} message={revisionPruneError} containerRef={revisionPruneErrorRef} />
+              )}
+              {/*
+               * 本机版本历史的体量与清除入口（R57-WP14）。行标题用动作名而不是数据名：
+               * 上面清单里已经有一行叫「本机版本历史」（那是文件位置），再来同名的一行
+               * 就成了两行一个名字，用户分不清哪行才是能按的。形状照「清理缓存」那行抄：
+               * 标题 = 动作、说明 = 后果、右侧 = 一颗同名的键。
+               */}
+              {revisionFacts && (
+                <div className="settings-setting-row settings-danger-zone">
+                  <div>
+                    <strong>{t("settings.clearRevisions")}</strong>
+                    <div className="settings-panel-description">{t("settings.revisionHistoryHint")}</div>
+                    <div className="settings-data-root-facts">
+                      <span>{t("settings.revisionFactsRecords", { count: revisionFacts.records })}</span>
+                      <span>{t("settings.revisionFactsKeys", { count: revisionFacts.keys })}</span>
+                      <span>{t("settings.revisionFactsSize", { size: formatBytes(revisionFacts.sizeBytes) })}</span>
+                      <span>{t("settings.revisionFactsKeep", { count: revisionFacts.keepPerKey })}</span>
+                      {revisionFacts.pinnedCount > 0 && (
+                        <span>{t("settings.revisionFactsPinned", { count: revisionFacts.pinnedCount })}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="settings-data-location-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-danger"
+                      disabled={revisionBusy}
+                      onClick={() =>
+                        askConfirm(
+                          t("settings.clearRevisions"),
+                          t("settings.confirmClearRevisions"),
+                          () => void runClearConfigRevisions(),
+                          [
+                            t("settings.revisionFactsRecords", { count: revisionFacts.records }),
+                            t("settings.revisionFactsSize", { size: formatBytes(revisionFacts.sizeBytes) }),
+                            t("settings.revisionFactsServerUntouched"),
+                          ]
+                        )
+                      }
+                    >
+                      <BusyLabel busy={revisionBusy} idle={t("settings.clearRevisions")} busyText={t("settings.clearingRevisions")} />
+                    </button>
+                  </div>
+                </div>
+              )}
+              {/* 原生侧在但读不到体量（旧 Go 二进制没有这颗绑定）才补一句说明：
                 纯浏览器构建里连数据位置都不可用，上面已经说过一次，不该在这儿再念一遍。 */}
-            {dataLocations && !revisionFacts && <div className="settings-panel-note">{t("settings.revisionFactsUnavailable")}</div>}
-            {revisionResult === "ok" && (
-              <div ref={revisionOkRef} className="test-msg ok" {...statusMessageProps("success")}>
-                {t("settings.clearRevisionsSuccess")}
-              </div>
-            )}
-            {revisionError && (
-              <InlineError title={t("settings.clearRevisionsFailed")} message={revisionError} containerRef={revisionErrorRef} />
-            )}
-          </section>
-          <section id="settings-diagnostics" className="settings-panel" tabIndex={-1} aria-labelledby="settings-diagnostics-title">
-            {savedFlagFor("settings-diagnostics")}
-            <div className="settings-panel-head">
-              <h4 id="settings-diagnostics-title">{t("settings.mcpTitle")}</h4>
-              <div className="settings-panel-description">{t("settings.mcpHint")}</div>
-            </div>
-            <McpDiagnosticsPanel />
-          </section>
-
-          <section id="settings-developer" className="settings-panel" tabIndex={-1} aria-labelledby="settings-developer-title">
-            {savedFlagFor("settings-developer")}
-            <div className="settings-panel-head">
-              <h4 id="settings-developer-title">{t("settings.developer")}</h4>
-              <div className="settings-panel-description">{t("settings.developerDescription")}</div>
-            </div>
-            <div className="settings-setting-row settings-danger-zone">
-              <div>
-                <strong>{t("settings.clearCache")}</strong>
-                <div className="settings-panel-description">{t("settings.clearCacheHint")}</div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-danger"
-                disabled={cacheBusy}
-                onClick={() => askConfirm(t("settings.clearCache"), t("settings.confirmClearCache"), () => void runClearCache())}
-              >
-                <BusyLabel busy={cacheBusy} idle={t("settings.clearCache")} busyText={t("settings.clearingCache")} />
-              </button>
-            </div>
-            {cacheResult === "ok" && (
-              <div className="test-msg ok" {...statusMessageProps("success")}>
-                {t("settings.clearCacheSuccess")}
-              </div>
-            )}
-            {cacheResult === "fail" && cacheError && (
-              <InlineError title={t("settings.clearCacheFailed")} message={cacheError} containerRef={cacheErrorRef} />
-            )}
-          </section>
+              {dataLocations && !revisionFacts && <div className="settings-panel-note">{t("settings.revisionFactsUnavailable")}</div>}
+              {revisionResult === "ok" && (
+                <div ref={revisionOkRef} className="test-msg ok" {...statusMessageProps("success")}>
+                  {t("settings.clearRevisionsSuccess")}
+                </div>
+              )}
+              {revisionError && (
+                <InlineError title={t("settings.clearRevisionsFailed")} message={revisionError} containerRef={revisionErrorRef} />
+              )}
+            </section>
+          )}
         </div>
       </div>
 

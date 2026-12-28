@@ -28,7 +28,7 @@ describe("translate() 占位替换", () => {
   it("同一个占位出现多次时全部替换", () => {
     useLocale("zh-CN");
     expect(translate("credentials.statusUnresolvable", { ref: "$'ref", status: "missing" })).toBe(
-      "凭据 $'ref 当前状态为 missing，无法从系统凭据库读取"
+      "凭据 $'ref 当前状态为 missing，无法从应用凭据库读取"
     );
   });
 

@@ -40,7 +40,7 @@ describe("提示落点单一出口（轮67 R67-WP1）", () => {
     const calls = [...panel.matchAll(/useKeepVisible</g)].length;
     expect(calls, "status / error 两条通道各要一次 useKeepVisible").toBeGreaterThanOrEqual(2);
     expect(panel, "状态提示的根节点没挂引用").toMatch(/<div ref=\{statusRef\} className=\{`test-msg/);
-    expect(panel, "错误提示没把引用交给 InlineError").toMatch(/<InlineError containerRef=\{errorRef\}/);
+    expect(panel, "错误提示没把引用交给 InlineError").toMatch(/<InlineError\s+containerRef=\{errorRef\}/);
   });
 
   it("InlineError 的引用落在 alert 根节点上，不多套包裹层", () => {
@@ -73,16 +73,15 @@ describe("提示落点单一出口（轮67 R67-WP1）", () => {
       settings.match(/<div (?:ref=\{\w+Ref\} )?className="inline-error" role="alert"/g),
       "有短提示的 alert 根节点不是 <div 本体（套包裹层了？）"
     ).toHaveLength(2);
-    expect(
-      settings,
-      "清理缓存失败改走 InlineError 后，引用仍要交给组件（组件把它落在 alert 根节点上）"
-    ).toMatch(/<InlineError[^\n]*containerRef=\{cacheErrorRef\}/);
+    expect(settings, "清理缓存失败改走 InlineError 后，引用仍要交给组件（组件把它落在 alert 根节点上）").toMatch(
+      /<InlineError[^\n]*containerRef=\{cacheErrorRef\}/
+    );
     expect([...settings.matchAll(/scrollIntoView\(/g)], "设置页绕开 hook 自己写了一次滚动").toHaveLength(0);
   });
 
   it("lib 模块保住绘制前、nearest、减少动效与可用性判空", () => {
     expect(lib, "退回 useEffect 会先看见一帧空白再跳").toContain("useLayoutEffect");
-    expect(lib, 'block 不是 nearest：已经可见时也会把内容重新对齐，等于抢用户的滚动位置').toMatch(/block:\s*"nearest"/);
+    expect(lib, "block 不是 nearest：已经可见时也会把内容重新对齐，等于抢用户的滚动位置").toMatch(/block:\s*"nearest"/);
     expect(lib, "滚动动效没走全站同一把尺").toMatch(/behavior:\s*scrollBehavior\(\)/);
     expect(lib, "缺 scrollIntoView 的宿主（jsdom / 老 WebView）会直接抛错").toMatch(/typeof el\.scrollIntoView !== "function"/);
   });

@@ -487,7 +487,6 @@ describe("DiffPanel 外部搜索词的定位（轮56）", () => {
       format: "TEXT",
       ignoreRules: rules,
       ignoreDataId: "app.yaml",
-      showIgnoredRows: true,
     });
     expect(document.querySelector(".stat-add")).toHaveTextContent("+0 新增");
     expect(document.querySelector(".stat-del")).toHaveTextContent("−0 删除");
@@ -505,7 +504,7 @@ describe("DiffPanel 外部搜索词的定位（轮56）", () => {
     expect(screen.getByText("changed")).toBeInTheDocument();
   });
 
-  it("一侧独有的键被忽略也算无差异；关闭显示只隐藏行、不改变已忽略统计", () => {
+  it("一侧独有的键被忽略也算无差异；被忽略的行始终保留原文和已忽略徽标", () => {
     const rules = [{ id: "r1", pattern: "legacy.*", onlyDataId: "", reason: "", enabled: true }];
     const props = {
       leftLabel: "left",
@@ -516,18 +515,20 @@ describe("DiffPanel 外部搜索词的定位（轮56）", () => {
       ignoreRules: rules,
       ignoreDataId: "app.yaml",
     };
-    const view = renderDiffPanel({ ...props, showIgnoredRows: true });
+    const view = renderDiffPanel(props);
     expect(document.querySelector(".diff-same")).toHaveTextContent("两侧内容完全一致");
     expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");
     expect(document.querySelector(".diff-row.ignored")?.textContent).toContain("legacy.password");
     expect(document.querySelector(".diff-row.ignored")?.classList.contains("del")).toBe(false);
+    expect(document.querySelectorAll(".diff-ignored-tag").length).toBeGreaterThanOrEqual(1);
 
     view.rerender(
       <I18nProvider>
-        <DiffPanel {...props} showIgnoredRows={false} />
+        <DiffPanel {...props} />
       </I18nProvider>
     );
-    expect(screen.queryByText("legacy.password")).toBeNull();
+    expect(screen.getByText("legacy.password")).toBeInTheDocument();
+    expect(document.querySelector(".diff-row.ignored")).not.toBeNull();
     expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");
   });
 
@@ -557,7 +558,6 @@ describe("DiffPanel 外部搜索词的定位（轮56）", () => {
       format: "YAML",
       leftIgnoredRules: [undefined, rule, undefined],
       rightIgnoredRules: [undefined, rule, undefined],
-      showIgnoredRows: true,
     });
     expect(document.querySelector(".diff-same")).toHaveTextContent("两侧内容完全一致");
     expect(document.querySelector(".stat-ignored")).toHaveTextContent("已忽略 1 项（按无差异显示）");

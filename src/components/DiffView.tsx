@@ -18,7 +18,7 @@ import {
 } from "../store/connections";
 import { connectionLabel, environmentLabel, localizeDefaultName, sourceLabel } from "../lib/defaultNameCopy";
 import { useSettings } from "../lib/useSettings";
-import { addRuleToIgnorePreset, setActiveIgnorePreset, updateIgnoreKeySettings } from "../store/settings";
+import { addRuleToIgnorePreset, setActiveIgnorePreset } from "../store/settings";
 import { filterIgnoredLines, resolvePreparedView } from "../lib/ignoreKeyRules";
 import { resolveIgnorePreset } from "../lib/ignoreKeyPresets";
 import { openIgnorePresetSettings } from "../lib/ignorePresetNavigation";
@@ -814,7 +814,6 @@ function SourcePicker({
 export default function DiffView({ active = true, connections, onConnectionsChange, initialParams, onInitialParamsConsumed, onStartApply, focusStep, onFocusStepConsumed, autoCompareOnRestore = false }: Props) {
   const { t } = useTranslation();
   const settings = useSettings();
-  const ignoreShowRows = settings.ignoreKeyRules.showIgnored;
   const initialDiffStateRef = useRef<InitialDiffState | null>(null);
   if (!initialDiffStateRef.current) initialDiffStateRef.current = initialDiffStateFromPreferences(connections);
   const [selectedProject, setSelectedProject] = useState(initialDiffStateRef.current.selectedProject);
@@ -1865,16 +1864,6 @@ export default function DiffView({ active = true, connections, onConnectionsChan
       onToggleRulesEnabled={setIgnoreRulesEnabled}
     />
   );
-  const ignoreShowControl = (
-    <label className="check-row ignore-show-toggle">
-      <input
-        type="checkbox"
-        checked={ignoreShowRows}
-        onChange={(event) => updateIgnoreKeySettings({ showIgnored: event.target.checked })}
-      />
-      <span>{t("ignoreKeys.showIgnored")}</span>
-    </label>
-  );
   const commentControlFormat = showingBatchDiff ? selectedBatchItem?.format : diffFormat;
   const commentsDisabled = mode === "key" || !isCommentFormatSupported(commentControlFormat ?? "TEXT");
   const commentsDisabledReason = mode === "key" ? t("ignoreComments.disabledKeyMode") : t("ignoreComments.disabledFormat");
@@ -1885,12 +1874,6 @@ export default function DiffView({ active = true, connections, onConnectionsChan
       disabled={commentsDisabled}
       disabledReason={commentsDisabledReason}
     />
-  );
-  const ignoreKeyControl = (
-    <div className="ignore-key-anchor ignore-preset-toolbar-anchor">
-      {presetSwitcherControl}
-      {ignoreShowControl}
-    </div>
   );
   /** diffFormat 在类型上可空（两侧都没加载时），微调的校验与格式化需要一个确定的格式。 */
   const singleTuneFormat: Format = diffFormat ?? "TEXT";
@@ -2550,7 +2533,6 @@ export default function DiffView({ active = true, connections, onConnectionsChan
                     </button>
                     <span className="merge-v2-separator" aria-hidden="true" />
                     <span className="batch-diff-count result-action-count">{t("diff.batchGenerated", { count: batchResults.length })}</span>
-                    {ignoreShowControl}
                   </div>
                   <div className="merge-v2-bottom-right">
                     <label className="diff-toggle result-action-filter">
@@ -2653,7 +2635,7 @@ export default function DiffView({ active = true, connections, onConnectionsChan
                     )}
                   </span>
                 )}
-                {ignoreKeyControl}
+                {presetSwitcherControl}
                 {ignoreCommentsControl}
                 {matchLoading && matchScan > 0 && <div className="diff-loadok">{t("diff.matchScanning", { count: matchScan })}</div>}
                 {matchGaps.length > 0 && (
@@ -2998,7 +2980,6 @@ export default function DiffView({ active = true, connections, onConnectionsChan
                           ignoreDataId={selectedBatchItem.dataId}
                           currentIgnorePresetName={presetResolution.preset.name}
                           onAddKeyToPreset={handleAddKeyToPreset}
-                          showIgnoredRows={ignoreShowRows}
                           ignoreComments={mode === "key" ? "off" : ignoreComments}
                           splitYamlDedentBlocks={
                             mode === "text" && (selectedBatchItem.leftFormat === "YAML" || selectedBatchItem.rightFormat === "YAML")
@@ -3070,7 +3051,6 @@ export default function DiffView({ active = true, connections, onConnectionsChan
                   ignoreDataId={singleIgnoreDataId}
                   currentIgnorePresetName={presetResolution.preset.name}
                   onAddKeyToPreset={handleAddKeyToPreset}
-                  showIgnoredRows={ignoreShowRows}
                   ignoreComments={mode === "key" ? "off" : ignoreComments}
                   splitYamlDedentBlocks={mode === "text" && diffFormat === "YAML"}
                   warnings={singleWarnings}

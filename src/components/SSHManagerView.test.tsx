@@ -1,11 +1,12 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, fireEvent, render, screen, within } from "../test/react";
+import { act, clickOverlay, dragFromPanelOntoOverlay, fireEvent, render, screen, within } from "../test/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import SSHManagerView from "./SSHManagerView";
-import { loadConnections } from "../store/connections";
+import { loadConnections, type Connection } from "../store/connections";
+import { loadSSHProfiles } from "../store/sshProfiles";
 
 const goApp = vi.hoisted(() => ({
   TestSSHConnection: vi.fn(),
@@ -64,12 +65,19 @@ vi.mock("../../wailsjs/go/app/App", () => goApp);
 
 class MemoryStorage {
   private values = new Map<string, string>();
+  private setCounts = new Map<string, number>();
+  failOnSet: ((key: string, value: string, attempt: number) => boolean) | null = null;
 
   getItem(key: string): string | null {
     return this.values.get(key) ?? null;
   }
 
   setItem(key: string, value: string) {
+    const attempt = (this.setCounts.get(key) ?? 0) + 1;
+    this.setCounts.set(key, attempt);
+    if (this.failOnSet?.(key, value, attempt)) {
+      throw new Error("simulated storage write failure");
+    }
     this.values.set(key, value);
   }
 
@@ -79,20 +87,178 @@ class MemoryStorage {
 
   clear() {
     this.values.clear();
+    this.setCounts.clear();
   }
 }
 
-function renderSSHManager() {
+function renderSSHManager(onConnectionsChange?: (connections: Connection[]) => void) {
   localStorage.setItem("locale", "zh-CN");
   return render(
     <I18nProvider>
-      <SSHManagerView connections={loadConnections()} />
+      <SSHManagerView connections={loadConnections()} onConnectionsChange={onConnectionsChange} />
     </I18nProvider>
   );
 }
 
 function inputByLabel(label: string): HTMLInputElement {
   return screen.getByText(label).closest("label")!.querySelector("input")!;
+}
+
+function rawList(key: string): Array<Record<string, unknown>> {
+  return JSON.parse(localStorage.getItem(key) || "[]") as Array<Record<string, unknown>>;
+}
+
+function inlinePointer(ownerId: string, field: "password" | "privateKey") {
+  return {
+    ref: `connection-ssh.${ownerId}.${field}`,
+    namespace: "connection-ssh",
+    ownerId,
+    field,
+    migratedAt: "2026-06-29T00:00:00.000Z",
+    status: "stored",
+    storage: "dpapi-file",
+  };
+}
+
+/** 种子：2 个连接引用被测档案；另有 2 个别的档案、引用目标档案的连接、内联连接和直连连接。 */
+function seedReferencedScenario({ includeOtherProfiles = true }: { includeOtherProfiles?: boolean } = {}) {
+  const base = {
+    port: 22,
+    authType: "password",
+    createdAt: "2026-06-29T00:00:00Z",
+    updatedAt: "2026-06-29T00:00:00Z",
+  };
+  const profiles = [
+    {
+      id: "ssh-prod",
+      name: "生产跳板机",
+      config: { ...base, host: "jump.example.com", username: "ops", password: "profile-secret" },
+    },
+    ...(includeOtherProfiles
+      ? [
+          {
+            id: "ssh-test",
+            name: "测试跳板机",
+            config: { ...base, port: 2222, host: "test.example.com", username: "tester", password: "target-secret" },
+          },
+          {
+            id: "ssh-corp",
+            name: "公司堡垒机",
+            config: { ...base, port: 2200, host: "corp.example.com", username: "admin", password: "corp-secret" },
+          },
+        ]
+      : []),
+  ];
+  const connections: Array<Record<string, unknown>> = [
+    {
+      id: "c_prod",
+      name: "prod",
+      projectName: "订单系统",
+      environmentName: "生产",
+      sourceName: "云上内网",
+      sourceType: "nacos",
+      baseUrl: "http://nacos.internal:8848/nacos",
+      username: "nacos-user",
+      password: "nacos-secret",
+      accessKeyId: "ak-id",
+      accessKeySecret: "ak-secret-value",
+      defaultNamespace: "public",
+      tags: ["keep-me"],
+      useProxy: true,
+      sshProfileId: "ssh-prod",
+      sshConfig: {
+        host: "legacy-a.internal",
+        port: 22,
+        username: "legacy",
+        authType: "password",
+        password: "legacy-inline-secret",
+      },
+      sshSecretRefs: {
+        password: inlinePointer("c_prod", "password"),
+        privateKey: inlinePointer("c_prod", "privateKey"),
+      },
+    },
+    {
+      id: "c_billing",
+      name: "billing",
+      projectName: "账单系统",
+      environmentName: "预发",
+      sourceName: "办公网",
+      sourceType: "nacos",
+      baseUrl: "http://nacos-billing:8848/nacos",
+      username: "billing-user",
+      password: "billing-secret",
+      defaultNamespace: "public",
+      tags: ["billing-tag"],
+      sshProfileId: "ssh-prod",
+      sshConfig: {
+        host: "legacy-b.internal",
+        port: 2200,
+        username: "legacy-b",
+        authType: "key",
+        privateKey: "legacy-inline-private-key",
+      },
+    },
+    ...(includeOtherProfiles
+      ? [
+          {
+            id: "c_test",
+            name: "test",
+            projectName: "测试项目",
+            environmentName: "测试",
+            sourceName: "测试来源",
+            sourceType: "nacos",
+            baseUrl: "http://nacos-test:8848/nacos",
+            username: "test-user",
+            password: "test-secret",
+            defaultNamespace: "public",
+            sshProfileId: "ssh-test",
+            sshConfig: {
+              host: "keep-inline-target.internal",
+              port: 22,
+              username: "target",
+              authType: "password",
+              password: "keep-inline-secret",
+            },
+          },
+          {
+            id: "c_corp",
+            name: "corp",
+            projectName: "办公系统",
+            environmentName: "生产",
+            sourceName: "办公网",
+            sourceType: "nacos",
+            baseUrl: "http://nacos-corp:8848/nacos",
+            username: "corp-user",
+            password: "corp-connection-secret",
+            defaultNamespace: "public",
+            sshProfileId: "ssh-corp",
+          },
+        ]
+      : []),
+    {
+      id: "c_direct",
+      name: "direct",
+      projectName: "默认项目",
+      environmentName: "未分组",
+      sourceName: "直连来源",
+      sourceType: "nacos",
+      baseUrl: "http://nacos-direct:8848/nacos",
+      username: "direct-user",
+      password: "direct-secret",
+      defaultNamespace: "public",
+      sshConfig: {
+        host: "direct-inline.internal",
+        port: 22,
+        username: "root",
+        authType: "password",
+        password: "direct-inline-secret",
+      },
+    },
+  ];
+  localStorage.setItem("cs.sshProfiles", JSON.stringify(profiles));
+  localStorage.setItem("cs.connections", JSON.stringify(connections));
+  return { profiles, connections };
 }
 
 describe("SSHManagerView", () => {
@@ -104,6 +270,10 @@ describe("SSHManagerView", () => {
     goApp.TestSSHConnection.mockReset();
     goApp.ProbeSSHHostKey.mockReset();
     goApp.TrustSSHHostKey.mockReset();
+    goApp.ReadLargeSecret.mockReset();
+    goApp.WriteLargeSecret.mockReset();
+    goApp.DeleteLargeSecret.mockReset();
+    goApp.DeleteLargeSecret.mockResolvedValue(undefined);
     // 默认裁决 trusted：既有用例全部走「探测 → 直通拨号」路径，行为与加探测前一致。
     goApp.ProbeSSHHostKey.mockImplementation(async (config: { host?: unknown; port?: unknown }) => {
       const host = String(config?.host ?? "");
@@ -176,46 +346,383 @@ describe("SSHManagerView", () => {
     expect(screen.getByRole("button", { name: "保存" })).not.toBeDisabled();
   });
 
-  it("blocks deleting SSH profiles referenced by connections", async () => {
-    localStorage.setItem("cs.sshProfiles", JSON.stringify([
-      {
-        id: "ssh-prod",
-        name: "生产跳板机",
-        config: {
-          host: "jump.example.com",
-          port: 22,
-          username: "ops",
-          authType: "password",
-          password: "secret",
-        },
-        createdAt: "2026-06-29T00:00:00Z",
-        updatedAt: "2026-06-29T00:00:00Z",
-      },
-    ]));
-    localStorage.setItem("cs.connections", JSON.stringify([
-      {
-        id: "c_prod",
-        name: "prod",
-        projectName: "订单系统",
-        environmentName: "生产",
-        sourceName: "云上内网",
-        sourceType: "nacos",
-        baseUrl: "http://nacos.internal:8848/nacos",
-        username: "",
-        password: "",
-        defaultNamespace: "",
-        sshProfileId: "ssh-prod",
-      },
-    ]));
+  it("点击被引用档案的删除直接打开引用处理弹窗，展示影响范围与两条出路", async () => {
+    seedReferencedScenario();
     renderSSHManager();
-
     await act(async () => {
-      fireEvent.click(screen.getByTitle("删除"));
+      await flushPromises();
     });
 
-    expect(screen.getByText("该 SSH 配置档案正在被 1 个连接引用，不能直接删除。")).toBeInTheDocument();
-    expect(screen.getByText("订单系统 / 生产 / 云上内网")).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("cs.sshProfiles") || "[]")).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getAllByTitle("删除")[0]);
+    });
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(within(dialog).getByRole("heading", { name: "处理 SSH 档案引用" })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("当前档案「生产跳板机」正在被 2 个连接引用。");
+    expect(dialog).toHaveTextContent("订单系统 / 生产 / 云上内网");
+    expect(dialog).toHaveTextContent("账单系统 / 预发 / 办公网");
+
+    expect(within(dialog).getByRole("button", { name: "取消隧道并删除" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "切换并删除" })).toBeEnabled();
+    const select = within(dialog).getByLabelText("选择目标 SSH 隧道") as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(["ssh-test", "ssh-corp"]);
+    expect(select).toHaveValue("ssh-test");
+    expect(select).toHaveFocus();
+    expect(select.closest(".ssh-reference-option")).toHaveClass("is-highlighted");
+    expect(screen.queryByText(/不能直接删除/)).toBeNull();
+    expect(localStorage.getItem("cs.connections")).not.toBeNull();
+  });
+
+  it("引用弹窗的取消、X、Esc 与遮罩只关闭，不改连接和档案", async () => {
+    seedReferencedScenario();
+    const beforeConnections = localStorage.getItem("cs.connections");
+    const beforeProfiles = localStorage.getItem("cs.sshProfiles");
+    const onConnectionsChange = vi.fn();
+    renderSSHManager(onConnectionsChange);
+    await act(async () => {
+      await flushPromises();
+    });
+
+    const open = async () => {
+      await act(async () => {
+        fireEvent.click(screen.getAllByTitle("删除")[0]);
+      });
+      return screen.getByRole("dialog");
+    };
+    const expectUntouched = () => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(localStorage.getItem("cs.connections")).toBe(beforeConnections);
+      expect(localStorage.getItem("cs.sshProfiles")).toBe(beforeProfiles);
+      expect(onConnectionsChange).not.toHaveBeenCalled();
+      expect(goApp.DeleteLargeSecret).not.toHaveBeenCalled();
+    };
+
+    let dialog = await open();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    });
+    expectUntouched();
+
+    dialog = await open();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+    });
+    expectUntouched();
+
+    dialog = await open();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    expectUntouched();
+
+    dialog = await open();
+    const overlay = document.querySelector(".modal-overlay") as HTMLElement;
+    await act(async () => {
+      clickOverlay(overlay);
+    });
+    expectUntouched();
+
+    // 在弹层内按下、拖到遮罩上松手不应被当成点遮罩。
+    dialog = await open();
+    const overlay2 = document.querySelector(".modal-overlay") as HTMLElement;
+    await act(async () => {
+      dragFromPanelOntoOverlay(dialog, overlay2);
+    });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(localStorage.getItem("cs.connections")).toBe(beforeConnections);
+    expect(localStorage.getItem("cs.sshProfiles")).toBe(beforeProfiles);
+  });
+
+  it("快捷操作按入口预设方案：取消隧道聚焦方案 A，切换到其他隧道聚焦方案 B", async () => {
+    seedReferencedScenario();
+    renderSSHManager();
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(screen.getByText("该 SSH 配置档案正在被 2 个连接引用。").closest(".ssh-reference-notice")).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "取消隧道" }));
+    });
+    let dialog = screen.getByRole("dialog");
+    const cancelAction = within(dialog).getByRole("button", { name: "取消隧道并删除" });
+    expect(cancelAction.closest(".ssh-reference-option")).toHaveClass("is-highlighted");
+    expect(within(dialog).getByRole("button", { name: "切换并删除" }).closest(".ssh-reference-option")).not.toHaveClass("is-highlighted");
+    expect(cancelAction).toHaveFocus();
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "切换到其他隧道" }));
+    });
+    dialog = screen.getByRole("dialog");
+    const select = within(dialog).getByLabelText("选择目标 SSH 隧道");
+    expect(select.closest(".ssh-reference-option")).toHaveClass("is-highlighted");
+    expect(within(dialog).getByRole("button", { name: "取消隧道并删除" }).closest(".ssh-reference-option")).not.toHaveClass("is-highlighted");
+    expect(select).toHaveFocus();
+  });
+
+  it("无其他 SSH 档案时切换按钮禁用并显示弱提示", async () => {
+    seedReferencedScenario({ includeOtherProfiles: false });
+    renderSSHManager();
+    await act(async () => {
+      await flushPromises();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "切换到其他隧道" }));
+    });
+    const dialog = screen.getByRole("dialog");
+    const select = within(dialog).getByLabelText("选择目标 SSH 隧道") as HTMLSelectElement;
+    expect(select).toBeDisabled();
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual(["请选择 SSH 档案"]);
+    expect(within(dialog).getByText("暂无其他 SSH 档案，可先新建或选择取消隧道")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "切换并删除" })).toBeDisabled();
+    expect(select.closest(".ssh-reference-option")).toHaveClass("is-highlighted");
+    expect(within(dialog).getByRole("button", { name: "取消隧道并删除" })).toHaveFocus();
+  });
+
+  it("取消隧道并删除：清空所有引用连接的隧道与内联凭据，保留其它字段和档案，重置当前草稿", async () => {
+    seedReferencedScenario();
+    const before = loadConnections();
+    const unrelatedBefore = before.filter((conn) => conn.id !== "c_prod" && conn.id !== "c_billing");
+    const profilesBefore = loadSSHProfiles();
+    const onConnectionsChange = vi.fn();
+    renderSSHManager(onConnectionsChange);
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(inputByLabel("档案名称")).toHaveValue("生产跳板机");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "取消隧道" }));
+    });
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消隧道并删除" }));
+      await flushPromises();
+    });
+
+    expect(screen.getByText("已取消 2 个连接的隧道并删除档案")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(inputByLabel("档案名称")).toHaveValue("");
+    expect(screen.queryByText("该 SSH 配置档案正在被 2 个连接引用。")).toBeNull();
+
+    const rawConnections = rawList("cs.connections");
+    for (const id of ["c_prod", "c_billing"]) {
+      const raw = rawConnections.find((conn) => conn.id === id)!;
+      expect("sshProfileId" in raw).toBe(false);
+      expect("sshConfig" in raw).toBe(false);
+      expect("sshSecretRefs" in raw).toBe(false);
+    }
+    const rawText = localStorage.getItem("cs.connections") || "";
+    expect(rawText).not.toContain("ssh-prod");
+    expect(rawText).not.toContain("legacy-a.internal");
+    expect(rawText).not.toContain("legacy-b.internal");
+    expect(rawText).not.toContain("legacy-inline-secret");
+    expect(rawText).not.toContain("legacy-inline-private-key");
+
+    const reloadedConnections = loadConnections();
+    const cProd = reloadedConnections.find((conn) => conn.id === "c_prod")!;
+    expect(cProd.sshProfileId ?? "").toBe("");
+    expect(cProd.sshConfig).toBeUndefined();
+    expect(cProd.sshSecretRefs).toBeUndefined();
+    expect(cProd).toEqual(
+      expect.objectContaining({
+        name: "prod",
+        password: "nacos-secret",
+        accessKeyId: "ak-id",
+        accessKeySecret: "ak-secret-value",
+        tags: ["keep-me"],
+        useProxy: true,
+      })
+    );
+    expect(cProd.secretRefs).toEqual(before.find((conn) => conn.id === "c_prod")!.secretRefs);
+    const cBilling = reloadedConnections.find((conn) => conn.id === "c_billing")!;
+    expect(cBilling.sshProfileId ?? "").toBe("");
+    expect(cBilling.sshConfig).toBeUndefined();
+    expect(cBilling.sshSecretRefs).toBeUndefined();
+    expect(cBilling.password).toBe("billing-secret");
+    expect(cBilling.tags).toEqual(["billing-tag"]);
+    expect(reloadedConnections.some((conn) => conn.sshProfileId === "ssh-prod")).toBe(false);
+    expect(reloadedConnections.filter((conn) => conn.id !== "c_prod" && conn.id !== "c_billing")).toEqual(unrelatedBefore);
+
+    const reloadedProfiles = loadSSHProfiles();
+    expect(reloadedProfiles.map((profile) => profile.id)).toEqual(["ssh-test", "ssh-corp"]);
+    expect(reloadedProfiles).toEqual(profilesBefore.filter((profile) => profile.id !== "ssh-prod"));
+    expect(rawList("cs.sshProfiles").some((profile) => profile.id === "ssh-prod")).toBe(false);
+
+    expect(onConnectionsChange).toHaveBeenCalledTimes(1);
+    expect(onConnectionsChange.mock.calls[0][0].some((conn: Connection) => conn.sshProfileId === "ssh-prod")).toBe(false);
+    expect(goApp.DeleteLargeSecret).toHaveBeenCalledTimes(2);
+    expect(goApp.DeleteLargeSecret).toHaveBeenCalledWith({ namespace: "connection-ssh", ownerId: "c_prod", field: "password" });
+    expect(goApp.DeleteLargeSecret).toHaveBeenCalledWith({ namespace: "connection-ssh", ownerId: "c_prod", field: "privateKey" });
+  });
+
+  it("切换并删除：选项排除当前档案，引用连接改指目标并清旧内联隧道，目标保留，当前草稿重置", async () => {
+    seedReferencedScenario();
+    const before = loadConnections();
+    const unrelatedBefore = before.filter((conn) => conn.id !== "c_prod" && conn.id !== "c_billing");
+    const onConnectionsChange = vi.fn();
+    renderSSHManager(onConnectionsChange);
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(inputByLabel("档案名称")).toHaveValue("生产跳板机");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "切换到其他隧道" }));
+    });
+    const dialog = screen.getByRole("dialog");
+    const select = within(dialog).getByLabelText("选择目标 SSH 隧道") as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(["ssh-test", "ssh-corp"]);
+    expect(select).toHaveFocus();
+    fireEvent.change(select, { target: { value: "ssh-corp" } });
+    expect(select).toHaveValue("ssh-corp");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "切换并删除" }));
+      await flushPromises();
+    });
+
+    expect(screen.getByText("已将 2 个连接切换到「公司堡垒机」并删除档案")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(inputByLabel("档案名称")).toHaveValue("");
+
+    const rawConnections = rawList("cs.connections");
+    for (const id of ["c_prod", "c_billing"]) {
+      const raw = rawConnections.find((conn) => conn.id === id)!;
+      expect(raw.sshProfileId).toBe("ssh-corp");
+      expect("sshConfig" in raw).toBe(false);
+      expect("sshSecretRefs" in raw).toBe(false);
+    }
+    const rawText = localStorage.getItem("cs.connections") || "";
+    expect(rawText).not.toContain("ssh-prod");
+    expect(rawText).not.toContain("legacy-a.internal");
+    expect(rawText).not.toContain("legacy-b.internal");
+
+    const reloadedConnections = loadConnections();
+    const cProd = reloadedConnections.find((conn) => conn.id === "c_prod")!;
+    expect(cProd.sshProfileId).toBe("ssh-corp");
+    expect(cProd.sshConfig).toBeUndefined();
+    expect(cProd.sshSecretRefs).toBeUndefined();
+    expect(cProd.password).toBe("nacos-secret");
+    expect(cProd.accessKeySecret).toBe("ak-secret-value");
+    expect(cProd.tags).toEqual(["keep-me"]);
+    const cBilling = reloadedConnections.find((conn) => conn.id === "c_billing")!;
+    expect(cBilling.sshProfileId).toBe("ssh-corp");
+    expect(cBilling.sshConfig).toBeUndefined();
+    expect(cBilling.password).toBe("billing-secret");
+    expect(cBilling.tags).toEqual(["billing-tag"]);
+    expect(reloadedConnections.filter((conn) => conn.id !== "c_prod" && conn.id !== "c_billing")).toEqual(unrelatedBefore);
+    expect(reloadedConnections.some((conn) => conn.sshProfileId === "ssh-prod")).toBe(false);
+
+    const reloadedProfiles = loadSSHProfiles();
+    expect(reloadedProfiles.map((profile) => profile.id)).toEqual(["ssh-test", "ssh-corp"]);
+    expect(reloadedProfiles.find((profile) => profile.id === "ssh-corp")).toEqual(
+      expect.objectContaining({ name: "公司堡垒机", config: expect.objectContaining({ password: "corp-secret" }) })
+    );
+    expect(onConnectionsChange).toHaveBeenCalledTimes(1);
+    expect(goApp.DeleteLargeSecret).toHaveBeenCalledTimes(2);
+    expect(goApp.DeleteLargeSecret).toHaveBeenCalledWith({ namespace: "connection-ssh", ownerId: "c_prod", field: "password" });
+    expect(goApp.DeleteLargeSecret).toHaveBeenCalledWith({ namespace: "connection-ssh", ownerId: "c_prod", field: "privateKey" });
+  });
+
+  it("取消被引用档案时保留正在编辑的其它档案草稿", async () => {
+    seedReferencedScenario();
+    renderSSHManager();
+    await act(async () => {
+      await flushPromises();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("测试跳板机"));
+      await flushPromises();
+    });
+    expect(inputByLabel("档案名称")).toHaveValue("测试跳板机");
+    fireEvent.change(inputByLabel("档案名称"), { target: { value: "测试跳板机-未保存草稿" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getAllByTitle("删除")[0]);
+    });
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("当前档案「生产跳板机」正在被 2 个连接引用。");
+    expect(inputByLabel("档案名称")).toHaveValue("测试跳板机-未保存草稿");
+    const select = within(dialog).getByLabelText("选择目标 SSH 隧道") as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "ssh-corp" } });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "切换并删除" }));
+      await flushPromises();
+    });
+
+    expect(screen.getByText("已将 2 个连接切换到「公司堡垒机」并删除档案")).toBeInTheDocument();
+    expect(inputByLabel("档案名称")).toHaveValue("测试跳板机-未保存草稿");
+    expect(screen.getByText("有未保存的修改")).toBeInTheDocument();
+    expect(rawList("cs.sshProfiles").find((profile) => profile.id === "ssh-test")?.name).toBe("测试跳板机");
+    expect(loadConnections().find((conn) => conn.id === "c_test")?.sshProfileId).toBe("ssh-test");
+  });
+
+  it("执行时引用已为 0：按普通删除处理并显示普通删除成功提示", async () => {
+    seedReferencedScenario();
+    const onConnectionsChange = vi.fn();
+    renderSSHManager(onConnectionsChange);
+    await act(async () => {
+      await flushPromises();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "取消隧道" }));
+    });
+
+    const raw = rawList("cs.connections");
+    for (const conn of raw) {
+      if (conn.sshProfileId === "ssh-prod") {
+        conn.sshProfileId = "ssh-test";
+        delete conn.sshConfig;
+        delete conn.sshSecretRefs;
+      }
+    }
+    localStorage.setItem("cs.connections", JSON.stringify(raw));
+
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消隧道并删除" }));
+      await flushPromises();
+    });
+    expect(screen.getByText("SSH 配置档案已删除")).toBeInTheDocument();
+    expect(screen.queryByText("已取消 2 个连接的隧道并删除档案")).toBeNull();
+    expect(loadSSHProfiles().some((profile) => profile.id === "ssh-prod")).toBe(false);
+    expect(goApp.DeleteLargeSecret).not.toHaveBeenCalled();
+    expect(onConnectionsChange).toHaveBeenCalledTimes(1);
+    expect(inputByLabel("档案名称")).toHaveValue("");
+  });
+
+  it("更新连接异常时在弹窗内报错并回滚，档案保留、凭据不清理", async () => {
+    seedReferencedScenario();
+    const beforeConnections = loadConnections();
+    const beforeProfiles = loadSSHProfiles();
+    const storage = localStorage as unknown as MemoryStorage;
+    storage.failOnSet = (key, _value, attempt) => key === "cs.connections" && attempt === 2;
+    renderSSHManager();
+    await act(async () => {
+      await flushPromises();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "取消隧道" }));
+    });
+    const dialog = screen.getByRole("dialog");
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "取消隧道并删除" }));
+      await flushPromises();
+    });
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("更新连接失败，档案未删除：simulated storage write failure");
+    expect(screen.queryByText("已取消 2 个连接的隧道并删除档案")).toBeNull();
+    expect(loadConnections()).toEqual(beforeConnections);
+    expect(loadSSHProfiles()).toEqual(beforeProfiles);
+    await flushPromises();
+    expect(goApp.DeleteLargeSecret).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("button", { name: "取消隧道并删除" })).toBeEnabled();
   });
 
   // 轮142 C：用户原话「我在编辑现有的档案配置的时候，我看不到里面配置的数据，连密码也看不到」。
@@ -261,8 +768,8 @@ describe("SSHManagerView", () => {
 
       expect(goApp.ReadLargeSecret).toHaveBeenCalledWith({ namespace: "ssh-profile", ownerId: "ssh-prod", field: "password" });
       expect(inputByLabel("SSH 密码")).toHaveValue("vault-secret");
-      expect(screen.getByText("已从系统凭据库读回 SSH 密码")).toBeInTheDocument();
-      expect(screen.getByText(/保存在系统凭据库中，本地数据文件里不写明文/)).toBeInTheDocument();
+      expect(screen.getByText("已从应用凭据库读回 SSH 密码")).toBeInTheDocument();
+      expect(screen.getByText(/保存在应用凭据库中，本地数据文件里不写明文/)).toBeInTheDocument();
     });
 
     it("keeps the plaintext out of local data when only the profile name was edited", async () => {
@@ -319,7 +826,7 @@ describe("SSHManagerView", () => {
       });
 
       expect(inputByLabel("SSH 密码")).toHaveValue("");
-      expect(screen.getByRole("alert")).toHaveTextContent("SSH 密码 在系统凭据库里读不到，请重新填写后保存");
+      expect(screen.getByRole("alert")).toHaveTextContent("SSH 密码 在应用凭据库中读不到，请重新填写后保存");
       expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
     });
 

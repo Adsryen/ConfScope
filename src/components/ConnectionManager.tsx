@@ -38,6 +38,8 @@ import { openIgnorePresetSettings } from "../lib/ignorePresetNavigation";
 import { useSettings } from "../lib/useSettings";
 import CopyButton from "./CopyButton";
 import NumberField from "./NumberField";
+import ConnectionVariablesDialog from "./ConnectionVariablesDialog";
+import { loadConnectionVariables } from "../lib/connectionVariables";
 import { PORT_MAX, PORT_MIN, SSH_DEFAULT_PORT, portIssue, sshPortIssues } from "../lib/ports";
 import { environmentTone } from "../lib/envTone";
 import { isReadOnlySource } from "../lib/configCapabilities";
@@ -495,6 +497,9 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
   // 这份列表的重取入口是 refresh()（写侧显式调用），不依赖渲染期读盘。
   const [list, setList] = useState<Connection[]>(() => loadConnections());
   const [sshProfiles, setSSHProfiles] = useState<SSHProfile[]>(() => loadSSHProfiles());
+  // 连接全局变量：数量显示在左栏入口按钮上；弹层保存/删除后由 handleVariablesChanged 刷新。
+  const [varsOpen, setVarsOpen] = useState(false);
+  const [varsCount, setVarsCount] = useState(() => loadConnectionVariables().length);
   const [draft, setDraft] = useState<Draft>(emptyDraft(defaultNewEnvironment));
   const [testMsg, setTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // 测试连接的第二行：服务发现链路单独报（「配置通、服务不通」是真实故障形态）
@@ -863,6 +868,28 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
     const next = loadConnections();
     setList(next);
     onChange(next);
+  };
+
+  const openVariables = () => {
+    setVarsCount(loadConnectionVariables().length);
+    setVarsOpen(true);
+  };
+
+  const closeVariables = () => {
+    setVarsOpen(false);
+    setVarsCount(loadConnectionVariables().length);
+  };
+
+  /**
+   * 变量保存/删除之后：连接字段里的 `${KEY}` 和凭据在运行时解析，已经缓存的令牌与版本缓存
+   * 可能属于旧变量值，全部清掉，下一次请求按新值重新鉴权/拉取。连接列表本身不变，照常回传给宿主。
+   */
+  const handleVariablesChanged = () => {
+    setVarsCount(loadConnectionVariables().length);
+    const next = loadConnections();
+    setList(next);
+    onChange(next);
+    for (const c of next) clearToken(c.id, c.baseUrl);
   };
 
   // 凭据字段展示名（轮142 C）。两张表不能混用：小凭据的 password 是 Nacos 密码，大凭据的 password 是 SSH 口令。
@@ -1582,6 +1609,9 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
           <button className="btn btn-primary btn-sm conn-create-btn" onClick={() => startNew()}>
             {t("connection.addSource")}
           </button>
+          <button type="button" className="btn btn-ghost btn-sm conn-variables-btn" onClick={openVariables}>
+            {t("connection.varsButton", { count: varsCount })}
+          </button>
           {list.length > 0 && (
             <div className="conn-search-row">
               <input
@@ -1847,6 +1877,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
               {helpPopover.text}
             </div>
           )}
+          <div className="conn-vars-hint">{t("connection.varsHint")}</div>
 
           <section className="conn-form-section">
             <div className="conn-section-title">{t("connection.sectionBasic")}</div>
@@ -2823,6 +2854,7 @@ export default function ConnectionManager({ onClose, onChange, embedded = false 
           </div>
         </div>
       </div>
+      <ConnectionVariablesDialog open={varsOpen} onClose={closeVariables} onChanged={handleVariablesChanged} />
     </>
   );
 

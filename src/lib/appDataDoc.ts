@@ -13,6 +13,12 @@ import { wailsAppBindings } from "./wailsAppBindings";
 import { translate } from "../locales";
 import { errorText } from "./errorText";
 import { loadApplyPlans, mergeApplyPlansFromCache, seedApplyPlans } from "../store/applyPlans";
+import {
+  AI_CONVERSATIONS_KEY,
+  getAIConversationsDocumentData,
+  notifyAIConversationsChanged,
+  seedAIConversations,
+} from "../store/aiConversations";
 
 export const APP_DATA_DOC_SCHEMA_VERSION = 2;
 export const APP_DATA_DOC_FILE_NAME = "confscope-data.json";
@@ -26,6 +32,7 @@ export const APP_DATA_DOC_KEYS = [
   "cs.operationHistory",
   "cs.applyPlans",
   "cs.applyVerifications",
+  "cs.aiConversations",
   "cs.diffViewPreferences",
   "cs.ui",
   "locale",
@@ -42,6 +49,8 @@ export interface AppDataDocData {
   operationHistory: unknown[];
   applyPlans: unknown[];
   applyVerifications: unknown[];
+  /** AI 助手历史会话（{ version, activeId, conversations }）；旧文档可能缺此节。 */
+  aiConversations?: unknown;
   diffViewPreferences: unknown;
   ui: unknown;
   locale: string;
@@ -88,6 +97,15 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let pushInFlight = false;
 let patchedStorage: Storage | null = null;
 let originalSetItemRef: ((key: string, value: string) => void) | null = null;
+const localWriteListeners = new Set<(key: AppDataDocKey) => void>();
+
+/** 订阅真实本地数据键写入（水合/bootstap 走 rawSetItem，不会触发）。 */
+export function subscribeAppDataLocalWrites(listener: (key: AppDataDocKey) => void): () => void {
+  localWriteListeners.add(listener);
+  return () => {
+    localWriteListeners.delete(listener);
+  };
+}
 
 interface DocBindings {
   GetAppDataDocument(): Promise<unknown>;
@@ -200,6 +218,8 @@ export function collectAppDataDocument(): AppDataDocument {
       // 全量计划在内存镜像里（由数据文件水合 / store 写入）；localStorage 只有体积预算内的最近镜像。
       applyPlans: loadApplyPlans(),
       applyVerifications: asArray(readJson("cs.applyVerifications", [])),
+      // 会话全量在 aiConversations 的内存镜像里（localStorage 只是体积预算内的热缓存）。
+      aiConversations: getAIConversationsDocumentData(),
       diffViewPreferences: readJson("cs.diffViewPreferences", {}),
       ui: readJson("cs.ui", {}),
       locale: localeValue(storage()?.getItem("locale")),
@@ -231,6 +251,10 @@ export function hydrateStorageFromDocument(document: AppDataDocument): void {
   // 全量计划进内存镜像；localStorage 只写体积预算内的最近镜像（5MB 配额放不下全量）。
   rawSetItem("cs.applyPlans", seedApplyPlans(asArray(d.applyPlans)));
   rawSetItem("cs.applyVerifications", JSON.stringify(asArray(d.applyVerifications)));
+  // 旧文档没有 aiConversations 节时保留现有 localStorage 缓存，等下一次写入再由主文档收集，避免升级首启清空历史。
+  if (d.aiConversations !== undefined) {
+    rawSetItem(AI_CONVERSATIONS_KEY, seedAIConversations(d.aiConversations));
+  }
   rawSetItem("cs.diffViewPreferences", JSON.stringify(d.diffViewPreferences ?? {}));
   rawSetItem("cs.ui", JSON.stringify(d.ui ?? {}));
   rawSetItem("locale", localeValue(d.locale));
@@ -241,6 +265,8 @@ export function hydrateStorageFromDocument(document: AppDataDocument): void {
     times[key] = document.savedAt;
   }
   rawSetItem(APP_DATA_LAST_WRITE_KEY, JSON.stringify(times));
+  // 清缓存后从主文档重新水合也要让订阅中的 AI 历史会话界面拿到新快照。
+  notifyAIConversationsChanged();
 }
 
 export function readLocalWriteTimes(): Record<string, string> {
@@ -252,6 +278,13 @@ export function recordLocalWrite(key: AppDataDocKey): void {
   const times = readLocalWriteTimes();
   times[key] = new Date().toISOString();
   rawSetItem(APP_DATA_LAST_WRITE_KEY, JSON.stringify(times));
+  for (const listener of [...localWriteListeners]) {
+    try {
+      listener(key);
+    } catch {
+      // 单个订阅方异常不影响写入记录与其它监听者。
+    }
+  }
 }
 
 /** 是否存在比数据文件更新的 localStorage 写入（覆盖“上次退出前写文件失败”的场景）。 */

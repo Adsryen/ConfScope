@@ -50,17 +50,33 @@ const SITES: Site[] = [
   { file: "src/components/CodeView.tsx", gate: "active && findOpen", callback: "closeFind", why: "浏览态代码视图的查找栏" },
   // 编辑态换 CodeMirror 6 之后，查找栏的 Esc 仍然只经这条登记（CM keymap 里的裸 Escape 已退场）。
   // 站点形状不变：门控必须带宿主可见性位，回调必须是本组件收起查找栏的那一个。
-  { file: "src/components/CodeEditor.tsx", gate: "active && findOpen", callback: "closeFind", why: "新建/编辑弹层里的查找栏（CodeMirror 版）" },
+  {
+    file: "src/components/CodeEditor.tsx",
+    gate: "active && findOpen",
+    callback: "closeFind",
+    why: "新建/编辑弹层里的查找栏（CodeMirror 版）",
+  },
   // 轮48 并排差异正文接入同一个查找条时，这行还写在 DiffPanel.tsx 里；轮49 把它和 UnifiedDiff
   // 的登记一起收进共享层——两个宿主都经 useFindLayer 登记，门控与上面两处逐字同形：
   // 宿主页面被保活隐藏时（active=false）绝不登记 Esc。这里钉「只有一个出处」，
   // 宿主里再出现一份同形登记就是第二份状态机（见 findBarSingleImplementation 的宿主名单）。
-  { file: "src/lib/useFindLayer.ts", gate: "active && findOpen", callback: "closeFind", why: "查找栏共享层（DiffPanel / UnifiedDiff 两个宿主）" },
+  {
+    file: "src/lib/useFindLayer.ts",
+    gate: "active && findOpen",
+    callback: "closeFind",
+    why: "查找栏共享层（DiffPanel / UnifiedDiff 两个宿主）",
+  },
   {
     file: "src/components/ConnectionManager.tsx",
     gate: "!embedded && !!renamingProject",
     callback: "() => setRenamingProject(null)",
     why: "连接面板内的行内重命名输入框",
+  },
+  {
+    file: "src/components/AiAssistantView.tsx",
+    gate: "renamingId !== null",
+    callback: "cancelRenameConversation",
+    why: "AI 历史会话侧栏的行内重命名输入框",
   },
 ];
 

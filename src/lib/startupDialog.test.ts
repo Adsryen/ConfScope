@@ -37,6 +37,8 @@ function settings(startup: Partial<AppSettings["startup"]> = {}): AppSettings {
         activePresetId: "",
         showIgnored: true,
       },
+    ai: { providers: [], activeProviderId: "", systemPrompt: "", temperature: 0.2, maxTokens: 2048, permissionMode: "readonly" },
+    connectionVariables: [],
   };
 }
 

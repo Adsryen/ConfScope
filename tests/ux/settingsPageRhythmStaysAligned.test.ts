@@ -59,6 +59,7 @@ const SECTION_IDS = [
   "settings-general",
   "settings-network",
   "settings-compare",
+  "settings-ai",
   "settings-credentials",
   "settings-backup",
   "settings-data-locations",
@@ -139,8 +140,8 @@ function separatorJudgement(css: string): { compound: boolean; legacyFirstOfType
 describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
   it("扫描口径不是空转：CSS 与组件都真的读到了", () => {
     expect(CSS.length).toBeGreaterThan(1000);
-    expect(SECTION_IDS).toHaveLength(8);
-    expect(view.match(/<section id="settings-[a-z-]+"/g) ?? []).toHaveLength(8);
+    expect(SECTION_IDS).toHaveLength(9);
+    expect(view.match(/id="settings-[a-z-]+-panel"/g) ?? []).toHaveLength(9);
   });
 
   it("左栏不许自己滚动，也不许在键盘守卫里留僵尸登记（I1）", () => {
@@ -184,7 +185,9 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     expect(judgement.compound, "判据缺失：首行的分隔线要靠 .settings-panel-head + 这个兄弟选择器").toBe(true);
     expect(judgement.legacyFirstOfType, ":first-of-type 要求同标签首个兄弟，每节首个子元素是 div 的节标题，永远轮不到").toBe(false);
     // 自检：退回旧判据必须判红
-    const weakened = separatorJudgement(CSS.replace(".settings-panel-head + .settings-setting-row:not(.settings-danger-zone)", ".settings-setting-row:first-of-type"));
+    const weakened = separatorJudgement(
+      CSS.replace(".settings-panel-head + .settings-setting-row:not(.settings-danger-zone)", ".settings-setting-row:first-of-type")
+    );
     expect(weakened.compound, "探测器失去牙齿：退回 :first-of-type 必须判红").toBe(false);
     expect(weakened.legacyFirstOfType, "探测器失去牙齿：退回 :first-of-type 必须判红").toBe(true);
   });
@@ -202,7 +205,10 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     expect(child, "路径 code 不带上 min-width:0 就收缩不了，长路径照样溢出").toContain("min-width: 0;");
     expect(topLevelRule(CSS, ".settings-setting-row.settings-data-file-row")).toContain("flex-direction: column;");
     // 自检：把 align-items 塞回父级必须判红
-    const mutation = CSS.replace("\n.settings-setting-row.settings-data-file-row {\n  flex-direction: column;", "\n.settings-setting-row.settings-data-file-row {\n  flex-direction: column;\n  align-items: stretch;");
+    const mutation = CSS.replace(
+      "\n.settings-setting-row.settings-data-file-row {\n  flex-direction: column;",
+      "\n.settings-setting-row.settings-data-file-row {\n  flex-direction: column;\n  align-items: stretch;"
+    );
     expect(mutation, "变异锚点失效：这一行的规则体变了要一起改这里").not.toBe(CSS);
     expect(dataFileRowMediaTheft(mutation), "探测器失去牙齿：父级恢复 align-items 必须被抓到").toEqual(["父级 align-items 吃掉了窄屏覆盖"]);
   });
@@ -219,20 +225,21 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     expect(view.match(/className="test-msg ok settings-saved-flag"/g) ?? [], "工作区兜底徽章只能有一处模板").toHaveLength(1);
   });
 
-  it("八节各有就近徽章，且是自己那一节的第一个子节点（I2）", () => {
+  it("九节各有就近徽章，且是自己那一节的第一个子节点（I2）", () => {
     const calls = view.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? [];
-    expect(calls, "每一节都要有自己的徽章调用点，少一节就退回「页头远处闪一下」").toHaveLength(8);
-    expect(new Set(calls).size, "八节八个徽章，id 不许重复").toBe(8);
+    expect(calls, "每一节都要有自己的徽章调用点，少一节就退回「页头远处闪一下」").toHaveLength(9);
+    expect(new Set(calls).size, "九节九个徽章，id 不许重复").toBe(9);
     SECTION_IDS.forEach((id) => {
-      const tag = view.indexOf(`<section id="${id}"`);
+      const tag = view.indexOf(`id="${id}-panel"`);
       const flag = view.indexOf(`savedFlagFor("${id}")`);
       expect(tag, `${id} 缺小节`).toBeGreaterThanOrEqual(0);
       expect(flag, `${id} 的就近徽章缺失`).toBeGreaterThan(tag);
-      expect(flag - tag, `${id} 的徽章必须紧跟开标签：跑到别节里去就近就是骗人`).toBeLessThan(200);
+      // 多行 formatter 会把 tabpanel 的 role/aria-labelledby/tabIndex 分散在几行；从 id 锚点到徽章约 210 字符内仍属「紧跟开标签」。
+      expect(flag - tag, `${id} 的徽章必须紧跟开标签：跑到别节里去就近就是骗人`).toBeLessThan(320);
     });
     // 自检：删掉一处调用必须让计数红
     const oneFewer = view.replace(`savedFlagFor("settings-compare")`, "null");
-    expect((oneFewer.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? []).length, "探测器失去牙齿：少一节必须能被数出来").toBe(7);
+    expect((oneFewer.match(/savedFlagFor\("settings-[a-z-]+"\)/g) ?? []).length, "探测器失去牙齿：少一节必须能被数出来").toBe(8);
   });
 
   it("徽章不再挂在页头，页头只留标题（I2）", () => {
@@ -255,15 +262,24 @@ describe("设置页排版节奏与就近反馈（轮73 R73）", () => {
     ).toBe(3);
     // 自检：退回整段展开必须判红
     const mutation = `${view}\nconst bad = () => update({ compare: { ...settings.compare, sortNamespaces: true } }, "settings-compare");\n`;
-    expect(mutation.split("\n").some((line) => line.includes("update({") && line.includes("...settings.")), "探测器失去牙齿：退回展开写法必须被抓到").toBe(true);
+    expect(
+      mutation.split("\n").some((line) => line.includes("update({") && line.includes("...settings.")),
+      "探测器失去牙齿：退回展开写法必须被抓到"
+    ).toBe(true);
   });
 
-  it("方向键漫游只有一个实现，组件侧只许接线（P1）", () => {
-    expect(view, "左栏没接方向键漫游：八项索引只能一颗一颗 Tab 过去").toContain("onKeyDown={moveRailFocus}");
-    expect(view, "组件里不许留第二份 focus 交接实现（见 railJumpFocusesTargetSection 的口径）").not.toMatch(/onRailKeyDown|\.focus\(/);
+  it("rail 改为纵向 tablist：方向键移动焦点并立即激活 tab 与面板（P1）", () => {
+    expect(view, "左栏必须是纵向 tablist").toContain('role="tablist"');
+    expect(view).toContain('aria-orientation="vertical"');
+    expect(view, "rail 没接 tab 键盘切换：九项索引只能一颗一颗 Tab 过去").toContain("onKeyDown={handleRailKeyDown}");
+    expect(view).toContain("handleRailKeyDown");
+    expect(view, "rail 按钮必须是 role=tab 并声明选中态").toContain('role="tab"');
+    expect(view).toContain("aria-selected={activeSection === item.id}");
+    expect(view, "tab 必须用 aria-controls 指向自己的面板").toContain("aria-controls={`${item.id}-panel`}");
+    expect(view, "非当前 tab 不能进 Tab 顺序").toContain("tabIndex={activeSection === item.id ? 0 : -1}");
+    expect(view, "旧 aria-current 语义应被 aria-selected 取代").not.toContain("aria-current=");
     const spy = readScannedSource("src/lib/sectionSpy.ts");
-    expect(spy, "moveRailFocus 是实现所在，组件只许调用").toMatch(/export function moveRailFocus\(/);
-    expect(spy, "只挪焦点不跳章节：跳章节是 Enter/Space 的事").not.toContain("jumpToSection(");
+    expect(spy, "sectionSpy 库本身未被删除，其它调用/测试仍可使用").toMatch(/export function moveRailFocus\(/);
   });
 
   it("左栏必须有可访问名，中英文都齐（P2）", () => {

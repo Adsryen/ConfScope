@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Connection,
-  connectionEnvironmentName,
-  connectionProjectName,
-  connectionSourceName,
-  loadConnections,
-} from "./store/connections";
+import { Connection, connectionEnvironmentName, connectionProjectName, connectionSourceName, loadConnections } from "./store/connections";
 import { listNamespaces, Namespace } from "./api/nacos";
 import { serviceCapabilityForConnection } from "./api/nacos";
 import { startMcpDiagnostics } from "./api/mcpDiagnostics";
+import { runWithAppDataAutoBackupSuppressed, startAppDataAutoBackupWatcher } from "./lib/appDataAutoBackup";
 import { useTranslation } from "./i18n";
 import ConnectionManager from "./components/ConnectionManager";
 import ConfigBrowser from "./components/ConfigBrowser";
@@ -20,8 +15,10 @@ import Select from "./components/Select";
 import Toaster from "./components/Toaster";
 import SettingsView from "./components/SettingsView";
 import IgnorePresetsView from "./components/IgnorePresetsView";
+import AiAssistantView from "./components/AiAssistantView";
 import SSHManagerView from "./components/SSHManagerView";
 import ErrorDialog from "./components/ErrorDialog";
+import SSHHostKeyTrustHost from "./components/SSHHostKeyTrustHost";
 import MessageCenter from "./components/MessageCenter";
 import BackupView, { type BackupDiffJumpParams } from "./components/BackupView";
 import TaskCenter from "./components/TaskCenter";
@@ -32,7 +29,12 @@ import type { WorkflowStepId } from "./components/DiffWorkflowCard";
 import { reportError, reportMessage } from "./lib/errorCenter";
 import { connectionLabel, localizeDefaultName } from "./lib/defaultNameCopy";
 import { closeAllPopovers } from "./lib/popoverBus";
-import { IGNORE_PRESETS_PAGE_MODE, OPEN_SETTINGS_SECTION_EVENT } from "./lib/ignorePresetNavigation";
+import {
+  AI_SETTINGS_SECTION_ID,
+  IGNORE_PRESETS_PAGE_MODE,
+  OPEN_SETTINGS_SECTION_EVENT,
+  openAISettingsSection,
+} from "./lib/ignorePresetNavigation";
 import { useMountOnceVisible } from "./lib/keepAlive";
 import { useBlockNativeSaveShortcut } from "./lib/saveShortcut";
 import { useBlockNativeReloadShortcut } from "./lib/reloadShortcut";
@@ -51,7 +53,20 @@ import { applyEntryReturnMode, type ApplyEntryPayload } from "./lib/applyEntry";
 import { errorText } from "./lib/errorText";
 import { statusMessageProps } from "./lib/statusSemantics";
 
-type NavigableMode = "browse" | "diff" | "connections" | "ssh" | "audit" | "ignorePresets" | "history" | "backup" | "tasks" | "logviewer" | "settings" | "about";
+type NavigableMode =
+  | "browse"
+  | "diff"
+  | "connections"
+  | "ssh"
+  | "audit"
+  | "ai"
+  | "ignorePresets"
+  | "history"
+  | "backup"
+  | "tasks"
+  | "logviewer"
+  | "settings"
+  | "about";
 type Mode = NavigableMode | "apply";
 
 const navIconPath: Record<NavigableMode, string[]> = {
@@ -60,6 +75,10 @@ const navIconPath: Record<NavigableMode, string[]> = {
   connections: ["M5 5h9v6H5z", "M10 11v4", "M10 18h4", "M17 15h2a2 2 0 012 2v1a2 2 0 01-2 2h-2a2 2 0 01-2-2v-1a2 2 0 012-2z", "M7 8h5"],
   ssh: ["M5 12h5", "M14 12h5", "M10 8l4 4-4 4", "M6 7a3 3 0 100 6 3 3 0 000-6z", "M18 11a3 3 0 100 6 3 3 0 000-6z"],
   audit: ["M4 5h16v14H4z", "M4 10h16", "M9 5v14", "M15 5v14"],
+  ai: [
+    "M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z",
+    "M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15z",
+  ],
   ignorePresets: ["M15 8a4 4 0 11-7.5 1.5H3v3H1v-3H0v-4h7.5A4 4 0 0115 8z", "M11.5 8h.01"],
   history: ["M12 8v4l3 3", "M12 22a10 10 0 100-20 10 10 0 000 20z"],
   backup: [
@@ -159,6 +178,7 @@ function isNavigableMode(mode: string | undefined): mode is NavigableMode {
     case "connections":
     case "ssh":
     case "audit":
+    case "ai":
     case "ignorePresets":
     case "history":
     case "backup":
@@ -214,6 +234,7 @@ export default function App() {
       const section = (event as CustomEvent<unknown>).detail;
       if (section === IGNORE_PRESETS_PAGE_MODE) setMode("ignorePresets");
       else if (section === "connections") setMode("connections");
+      else if (section === AI_SETTINGS_SECTION_ID) setMode("settings");
     };
     window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpenSettingsSection);
     return () => window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onOpenSettingsSection);
@@ -278,6 +299,11 @@ export default function App() {
     ).catch(() => undefined);
   }, []);
 
+  // 配置变更后的全局自动备份 watcher：不随组件卸载停止，App 启动挂载一次即可（内部幂等）。
+  useEffect(() => {
+    startAppDataAutoBackupWatcher();
+  }, []);
+
   useEffect(() => {
     let alive = true;
     const hasExistingAppData = hasExistingStartupData();
@@ -288,7 +314,7 @@ export default function App() {
       const kind = startupDialogKind({ currentVersion: version, settings, hasExistingAppData });
       setStartupDialog(kind);
       if (!kind) {
-        updateStartupSettings({ lastOpenedVersion: version });
+        runWithAppDataAutoBackupSuppressed(() => updateStartupSettings({ lastOpenedVersion: version }));
       }
     };
 
@@ -396,10 +422,12 @@ export default function App() {
             sources: info.updateSources,
             proxy: settings.proxy,
           });
-          updateUpdateSettings({
-            lastCheckAt: new Date().toISOString(),
-            lastSeenVersion: result.latestVersion || "",
-          });
+          runWithAppDataAutoBackupSuppressed(() =>
+            updateUpdateSettings({
+              lastCheckAt: new Date().toISOString(),
+              lastSeenVersion: result.latestVersion || "",
+            })
+          );
           if (!result.hasUpdate || result.error) return;
           if (!result.mandatory && settings.update.skipVersion === result.latestVersion) return;
           // 系统自发的好消息（用户没点过「检查更新」）：只登记，不占即时通道（轮94 口径）。
@@ -493,6 +521,7 @@ export default function App() {
         { mode: "browse", label: t("app.title") },
         { mode: "diff", label: t("app.diff") },
         { mode: "audit", label: t("app.audit") },
+        { mode: "ai", label: t("app.aiAssistant") },
       ],
     },
     {
@@ -605,10 +634,12 @@ export default function App() {
 
   const closeStartupDialog = () => {
     if (!startupDialog || !appVersion) return;
-    updateStartupSettings({
-      lastOpenedVersion: appVersion,
-      ...(startupDialog === "welcome" ? { lastShownWelcomeVersion: appVersion } : { lastShownChangelogVersion: appVersion }),
-    });
+    runWithAppDataAutoBackupSuppressed(() =>
+      updateStartupSettings({
+        lastOpenedVersion: appVersion,
+        ...(startupDialog === "welcome" ? { lastShownWelcomeVersion: appVersion } : { lastShownChangelogVersion: appVersion }),
+      })
+    );
     setStartupDialog(null);
   };
 
@@ -879,8 +910,10 @@ export default function App() {
             <TaskCenter />
           ) : mode === "logviewer" ? (
             <LogViewer />
+          ) : mode === "ai" ? (
+            <AiAssistantView onOpenSettings={openAISettingsSection} />
           ) : mode === "ssh" ? (
-            <SSHManagerView connections={connections} />
+            <SSHManagerView connections={connections} onConnectionsChange={setConnections} />
           ) : mode === "ignorePresets" ? (
             <IgnorePresetsView />
           ) : mode === "settings" ? (
@@ -913,6 +946,8 @@ export default function App() {
 
       <Toaster />
       <ErrorDialog />
+      {/* 通用 SSH 主机密钥信任确认：任何 Wails 调用遇到 hostKeyUnknown 都弹这里，不依赖当前页面。 */}
+      <SSHHostKeyTrustHost />
       {startupDialog && appVersion && <StartupDialog kind={startupDialog} version={appVersion} onClose={closeStartupDialog} />}
     </div>
   );

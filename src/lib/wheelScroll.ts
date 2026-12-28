@@ -79,6 +79,41 @@ export function consumeWheel(event: WheelEvent, el: HTMLElement, opts: WheelSurf
   return true;
 }
 
+/**
+ * 内层滚动面滚到边界（或内容短到根本没有溢出）时，把这一格滚轮接力给最近一个还能滚的祖先。
+ *
+ * 为什么需要显式接力：`.udiff` 按 R46 的约定带 `overscroll-behavior: contain`，内层滚不动时浏览器
+ * 不会自动链到外层 `.history-detail-panel`；短内容如果也落在这块容器里，就会退化成滚轮死区。
+ * 内层在当前方向还有余量时返回 `null`、不取消默认动作，把平滑滚动/惯性留给原生；
+ * 只有内层已经滚不动才写祖先的 `scrollTop`（换算/夹界仍走 consumeWheel 这一份实现）。
+ */
+export function chainWheelToScrollableAncestor(
+  event: WheelEvent,
+  el: HTMLElement,
+  opts: WheelSurfaceOptions = {}
+): HTMLElement | null {
+  if (event.ctrlKey || event.deltaY === 0) return null;
+  const delta = wheelPixelDelta(event, el, opts.rowHeight);
+  if (!Number.isFinite(delta) || delta === 0) return null;
+  const innerRoom = Math.max(0, el.scrollHeight - el.clientHeight);
+  const innerCanMove = delta > 0 ? el.scrollTop < innerRoom - 0.5 : el.scrollTop > 0.5;
+  if (innerCanMove) return null;
+  let cur = el.parentElement;
+  while (cur) {
+    if (isVerticallyScrollable(cur)) {
+      const step = wheelPixelDelta(event, cur);
+      if (!Number.isFinite(step) || step === 0) return null;
+      const room = Math.max(0, cur.scrollHeight - cur.clientHeight);
+      const canMove = step > 0 ? cur.scrollTop < room - 0.5 : cur.scrollTop > 0.5;
+      if (canMove) {
+        return consumeWheel(event, cur) ? cur : null;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
 /** 自身纵向可滚：溢出有得滚，且 `overflow-y` 是 auto/scroll（hidden/visible/clip 都不算，原生不会滚它）。 */
 export function isVerticallyScrollable(node: Node | null | undefined): node is HTMLElement {
   if (!(node instanceof HTMLElement)) return false;

@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -539,9 +538,8 @@ func TestRunCredentialStorePoCRejectsInvalidRunID(t *testing.T) {
 }
 
 func TestRunCredentialStorePoCRoundTrip(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows Credential Manager PoC is Windows-only")
-	}
+	dataRoot := t.TempDir()
+	t.Setenv("CONFSCOPE_DATA_DIR", dataRoot)
 
 	runID := "app-test-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	result, err := NewApp().RunCredentialStorePoC(runID)
@@ -556,6 +554,18 @@ func TestRunCredentialStorePoCRoundTrip(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprintf("%+v", result), "secret-") {
 		t.Fatalf("result leaks secret material: %+v", result)
+	}
+	// PoC 必须落在临时数据根的自管应用凭据库里，并清理掉测试条目。
+	vaultPath := filepath.Join(dataRoot, "app-data", "credentials.vault")
+	raw, err := os.ReadFile(vaultPath)
+	if err != nil {
+		t.Fatalf("ReadFile vault returned error: %v", err)
+	}
+	if strings.Contains(string(raw), runID) {
+		t.Fatalf("vault still references PoC run ID %q after cleanup", runID)
+	}
+	if _, err := os.Stat(filepath.Join(dataRoot, "app-data", "credentials.key")); err != nil {
+		t.Fatalf("Stat vault key returned error: %v", err)
 	}
 }
 

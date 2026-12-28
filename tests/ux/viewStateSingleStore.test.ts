@@ -16,10 +16,9 @@ import { stripComments } from "./scanUtils";
 
 const PROJECT_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const STORE_PATH = "src/lib/viewState.ts";
-/** 已接入记忆层的四个非浏览页（轮67 把设置页的整页面板也接了进来）。 */
+/** 已接入记忆层的三个非浏览页。设置页改为「一个 tab 一页」后不再记忆整页滚动位置（见下方单独断言）。 */
 const PAGES: Array<{ rel: string; namespace: string; scrollKey: string }> = [
   { rel: "src/components/AuditView.tsx", namespace: "audit", scrollKey: "audit.scroll.matrix" },
-  { rel: "src/components/SettingsView.tsx", namespace: "settings", scrollKey: "settings.scroll.panels" },
   { rel: "src/components/OperationHistoryView.tsx", namespace: "history", scrollKey: "history.scroll.list" },
   { rel: "src/components/BackupView.tsx", namespace: "backup", scrollKey: "backup.scroll.list" },
 ];
@@ -71,7 +70,7 @@ describe("视图状态的唯一实现", () => {
     expect(store).toMatch(/const values = new Map<string, unknown>\(\)/);
   });
 
-  it("审计 / 设置 / 历史 / 备份四页都从同一份实现取状态，且都接了滚动记忆", () => {
+  it("审计 / 历史 / 备份三页都从同一份实现取状态，且都接了滚动记忆", () => {
     PAGES.forEach(({ rel, scrollKey }) => {
       const src = read(rel);
       expect(src, `${rel} 没有引用 ../lib/viewState`).toContain('from "../lib/viewState"');
@@ -81,13 +80,17 @@ describe("视图状态的唯一实现", () => {
     });
   });
 
-  it("四页不再自己写一套存储，也不手动摆弄 scrollTop", () => {
+  it("上述页面不再自己写一套存储，也不手动摆弄 scrollTop；设置页改为 tab 一页后同样不碰滚动记忆", () => {
     PAGES.forEach(({ rel }) => {
       const src = code(rel);
       expect(src, `${rel} 直接用 sessionStorage 记状态`).not.toContain("sessionStorage");
       expect(src, `${rel} 直接用 localStorage 记状态`).not.toContain("localStorage");
       expect(src, `${rel} 自己给 scrollTop 赋值`).not.toMatch(/\.scrollTop\s*=[^=]/);
     });
+    const settingsSrc = code("src/components/SettingsView.tsx");
+    expect(settingsSrc, "设置页改为 tab 一页后不应再使用 useScrollMemory").not.toContain("useScrollMemory");
+    expect(settingsSrc, "设置页不应直接引用 viewState").not.toContain("../lib/viewState");
+    expect(settingsSrc, "设置页自己给 scrollTop 赋值").not.toMatch(/\.scrollTop\s*=[^=]/);
   });
 
   it("自检：剥注释不许把守卫看盲（轮72B）", () => {

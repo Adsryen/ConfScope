@@ -2,6 +2,7 @@
 export const IGNORE_PRESETS_PAGE_MODE = "ignorePresets";
 export const IGNORE_PRESETS_SETTINGS_SECTION = IGNORE_PRESETS_PAGE_MODE;
 export const OPEN_SETTINGS_SECTION_EVENT = "confscope:open-settings-section";
+export const AI_SETTINGS_SECTION_ID = "settings-ai";
 let pendingSection: string | null = null;
 
 /** 从对比 / 矩阵 / 连接表单跳到侧边栏独立页面「忽略键预设」。 */
@@ -16,6 +17,12 @@ export function openIgnorePresetSettings(): void {
 export function openConnectionsManager(): void {
   pendingSection = "connections";
   window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_SECTION_EVENT, { detail: "connections" }));
+}
+
+/** 从 AI 助手空态跳到设置页的 AI 设置章节。 */
+export function openAISettingsSection(): void {
+  pendingSection = AI_SETTINGS_SECTION_ID;
+  window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_SECTION_EVENT, { detail: AI_SETTINGS_SECTION_ID }));
 }
 
 export function consumePendingSettingsSection(): string | null {

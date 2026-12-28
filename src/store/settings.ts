@@ -1,4 +1,5 @@
 import { auditOperation } from "../lib/operationAudit";
+import type { StoredSecretPointer } from "../lib/credentialSecrets";
 
 export interface ProxySettings {
   httpProxy: string;
@@ -86,6 +87,104 @@ export interface McpDiagnosticsSettings {
   token: string;
 }
 
+/** AI 服务协议：OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages。 */
+export type AIProviderProtocol = "openai-chat" | "openai-responses" | "anthropic";
+
+export type AIModelInputType = "text" | "image";
+
+/** 模型自己的推理档位：label 是界面展示，apiValue 是发给协议的真实参数值（空串表示不发）。 */
+export interface AIReasoningLevel {
+  id: string;
+  label: string;
+  apiValue: string;
+}
+
+/** 每个模型独立配置：上下文窗口/最大输出展示、输入类型与推理档位。 */
+export interface AIModelConfig {
+  id: string;
+  name: string;
+  contextWindow: string;
+  maxOutputTokens: string;
+  inputTypes: AIModelInputType[];
+  reasoningEnabled: boolean;
+  reasoningLevels: AIReasoningLevel[];
+}
+
+export function defaultAIReasoningLevels(): AIReasoningLevel[] {
+  return [
+    { id: "off", label: "off", apiValue: "" },
+    { id: "low", label: "low", apiValue: "low" },
+    { id: "medium", label: "medium", apiValue: "medium" },
+    { id: "high", label: "high", apiValue: "high" },
+  ];
+}
+
+export function createAIModelConfig(name: string): AIModelConfig {
+  const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  return {
+    id: `model_${suffix}`,
+    name: name.trim(),
+    contextWindow: "",
+    maxOutputTokens: "",
+    inputTypes: ["text"],
+    reasoningEnabled: true,
+    reasoningLevels: defaultAIReasoningLevels(),
+  };
+}
+
+export function normalizeAIProviderProtocol(value: unknown): AIProviderProtocol {
+  if (value === "openai-responses" || value === "responses") return "openai-responses";
+  if (value === "anthropic" || value === "anthropic-messages") return "anthropic";
+  return "openai-chat";
+}
+
+/** AI 服务提供方：OpenAI 兼容官方接口/中转站，或从 CC Switch 导入的 Claude/Codex/DSH 服务。API Key 不入设置，只保存系统凭据库指针。 */
+export interface AIProvider {
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  protocol: AIProviderProtocol;
+  description?: string;
+  apiKeyRef?: StoredSecretPointer;
+  /** 当前服务维护的模型配置（每个模型各自拥有输入类型与推理档位）。 */
+  modelConfigs: AIModelConfig[];
+  /** 每个模型最近选中的推理档位 id；缺省取该模型第一个档位。 */
+  reasoningSelections?: Record<string, string>;
+  /** 来源标记：当前仅 cc-switch。 */
+  source?: "cc-switch";
+  /** 来源稳定键（appType:id），用于识别已导入并避免重复导入。 */
+  sourceKey?: string;
+  /** 来源应用类型：claude / codex / dsh 等。 */
+  sourceAppType?: string;
+}
+
+export interface AISettings {
+  providers: AIProvider[];
+  activeProviderId: string;
+  systemPrompt: string;
+  temperature: number;
+  maxTokens: number;
+  /** AI 助手权限：默认只读；切换完全权限必须在界面上二次确认。 */
+  permissionMode: AIPermissionMode;
+}
+
+export type AIPermissionMode = "readonly" | "full";
+
+export function normalizeAIPermissionMode(value: unknown): AIPermissionMode {
+  return value === "full" ? "full" : "readonly";
+}
+
+/** 连接全局变量：连接字段用 `${KEY}` 引用；敏感值只保存系统凭据库指针。 */
+export interface ConnectionVariable {
+  id: string;
+  key: string;
+  value: string;
+  secret: boolean;
+  secretRef?: StoredSecretPointer;
+  description?: string;
+}
+
 export interface AppSettings {
   proxy: ProxySettings;
   update: UpdateSettings;
@@ -94,6 +193,8 @@ export interface AppSettings {
   duplicateCheck: DuplicateCheckSettings;
   ignoreKeyRules: IgnoreKeySettings;
   mcpDiagnostics: McpDiagnosticsSettings;
+  ai: AISettings;
+  connectionVariables: ConnectionVariable[];
 }
 
 function numberValue(input: unknown, fallback: number): number {
@@ -145,6 +246,15 @@ const defaults: AppSettings = {
     activePresetId: "",
     showIgnored: true,
   },
+  ai: {
+    providers: [],
+    activeProviderId: "",
+    systemPrompt: "你是 ConfScope 的配置管理助手。回答简洁、准确，优先给出可执行步骤；不要编造未提供的配置内容。",
+    temperature: 0.2,
+    maxTokens: 2048,
+    permissionMode: "readonly",
+  },
+  connectionVariables: [],
 };
 
 export function loadSettings(): AppSettings {
@@ -251,6 +361,59 @@ function auditSettingsDiff(prev: AppSettings, next: AppSettings) {
     const target = afterPresets.get(afterIgnore.activePresetId);
     auditOperation("preset_select", target ? `手动选择忽略预设「${target.name}」` : "忽略预设切回跟随连接默认", { presetId: afterIgnore.activePresetId, mode: target ? "manual" : "auto" });
   }
+
+  // AI 服务：只记录服务元数据与当前选择，不记录 API Key 引用细节或对话内容。
+  if (JSON.stringify(prev.ai.providers.map(providerMeta)) !== JSON.stringify(next.ai.providers.map(providerMeta))) {
+    auditOperation("ai_provider_update", "更新 AI 服务配置", { providerCount: next.ai.providers.length, activeProviderId: next.ai.activeProviderId, providers: next.ai.providers.map((item) => item.name) });
+  }
+  if (prev.ai.activeProviderId !== next.ai.activeProviderId) {
+    const active = next.ai.providers.find((item) => item.id === next.ai.activeProviderId);
+    auditOperation("ai_provider_select", active ? `切换 AI 服务「${active.name}」` : "取消当前 AI 服务", { providerId: next.ai.activeProviderId });
+  }
+  if (prev.ai.systemPrompt !== next.ai.systemPrompt || prev.ai.temperature !== next.ai.temperature || prev.ai.maxTokens !== next.ai.maxTokens) {
+    auditOperation("ai_parameters_update", "更新 AI 对话参数", { temperature: next.ai.temperature, maxTokens: next.ai.maxTokens });
+  }
+  if (prev.ai.permissionMode !== next.ai.permissionMode) {
+    auditOperation(
+      "ai_permission_change",
+      next.ai.permissionMode === "full" ? "开启 AI 助手完全权限（界面二次确认）" : "切换 AI 助手为只读权限",
+      { permissionMode: next.ai.permissionMode }
+    );
+  }
+  if (JSON.stringify(prev.connectionVariables.map(variableMeta)) !== JSON.stringify(next.connectionVariables.map(variableMeta))) {
+    auditOperation("connection_variables_update", "更新连接全局变量", {
+      count: next.connectionVariables.length,
+      keys: next.connectionVariables.map((item) => item.key),
+      secretCount: next.connectionVariables.filter((item) => item.secret).length,
+    });
+  }
+}
+
+function providerMeta(provider: AIProvider) {
+  return {
+    id: provider.id,
+    name: provider.name,
+    baseUrl: provider.baseUrl,
+    model: provider.model,
+    protocol: provider.protocol,
+    description: provider.description ?? "",
+    hasKey: Boolean(provider.apiKeyRef),
+    source: provider.source ?? "",
+    sourceKey: provider.sourceKey ?? "",
+    modelConfigs: provider.modelConfigs.map((config) => ({
+      name: config.name,
+      contextWindow: config.contextWindow,
+      maxOutputTokens: config.maxOutputTokens,
+      inputTypes: config.inputTypes,
+      reasoningEnabled: config.reasoningEnabled,
+      reasoningLevels: config.reasoningLevels.map((level) => ({ label: level.label, apiValue: level.apiValue })),
+    })),
+    reasoningSelections: provider.reasoningSelections ?? {},
+  };
+}
+
+function variableMeta(variable: ConnectionVariable) {
+  return { id: variable.id, key: variable.key, secret: variable.secret, description: variable.description ?? "", hasRef: Boolean(variable.secretRef) };
 }
 
 export function updateProxySettings(proxy: Partial<ProxySettings>) {
@@ -295,6 +458,158 @@ export function updateMcpDiagnosticsSettings(patch: Partial<McpDiagnosticsSettin
       ...patch,
     },
   });
+}
+
+function newAiProviderId(): string {
+  return `ai_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** 新建或更新 AI 服务提供方（仅写元数据；API Key 由凭据库单独写入 apiKeyRef）。 */
+export function upsertAIProvider(
+  input: Omit<AIProvider, "id" | "protocol" | "modelConfigs"> & {
+    id?: string;
+    protocol?: AIProviderProtocol;
+    modelConfigs?: AIModelConfig[];
+    /** 兼容 CC Switch 导入与旧调用：只给模型名列表时补默认模型配置。 */
+    models?: string[];
+  }
+): AIProvider {
+  const current = loadSettings();
+  const list = current.ai.providers;
+  const id = input.id?.trim() || newAiProviderId();
+  const prior = list.find((item) => item.id === id);
+  const modelName = input.model.trim();
+  let modelConfigs: AIModelConfig[];
+  if (input.modelConfigs !== undefined) {
+    modelConfigs = normalizeAIModelConfigs(input.modelConfigs, modelName || prior?.model || "", id);
+  } else if (prior?.modelConfigs?.length) {
+    modelConfigs = normalizeAIModelConfigs(prior.modelConfigs, modelName || prior.model || "", id);
+  } else if (input.models !== undefined) {
+    modelConfigs = normalizeAIModelConfigs(input.models.map((name) => createAIModelConfig(name)), modelName, id);
+  } else {
+    modelConfigs = normalizeAIModelConfigs(modelName ? [createAIModelConfig(modelName)] : [], modelName, id);
+  }
+  if (modelName && !modelConfigs.some((config) => config.name === modelName)) {
+    modelConfigs = normalizeAIModelConfigs([...modelConfigs, createAIModelConfig(modelName)], modelName, id);
+  }
+  const activeModel = modelName || modelConfigs[0]?.name || "";
+  const priorSelections = input.reasoningSelections ?? prior?.reasoningSelections;
+  const reasoningSelections: Record<string, string> = {};
+  for (const config of modelConfigs) {
+    const selected = stringValue(priorSelections?.[config.name]);
+    if (selected && config.reasoningLevels.some((level) => level.id === selected)) reasoningSelections[config.name] = selected;
+  }
+  const source = input.source ?? prior?.source;
+  const sourceKey = input.sourceKey ?? prior?.sourceKey;
+  const sourceAppType = input.sourceAppType ?? prior?.sourceAppType;
+  const next: AIProvider = {
+    id,
+    name: input.name.trim() || prior?.name || activeModel || input.baseUrl.trim() || "AI 服务",
+    baseUrl: input.baseUrl.trim(),
+    model: activeModel,
+    protocol: normalizeAIProviderProtocol(input.protocol ?? prior?.protocol),
+    ...(input.description?.trim() ? { description: input.description.trim() } : {}),
+    ...(input.apiKeyRef ?? prior?.apiKeyRef ? { apiKeyRef: input.apiKeyRef ?? prior?.apiKeyRef } : {}),
+    modelConfigs,
+    ...(Object.keys(reasoningSelections).length ? { reasoningSelections } : {}),
+    ...(source ? { source } : {}),
+    ...(sourceKey ? { sourceKey } : {}),
+    ...(sourceAppType ? { sourceAppType } : {}),
+  };
+  const providers = prior ? list.map((item) => (item.id === id ? next : item)) : [...list, next];
+  saveSettings({ ...current, ai: { ...current.ai, providers, activeProviderId: current.ai.activeProviderId || id } });
+  return next;
+}
+
+export function deleteAIProvider(id: string): void {
+  const current = loadSettings();
+  const providers = current.ai.providers.filter((item) => item.id !== id);
+  const activeProviderId = current.ai.activeProviderId === id ? (providers[0]?.id ?? "") : current.ai.activeProviderId;
+  saveSettings({ ...current, ai: { ...current.ai, providers, activeProviderId } });
+}
+
+export function setActiveAIProvider(id: string): void {
+  const current = loadSettings();
+  if (id && !current.ai.providers.some((item) => item.id === id)) return;
+  saveSettings({ ...current, ai: { ...current.ai, activeProviderId: id } });
+}
+
+/** 在服务内切换当前模型；只能选该服务已配置的模型。 */
+export function setAIProviderActiveModel(providerId: string, modelName: string): void {
+  const current = loadSettings();
+  const provider = current.ai.providers.find((item) => item.id === providerId);
+  if (!provider || !provider.modelConfigs.some((config) => config.name === modelName)) return;
+  if (provider.model === modelName) return;
+  saveSettings({
+    ...current,
+    ai: {
+      ...current.ai,
+      providers: current.ai.providers.map((item) => (item.id === providerId ? { ...item, model: modelName } : item)),
+    },
+  });
+}
+
+/** 为指定服务里的当前模型选择推理档位；id 为空或不存在时回退该模型第一个档位。 */
+export function setAIProviderReasoningLevel(providerId: string, modelName: string, levelId: string): void {
+  const current = loadSettings();
+  const provider = current.ai.providers.find((item) => item.id === providerId);
+  if (!provider) return;
+  const config = provider.modelConfigs.find((item) => item.name === modelName) ?? provider.modelConfigs[0];
+  if (!config) return;
+  const level = config.reasoningLevels.find((item) => item.id === levelId) ?? config.reasoningLevels[0];
+  const nextSelections = { ...(provider.reasoningSelections ?? {}) };
+  if (level) nextSelections[config.name] = level.id;
+  else delete nextSelections[config.name];
+  const nextProvider: AIProvider = {
+    ...provider,
+    ...(Object.keys(nextSelections).length ? { reasoningSelections: nextSelections } : { reasoningSelections: undefined }),
+  };
+  saveSettings({
+    ...current,
+    ai: { ...current.ai, providers: current.ai.providers.map((item) => (item.id === provider.id ? nextProvider : item)) },
+  });
+}
+
+/** 取当前服务/模型的推理档位与真实 API 参数值；模型关闭推理或没有档位时返回空值。 */
+export function resolveAIModelReasoning(
+  provider: AIProvider | null | undefined,
+  modelName?: string
+): { config: AIModelConfig | null; level: AIReasoningLevel | null; apiValue: string } {
+  if (!provider) return { config: null, level: null, apiValue: "" };
+  const name = modelName ?? provider.model;
+  const config = provider.modelConfigs.find((item) => item.name === name) ?? provider.modelConfigs[0] ?? null;
+  if (!config || !config.reasoningEnabled || config.reasoningLevels.length === 0) return { config, level: null, apiValue: "" };
+  const selected = provider.reasoningSelections?.[config.name];
+  const level = config.reasoningLevels.find((item) => item.id === selected) ?? config.reasoningLevels[0];
+  return { config, level, apiValue: level?.apiValue.trim() ?? "" };
+}
+
+export function updateAISettings(
+  patch: Partial<Pick<AISettings, "systemPrompt" | "temperature" | "maxTokens">> & { permissionMode?: AIPermissionMode }
+): void {
+  const current = loadSettings();
+  saveSettings({
+    ...current,
+    ai: {
+      ...current.ai,
+      ...patch,
+      ...(patch.permissionMode ? { permissionMode: normalizeAIPermissionMode(patch.permissionMode) } : {}),
+    },
+  });
+}
+
+export function upsertConnectionVariableMeta(input: ConnectionVariable): void {
+  const current = loadSettings();
+  const exists = current.connectionVariables.some((item) => item.id === input.id);
+  const connectionVariables = exists
+    ? current.connectionVariables.map((item) => (item.id === input.id ? input : item))
+    : [...current.connectionVariables, input];
+  saveSettings({ ...current, connectionVariables });
+}
+
+export function deleteConnectionVariableMeta(id: string): void {
+  const current = loadSettings();
+  saveSettings({ ...current, connectionVariables: current.connectionVariables.filter((item) => item.id !== id) });
 }
 
 export function updateStartupSettings(startup: Partial<StartupSettings>) {
@@ -565,8 +880,117 @@ function normalizeIgnoreKeySettings(input: unknown): IgnoreKeySettings {
   };
 }
 
+function normalizeAIModelConfigs(raw: unknown, activeModel: string, providerId: string): AIModelConfig[] {
+  const result: AIModelConfig[] = [];
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  if (Array.isArray(raw)) {
+    raw.forEach((entry, index) => {
+      if (!entry || typeof entry !== "object") return;
+      const item = entry as Partial<AIModelConfig>;
+      const name = stringValue(item.name).trim();
+      if (!name || seenNames.has(name)) return;
+      seenNames.add(name);
+      let id = stringValue(item.id).trim() || `model_${providerId}_${index}`;
+      if (seenIds.has(id)) id = `model_${providerId}_${index}_${Math.random().toString(36).slice(2, 6)}`;
+      seenIds.add(id);
+      const rawInputs = Array.isArray(item.inputTypes) ? item.inputTypes : [];
+      const inputTypes = Array.from(
+        new Set(rawInputs.filter((value): value is AIModelInputType => value === "text" || value === "image"))
+      );
+      if (inputTypes.length === 0) inputTypes.push("text");
+      const levels: AIReasoningLevel[] = [];
+      const seenLevelIds = new Set<string>();
+      if (Array.isArray(item.reasoningLevels)) {
+        item.reasoningLevels.slice(0, 24).forEach((level, levelIndex) => {
+          if (!level || typeof level !== "object") return;
+          const label = stringValue((level as AIReasoningLevel).label).trim();
+          if (!label) return;
+          let levelId = stringValue((level as AIReasoningLevel).id).trim() || `level_${levelIndex}`;
+          if (seenLevelIds.has(levelId)) levelId = `level_${levelIndex}_${Math.random().toString(36).slice(2, 5)}`;
+          seenLevelIds.add(levelId);
+          levels.push({ id: levelId, label, apiValue: stringValue((level as AIReasoningLevel).apiValue).trim() });
+        });
+      }
+      result.push({
+        id,
+        name,
+        contextWindow: stringValue(item.contextWindow).trim(),
+        maxOutputTokens: stringValue(item.maxOutputTokens).trim(),
+        inputTypes,
+        reasoningEnabled: item.reasoningEnabled !== false,
+        reasoningLevels: levels,
+      });
+    });
+  }
+  if (result.length === 0) {
+    const name = activeModel.trim();
+    if (name) result.push({ ...createAIModelConfig(name), id: `model_${providerId}_0` });
+  }
+  return result;
+}
+
 function normalizeSettings(value: unknown): AppSettings {
   const input = value as Partial<AppSettings>;
+  const rawAi = (input?.ai && typeof input.ai === "object" ? input.ai : {}) as Partial<AISettings>;
+  const providers = Array.isArray(rawAi.providers)
+    ? rawAi.providers
+        .filter((item): item is AIProvider => !!item && typeof item === "object" && typeof item.id === "string" && typeof item.baseUrl === "string")
+        .map((item) => {
+          const raw = item as AIProvider & { models?: unknown };
+          const legacyModels = Array.isArray(raw.models)
+            ? raw.models.filter((name): name is string => typeof name === "string" && name.trim() !== "").map((name) => name.trim())
+            : [];
+          const model = stringValue(item.model).trim() || legacyModels[0] || "";
+          let configs = normalizeAIModelConfigs(item.modelConfigs, model, item.id);
+          if ((!Array.isArray(item.modelConfigs) || item.modelConfigs.length === 0) && legacyModels.length > 0) {
+            const missing = legacyModels.filter((name) => !configs.some((config) => config.name === name));
+            configs = [...configs, ...missing.map((name, index) => ({ ...createAIModelConfig(name), id: `model_${item.id}_legacy_${index}` }))];
+          } else if (model && !configs.some((config) => config.name === model)) {
+            configs = [...configs, { ...createAIModelConfig(model), id: `model_${item.id}_active` }];
+          }
+          if (!model && configs[0]) configs = [configs[0], ...configs.slice(1)];
+          const selections: Record<string, string> = {};
+          const rawSelections = item.reasoningSelections && typeof item.reasoningSelections === "object" ? item.reasoningSelections : {};
+          for (const config of configs) {
+            const selected = stringValue(rawSelections[config.name]);
+            if (selected && config.reasoningLevels.some((level) => level.id === selected)) selections[config.name] = selected;
+          }
+          return {
+            id: item.id,
+            name: stringValue(item.name) || item.id,
+            baseUrl: stringValue(item.baseUrl),
+            model: model || configs[0]?.name || "",
+            protocol: normalizeAIProviderProtocol(item.protocol),
+            ...(stringValue(item.description) ? { description: stringValue(item.description) } : {}),
+            ...(item.apiKeyRef ? { apiKeyRef: item.apiKeyRef } : {}),
+            modelConfigs: configs,
+            ...(Object.keys(selections).length ? { reasoningSelections: selections } : {}),
+            ...(item.source === "cc-switch" ? { source: "cc-switch" as const } : {}),
+            ...(stringValue(item.sourceKey) ? { sourceKey: stringValue(item.sourceKey) } : {}),
+            ...(stringValue(item.sourceAppType) ? { sourceAppType: stringValue(item.sourceAppType) } : {}),
+          };
+        })
+    : [];
+  const rawVariables = Array.isArray(input?.connectionVariables) ? input.connectionVariables : [];
+  const seenVariableKeys = new Set<string>();
+  const connectionVariables: ConnectionVariable[] = [];
+  for (const raw of rawVariables) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Partial<ConnectionVariable>;
+    const key = stringValue(item.key).trim();
+    if (!key || seenVariableKeys.has(key)) continue;
+    seenVariableKeys.add(key);
+    const secret = item.secret === true;
+    connectionVariables.push({
+      id: stringValue(item.id) || `var_${Math.random().toString(36).slice(2, 8)}`,
+      key,
+      value: secret ? "" : stringValue(item.value),
+      secret,
+      ...(secret && item.secretRef ? { secretRef: item.secretRef } : {}),
+      ...(stringValue(item.description) ? { description: stringValue(item.description) } : {}),
+    });
+  }
   return {
     proxy: {
       httpProxy: stringValue(input?.proxy?.httpProxy),
@@ -608,6 +1032,15 @@ function normalizeSettings(value: unknown): AppSettings {
         ? input.duplicateCheck.ignoredKeyPatterns.filter((p): p is string => typeof p === "string")
         : [],
     },
+    ai: {
+      providers,
+      activeProviderId: providers.some((item) => item.id === rawAi.activeProviderId) ? stringValue(rawAi.activeProviderId) : "",
+      systemPrompt: stringValue(rawAi.systemPrompt) || defaults.ai.systemPrompt,
+      temperature: Math.min(2, Math.max(0, typeof rawAi.temperature === "number" && Number.isFinite(rawAi.temperature) ? rawAi.temperature : defaults.ai.temperature)),
+      maxTokens: Math.min(8192, Math.max(1, Math.round(typeof rawAi.maxTokens === "number" && Number.isFinite(rawAi.maxTokens) ? rawAi.maxTokens : defaults.ai.maxTokens))),
+      permissionMode: normalizeAIPermissionMode(rawAi.permissionMode),
+    },
+    connectionVariables,
   };
 }
 

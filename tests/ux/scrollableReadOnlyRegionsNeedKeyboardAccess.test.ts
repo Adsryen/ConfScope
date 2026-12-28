@@ -126,6 +126,8 @@ const NON_PRE_REGISTRY: Record<string, { accessible: number; total: number }> = 
   "src/components/DiffWorkflowCard.tsx|diff-workflow-card": { accessible: 0, total: 1 },
   // 远端备份抽屉：内含表单输入与按钮，容器自己挂 tabIndex={0} + role="region" + aria-labelledby。
   "src/components/BackupView.tsx|backup-drawer": { accessible: 1, total: 1 },
+  // SSH 引用处理弹窗的受影响连接清单：纯展示列表，Tab 要能停进去滚到底。
+  "src/components/SSHProfileReferenceDialog.tsx|ssh-reference-list": { accessible: 1, total: 1 },
 };
 
 /**
@@ -239,6 +241,7 @@ const FOCUS_RING_CLASSES = [
   "udiff",
   "diff-workflow-card",
   "mcp-config",
+  "ssh-reference-list",
 ];
 
 /** 该类的 :focus-visible 里有没有真的画 outline（值为 none 等于没画）。 */

@@ -28,7 +28,7 @@ function navIds(): string[] {
 
 /** JSX 里 <section id="settings-*"> 的出现顺序。 */
 function domIds(): string[] {
-  return Array.from(settingsView.matchAll(/<section id="(settings-[a-z-]+)"/g), (m) => m[1]);
+  return Array.from(settingsView.matchAll(/<section\s+id="(settings-[a-z-]+)-panel"/g), (m) => m[1]);
 }
 
 describe("设置页左栏的当前节指示（轮67 R67-WP3a）", () => {
@@ -47,14 +47,21 @@ describe("设置页左栏的当前节指示（轮67 R67-WP3a）", () => {
     });
   });
 
-  it("aria-current 与 .active 都只从 activeId 派生，不给第二份状态留位置", () => {
-    expect(settingsView).toContain('{activeId === item.id ? " active" : ""}');
-    expect(settingsView).toContain('aria-current={activeId === item.id ? "true" : undefined}');
-    expect(settingsView, "自己再存一份当前节状态就会出现「样式在 A、读屏在 B」").not.toMatch(/useState[^;]*activeSection/i);
+  it("aria-selected / .active / tabIndex 都只从 activeSection 派生，一个 tab 一页", () => {
+    expect(settingsView).toContain("const [activeSection, setActiveSection] = useState<string>(SECTION_IDS[0]!)");
+    expect(settingsView).toContain("aria-selected={activeSection === item.id}");
+    expect(settingsView).toContain('className={`settings-rail-item${activeSection === item.id ? " active" : ""}`}');
+    expect(settingsView).toContain("tabIndex={activeSection === item.id ? 0 : -1}");
+    expect(settingsView).toContain("onClick={() => setActiveSection(item.id)}");
+    expect(settingsView, "旧 aria-current 语义已由 aria-selected 取代").not.toContain("aria-current=");
+    expect(settingsView, "activeId 旧 scroll-spy 状态不应残留").not.toContain("activeId");
+    expect(settingsView, "只渲染当前 activeSection 对应的一节").toContain('{activeSection === "settings-general" && (');
   });
 
-  it("判定规则只有一份，组件侧不许另起 IntersectionObserver 或自算偏移", () => {
+  it("设置页不再使用 scroll-spy / IntersectionObserver；sectionSpy 库保留给其它实现与测试", () => {
     expect(settingsView, "组件里另写一套位置判定，两套判据迟早互相打架").not.toContain("IntersectionObserver");
+    expect(settingsView, "设置页已改为 tab 一页，不应再接 useSectionSpy").not.toContain("useSectionSpy");
+    expect(settingsView).not.toContain("jumpToSection");
     expect(sectionSpy).toContain("export const SECTION_SPY_THRESHOLD");
     expect(sectionSpy).toMatch(/if \(offset <= threshold\) active = ids\[i\]/);
     expect(sectionSpy, "取不到矩形的那一节会被当成 0 抢走当前节").toContain("Number.isFinite(offset)");

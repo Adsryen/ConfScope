@@ -7,7 +7,13 @@ import { loadSnapshotWebDAVState, saveSnapshotWebDAVState, type SnapshotWebDAVSe
 import { translate } from "../locales";
 import { errorText } from "./errorText";
 
-export type CredentialSecretNamespace = "connection" | "app-data-webdav" | "snapshot-webdav" | "app-data-backup";
+export type CredentialSecretNamespace =
+  | "connection"
+  | "app-data-webdav"
+  | "snapshot-webdav"
+  | "app-data-backup"
+  | "ai-provider"
+  | "connection-variable";
 export type StoredSecretStatus = "stored" | "missing" | "unsupported";
 export const CONNECTION_SECRET_FIELDS = [
   "password",
@@ -60,6 +66,14 @@ export interface LargeSecretPointer extends Omit<StoredSecretPointer, "namespace
   field: SSHSecretField;
   storage: string;
 }
+
+/**
+ * 应用自管本地加密凭据库（app-vault）在大凭据指针上的 storage 标识。
+ * 新写入由后端回显 "app-vault" 并原样落到指针里；storage 只是来源记录，
+ * 读取/回显/删除始终按 ref 寻址，不按 storage 分支，所以历史指针
+ * （dpapi-file / keychain / secret-service 等）仍按原 ref 只读兼容。
+ */
+export const APP_VAULT_STORAGE = "app-vault";
 
 export interface SecureStoreClient {
   write(ref: SecureSecretRef, value: string): Promise<SecureSecretWriteResult>;
@@ -139,7 +153,14 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function isCredentialSecretNamespace(value: unknown): value is CredentialSecretNamespace {
-  return value === "connection" || value === "app-data-webdav" || value === "snapshot-webdav";
+  return (
+    value === "connection" ||
+    value === "app-data-webdav" ||
+    value === "snapshot-webdav" ||
+    value === "app-data-backup" ||
+    value === "ai-provider" ||
+    value === "connection-variable"
+  );
 }
 
 function isStoredSecretStatus(value: unknown): value is StoredSecretStatus {
@@ -628,7 +649,7 @@ export async function migrateStoredCredentials(deps?: CredentialSecretDeps): Pro
  * 编辑回显与保存结算（轮142 C）
  *
  * 用户原话：「我在编辑现有的档案配置的时候，我看不到里面配置的数据，连密码也看不到。」
- * 根因不是渲染 bug：设置页「迁移凭据」把 password/privateKey/passphrase 等字段搬进系统
+ * 根因不是渲染 bug：设置页「加密保存凭据」把 password/privateKey/passphrase 等字段搬进应用
  * 凭据库后就清空了内联值，只留指针；而建连时才读库（src/api/nacos.ts），编辑入口从来没读过，
  * 所以表单永远是空的。
  *
@@ -655,7 +676,7 @@ export interface SecretEditNotice {
 }
 
 export interface SecretEditSnapshot {
-  /** 打开表单时应当显示的值：内联有值用内联，否则从系统凭据库读回。 */
+  /** 打开表单时应当显示的值：内联有值用内联，否则从应用凭据库读回。 */
   values: Record<string, string>;
   /** 读回来那一刻的值＝判定「用户动没动」的基线。 */
   baseline: Record<string, string>;
@@ -736,7 +757,7 @@ async function settleSecretFields<F extends string, P extends PointerWithRef>(
         inline[field] = "";
       } catch (e) {
         if (isUnsupportedError(e)) {
-          // 系统凭据库不可用（Web 版、无 keyring 的环境）：明文留在内联＝迁移前的形状。
+          // 应用凭据库不可用（如无 Wails 运行时的 Web 预览）：明文留在内联＝保存前的形状。
           // 这条不算异常，用户从没要求过入库，播报出来只会变成每次保存都亮的红字。
           inline[field] = value;
           continue;

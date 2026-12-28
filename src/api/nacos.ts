@@ -38,6 +38,7 @@ import type { Connection } from "../store/connections";
 import { connectionSSHConfig } from "../store/sshProfiles";
 import { nacosAuthUsesAccessKey, nacosRequestSignRequested } from "../lib/nacosSigning";
 import { hydrateConnectionSecrets, resolveConnectionSSHConfig } from "../lib/credentialSecrets";
+import { resolveConnectionVariables } from "../lib/connectionVariables";
 import { effectiveProvider } from "../lib/configCapabilities";
 import { observeLoadedDocument } from "../lib/configRevisions";
 import { errorText } from "../lib/errorText";
@@ -110,24 +111,25 @@ async function createTunnelUrl(conn: Connection, originalBaseUrl: string): Promi
 
 /** 解析连接的有效 baseUrl：如果有 SSH 隧道配置则通过隧道访问。 */
 export async function resolveBaseUrl(conn: Connection): Promise<string> {
-  if (conn.sourceType === "local-snapshot") return conn.localPath || conn.baseUrl;
-  const originalBaseUrl = normalizeNacosBaseUrl(conn.baseUrl);
-  const sshConfig = connectionSSHConfig(conn);
+  const resolved = await resolveConnectionVariables(conn);
+  if (resolved.sourceType === "local-snapshot") return resolved.localPath || resolved.baseUrl;
+  const originalBaseUrl = normalizeNacosBaseUrl(resolved.baseUrl);
+  const sshConfig = connectionSSHConfig(resolved);
   if (!sshConfig) return originalBaseUrl;
 
-  const cached = await cachedTunnelUrl(conn, originalBaseUrl);
+  const cached = await cachedTunnelUrl(resolved, originalBaseUrl);
   if (cached) return cached;
 
-  const creating = tunnelCreationCache.get(conn.id);
+  const creating = tunnelCreationCache.get(resolved.id);
   if (creating) return creating;
 
-  const next = createTunnelUrl(conn, originalBaseUrl);
-  tunnelCreationCache.set(conn.id, next);
+  const next = createTunnelUrl(resolved, originalBaseUrl);
+  tunnelCreationCache.set(resolved.id, next);
   try {
     return await next;
   } finally {
-    if (tunnelCreationCache.get(conn.id) === next) {
-      tunnelCreationCache.delete(conn.id);
+    if (tunnelCreationCache.get(resolved.id) === next) {
+      tunnelCreationCache.delete(resolved.id);
     }
   }
 }
@@ -304,6 +306,7 @@ const tokenCache = new Map<string, CachedToken>();
 /** 拿到一个可用的 accessToken：缓存命中且未过期直接返回，否则登录刷新。
  *  未填账号（未开启鉴权）的连接返回空串。 */
 export async function getToken(conn: Connection, force = false): Promise<string> {
+  conn = await resolveConnectionVariables(conn);
   if (conn.sourceType === "local-snapshot") return "";
   if (!conn.username) return "";
   const cached = tokenCache.get(conn.id);
@@ -330,7 +333,8 @@ export function clearToken(connId: string, baseUrl?: string) {
 
 async function withProfile<T>(conn: Connection, call: (profile: ConnectionProfile) => Promise<T>): Promise<T> {
   return withTunnelReconnect(conn, async () => {
-    const credentialConn = await hydrateConnectionSecrets(conn);
+    const resolvedConn = await resolveConnectionVariables(conn);
+    const credentialConn = await hydrateConnectionSecrets(resolvedConn);
     if (conn.sourceType === "local-snapshot") {
       const baseUrl = await resolveBaseUrl(conn);
       return call(toConnectionProfile(credentialConn, baseUrl, "", "v1"));
@@ -523,7 +527,8 @@ function fromConfigCenterHistoryDetail(detail: ConfigCenterHistoryDetail): Histo
 // ── 业务接口封装 ──
 export async function testConnection(conn: Connection): Promise<LoginResult> {
   return withTunnelReconnect(conn, async () => {
-    const credentialConn = await hydrateConnectionSecrets(conn);
+    const resolvedConn = await resolveConnectionVariables(conn);
+    const credentialConn = await hydrateConnectionSecrets(resolvedConn);
     if (conn.sourceType === "local-snapshot") {
       const baseUrl = await resolveBaseUrl(conn);
       await configCenterTestConnection(toConnectionProfile(credentialConn, baseUrl, "", "v1"));
@@ -872,8 +877,9 @@ export async function probeServiceForConnection(
  * 诊断包只要「连的是哪里、配没配凭据」，不需要真的能登录。
  */
 export async function profileForDiagnostics(conn: Connection): Promise<ConnectionProfile> {
-  const baseUrl = await resolveBaseUrl(conn);
-  return toConnectionProfile(conn, baseUrl, "", "v1");
+  const resolvedConn = await resolveConnectionVariables(conn);
+  const baseUrl = await resolveBaseUrl(resolvedConn);
+  return toConnectionProfile(resolvedConn, baseUrl, "", "v1");
 }
 
 /** 服务注册诊断：返回一段已脱敏的纯文本，用户看一眼就能发出来。 */

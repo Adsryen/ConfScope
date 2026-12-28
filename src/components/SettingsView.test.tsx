@@ -4,7 +4,8 @@
 import { fireEvent, render, screen, waitFor, within } from "../test/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
-import { clearViewState, readViewState, writeViewState } from "../lib/viewState";
+import { clearViewState, readViewState } from "../lib/viewState";
+import { consumePendingSettingsSection, openAISettingsSection, openIgnorePresetSettings } from "../lib/ignorePresetNavigation";
 import SettingsView from "./SettingsView";
 import type { ConfigRevisionPolicyView } from "../../wailsjs/go/app/App";
 
@@ -256,35 +257,32 @@ class MemoryStorage {
   }
 }
 
-/**
- * jsdom 没有布局引擎：原生 scrollTop 赋值是空操作，测不出「滚→卸载→重挂→恢复」。
- * 换成 WeakMap 记账探针（与 lib/viewState.test.tsx 同口径），用例只在这次运行里装着，
- * 结束后还原，免得影响本文件其余用例对 DOM 的假设。
- */
-function installScrollTopProbe(): () => void {
-  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
-  expect(original, "jsdom 应在 Element.prototype 上定义 scrollTop").toBeTruthy();
-  const store = new WeakMap<Element, number>();
-  Object.defineProperty(Element.prototype, "scrollTop", {
-    configurable: true,
-    get(this: Element) {
-      return store.get(this) ?? 0;
-    },
-    set(this: Element, value: number) {
-      store.set(this, Math.max(0, value));
-    },
-  });
-  return () => Object.defineProperty(Element.prototype, "scrollTop", original!);
+const RAIL_LABELS: Record<string, { "zh-CN": string; "en-US": string }> = {
+  "settings-general": { "zh-CN": "基础信息", "en-US": "General" },
+  "settings-network": { "zh-CN": "网络", "en-US": "Network" },
+  "settings-compare": { "zh-CN": "智能对比", "en-US": "Smart Compare" },
+  "settings-ai": { "zh-CN": "AI 设置", "en-US": "AI settings" },
+  "settings-credentials": { "zh-CN": "凭据", "en-US": "Credentials" },
+  "settings-backup": { "zh-CN": "备份", "en-US": "Backup" },
+  "settings-data-locations": { "zh-CN": "数据位置", "en-US": "Data Locations" },
+  "settings-diagnostics": { "zh-CN": "MCP 服务", "en-US": "MCP server" },
+  "settings-developer": { "zh-CN": "开发者", "en-US": "Developer" },
+};
+
+function goToSection(sectionId: string, locale: "zh-CN" | "en-US" = "en-US") {
+  fireEvent.click(screen.getByRole("tab", { name: RAIL_LABELS[sectionId]![locale] }));
 }
 
-function renderSettings(locale: "zh-CN" | "en-US" = "en-US") {
+function renderSettings(locale: "zh-CN" | "en-US" = "en-US", sectionId: string = "settings-general") {
   vi.stubGlobal("localStorage", new MemoryStorage());
   localStorage.setItem("locale", locale);
-  return render(
+  const result = render(
     <I18nProvider>
       <SettingsView />
     </I18nProvider>
   );
+  if (sectionId !== "settings-general") goToSection(sectionId, locale);
+  return result;
 }
 
 /**
@@ -300,6 +298,7 @@ const visibleLabel = (el: Element | null | undefined): string => {
 
 describe("SettingsView", () => {
   beforeEach(() => {
+    consumePendingSettingsSection();
     credentialMocks.countMigratableStoredCredentials.mockReset();
     credentialMocks.countMigratableStoredCredentials.mockReturnValue(0);
     credentialMocks.migrateStoredCredentials.mockReset();
@@ -350,7 +349,7 @@ describe("SettingsView", () => {
 
   it("asks in an app modal before clearing local operation history", async () => {
     const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    renderSettings("zh-CN");
+    renderSettings("zh-CN", "settings-backup");
 
     fireEvent.click(screen.getByRole("button", { name: "清空本地历史" }));
 
@@ -370,7 +369,7 @@ describe("SettingsView", () => {
 
   it("asks in an app modal before clearing the local cache", async () => {
     const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    renderSettings("zh-CN");
+    renderSettings("zh-CN", "settings-developer");
 
     fireEvent.click(screen.getByRole("button", { name: "清理缓存" }));
 
@@ -385,7 +384,7 @@ describe("SettingsView", () => {
   });
 
   it("keeps dismissing the cache confirmation without any cleanup", async () => {
-    renderSettings("zh-CN");
+    renderSettings("zh-CN", "settings-developer");
 
     fireEvent.click(screen.getByRole("button", { name: "清理缓存" }));
     fireEvent.keyDown(window, { key: "Escape" });
@@ -397,7 +396,7 @@ describe("SettingsView", () => {
   // ── 轮67 R67-WP7：忙态文案与提示落点 ──
 
   it("清理缓存的忙态是完整文案，不塌成一个省略号", async () => {
-    renderSettings("zh-CN");
+    renderSettings("zh-CN", "settings-developer");
     let release!: () => void;
     cacheMocks.clearAppCache.mockReturnValue(
       new Promise<number>((resolve) => {
@@ -427,7 +426,7 @@ describe("SettingsView", () => {
       scrolled.push(this);
     });
     try {
-      renderSettings("en-US");
+      renderSettings("en-US", "settings-data-locations");
       fireEvent.click(await screen.findByRole("button", { name: "Change location..." }));
       fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
 
@@ -446,25 +445,132 @@ describe("SettingsView", () => {
     }
   });
 
-  it("renders a grouped settings workbench without empty standalone sections", () => {
+  it("renders a vertical tablist rail: 9 tabs, default General selected, and only the active General panel is mounted", () => {
     renderSettings("en-US");
 
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Network" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Smart Compare" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Credentials" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Backup" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Local Data" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "App Data Backup" })).toBeInTheDocument();
-    expect(
-      screen.getByText("Connection-specific credentials, SSH tunnels, and security policies stay in Connection Manager.")
-    ).toBeInTheDocument();
+    const rail = screen.getByRole("tablist", { name: "Settings sections" });
+    expect(rail).toHaveAttribute("aria-orientation", "vertical");
+    const tabs = within(rail).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      "General",
+      "Network",
+      "Smart Compare",
+      "AI settings",
+      "Credentials",
+      "Backup",
+      "Data Locations",
+      "MCP server",
+      "Developer",
+    ]);
+    expect(within(rail).queryByRole("button")).toBeNull();
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]).toHaveAttribute("id", "settings-general-tab");
+    expect(tabs[0]).toHaveAttribute("aria-controls", "settings-general-panel");
+    expect(tabs[0]).toHaveAttribute("tabindex", "0");
+    expect(tabs[1]).toHaveAttribute("aria-selected", "false");
+    expect(tabs[1]).toHaveAttribute("tabindex", "-1");
+
+    // 一个 tab 一页：默认只渲染 General 面板，其它章节不在 DOM
+    const sections = Array.from(document.querySelectorAll<HTMLElement>(".settings-panels section[id^='settings-']"));
+    expect(sections.map((section) => section.id)).toEqual(["settings-general-panel"]);
+    expect(document.getElementById("settings-backup-panel")).toBeNull();
+    expect(document.getElementById("settings-ai-panel")).toBeNull();
+    const general = document.getElementById("settings-general-panel") as HTMLElement;
+    expect(general).toHaveAttribute("role", "tabpanel");
+    expect(general).toHaveAttribute("aria-labelledby", "settings-general-title");
+    expect(general).toHaveAttribute("tabindex", "-1");
+    expect(general).toHaveAccessibleName("General");
     expect(screen.queryByRole("heading", { name: "Authentication" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Security" })).not.toBeInTheDocument();
   });
 
-  it("runs credential migration and refreshes the migration summary", async () => {
+  it("renders AI settings as an in-page tab page: selecting AI settings mounts only that panel and embeds AiSettingsPanel with its own horizontal tabs", () => {
+    renderSettings("en-US");
+    const aiTab = screen.getByRole("tab", { name: "AI settings" });
+    fireEvent.click(aiTab);
+    expect(aiTab).toHaveAttribute("aria-selected", "true");
+    expect(aiTab).toHaveAttribute("id", "settings-ai-tab");
+    expect(aiTab).toHaveAttribute("aria-controls", "settings-ai-panel");
+    expect(aiTab).toHaveAttribute("tabindex", "0");
+    expect(aiTab).toHaveClass("settings-rail-item", "active");
+    expect(aiTab).not.toHaveAttribute("aria-current");
+    expect(document.getElementById("settings-general-panel")).toBeNull();
+
+    const aiSection = document.getElementById("settings-ai-panel") as HTMLElement;
+    expect(aiSection).toBeTruthy();
+    expect(aiSection).toHaveAttribute("role", "tabpanel");
+    expect(aiSection.getAttribute("aria-labelledby")).toBe("settings-ai-title");
+    expect(aiSection).toHaveAttribute("tabindex", "-1");
+    const heading = document.getElementById("settings-ai-title")!;
+    expect(heading.tagName).toBe("H4");
+    expect(heading.textContent).toBe("AI settings");
+    expect(aiSection.textContent).toContain("Manage AI services, model configurations, reasoning levels, and global chat parameters.");
+    const panel = aiSection.querySelector(".ai-settings-panel") as HTMLElement;
+    expect(panel).toBeTruthy();
+    expect(panel.getAttribute("data-mode")).toBe("providers");
+    const innerTablist = within(panel).getByRole("tablist", { name: "AI settings tabs" });
+    expect(innerTablist).toBeTruthy();
+    expect(
+      within(panel)
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent)
+    ).toEqual(["AI configuration", "AI parameters"]);
+    expect(within(panel).getByRole("button", { name: "New service" })).toBeTruthy();
+    // AI 设置页内横向 tab 仍可切换：AI parameters 只显示三参数，不卸载外层设置面板
+    fireEvent.click(within(panel).getByRole("tab", { name: "AI parameters" }));
+    expect(panel.getAttribute("data-mode")).toBe("params");
+    expect(panel.querySelector('textarea[name="systemPrompt"]')).toBeTruthy();
+    expect(panel.querySelector(".ai-provider-list")).toBeNull();
+    expect(document.getElementById("settings-ai-panel")).toBe(aiSection);
+    fireEvent.click(within(panel).getByRole("tab", { name: "AI configuration" }));
+    expect(panel.getAttribute("data-mode")).toBe("providers");
+    expect(panel.querySelector(".ai-provider-form")).toBeTruthy();
+    expect(aiSection.querySelector(".modal")).toBeNull();
+    expect(aiSection.querySelector(".modal-overlay")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("consumes pending settings-ai on mount (openAISettingsSection before SettingsView mounts), activates the tab and focuses its panel", async () => {
+    consumePendingSettingsSection();
+    openAISettingsSection();
+    renderSettings("en-US");
+    const aiTab = screen.getByRole("tab", { name: "AI settings" });
+    await waitFor(() => expect(aiTab).toHaveAttribute("aria-selected", "true"));
+    expect(aiTab).toHaveClass("settings-rail-item", "active");
+    expect(aiTab).toHaveAttribute("tabindex", "0");
+    expect(document.getElementById("settings-general-panel")).toBeNull();
+    expect(document.getElementById("settings-ai-panel")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("settings-ai-panel")));
+    expect(consumePendingSettingsSection()).toBeNull();
+  });
+
+  it("jumps to settings-ai when OPEN_SETTINGS_SECTION_EVENT arrives while SettingsView is already mounted", async () => {
+    renderSettings("en-US");
+    const aiTab = screen.getByRole("tab", { name: "AI settings" });
+    expect(aiTab).toHaveAttribute("aria-selected", "false");
+    openAISettingsSection();
+    await waitFor(() => expect(aiTab).toHaveAttribute("aria-selected", "true"));
+    expect(aiTab).toHaveClass("settings-rail-item", "active");
+    expect(document.getElementById("settings-general-panel")).toBeNull();
+    expect(document.getElementById("settings-ai-panel")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById("settings-ai-panel")));
+  });
+
+  it("ignores pending non-section navigation modes (ignorePresets) instead of treating them as settings tabs", () => {
+    consumePendingSettingsSection();
+    openIgnorePresetSettings();
+    renderSettings("en-US");
+    // pending 被消费但不切页；默认仍是 General
+    expect(consumePendingSettingsSection()).toBeNull();
+    expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "AI settings" })).toHaveAttribute("aria-selected", "false");
+    expect(document.getElementById("settings-general-panel")).toBeTruthy();
+    expect(document.getElementById("settings-ai-panel")).toBeNull();
+    expect(document.activeElement).not.toBe(document.getElementById("settings-ai-panel"));
+  });
+
+  it("saves credentials to the app vault and refreshes the summary", async () => {
     credentialMocks.countMigratableStoredCredentials.mockReturnValueOnce(3).mockReturnValue(0);
     credentialMocks.migrateStoredCredentials.mockResolvedValue({
       migrated: 2,
@@ -474,27 +580,73 @@ describe("SettingsView", () => {
       items: [],
     });
 
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-credentials");
 
-    expect(screen.getByText("3 credentials ready to migrate")).toBeInTheDocument();
+    expect(screen.getByText("App Vault (encrypted locally)")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Use the locally encrypted app vault to store connection passwords, SSH private keys, and passphrases. It does not rely on the operating system's credential service, and the vault can be restored with an app data backup; the main data stores only encrypted-credential references."
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The main data file stores only encrypted-credential references (secretRef), never plaintext credentials.")
+    ).toBeInTheDocument();
+    expect(screen.getByText("Connection passwords, SSH private keys, and passphrases are stored in the locally encrypted app vault.")).toBeInTheDocument();
+    expect(screen.queryByText(/System Credential Store/i)).toBeNull();
+    expect(screen.getByText("3 credentials to save to the app vault")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Migrate Credentials" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save to App Vault" }));
 
     await waitFor(() => expect(credentialMocks.migrateStoredCredentials).toHaveBeenCalledTimes(1));
-    expect(screen.getByText("Migrated 2 · Unsupported 1 · Failed 0")).toBeInTheDocument();
-    expect(screen.getByText("No plaintext credentials to migrate")).toBeInTheDocument();
+    expect(screen.getByText("Saved 2 · Unsupported 1 · Failed 0")).toBeInTheDocument();
+    expect(screen.getByText("No plaintext credentials to save")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save to App Vault" })).toBeDisabled();
+  });
+
+  it("shows the empty app vault state and keeps the save button disabled when nothing is pending", () => {
+    credentialMocks.countMigratableStoredCredentials.mockReturnValue(0);
+
+    renderSettings("zh-CN", "settings-credentials");
+
+    expect(screen.getByText("应用凭据库（本机加密）")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "使用本机加密凭据库保存连接口令、SSH 私钥与通行短语；不依赖操作系统的凭据服务，凭据可随应用数据备份恢复，主数据仅保存加密凭据引用。"
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText(/使用本机加密凭据库保存连接口令、SSH 私钥与通行短语/)).toBeInTheDocument();
+    expect(screen.getByText(/凭据可随应用数据备份恢复，主数据仅保存加密凭据引用/)).toBeInTheDocument();
+    expect(screen.getByText("没有待加密保存的明文凭据")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "加密保存凭据" })).toBeDisabled();
+    expect(screen.queryByText(/系统凭据/)).toBeNull();
+  });
+
+  it("surfaces a failed app vault save without pretending credentials were stored", async () => {
+    credentialMocks.countMigratableStoredCredentials.mockReturnValue(3);
+    credentialMocks.migrateStoredCredentials.mockRejectedValueOnce(new Error("vault locked"));
+
+    renderSettings("en-US", "settings-credentials");
+    fireEvent.click(screen.getByRole("button", { name: "Save to App Vault" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Saving credentials failed");
+    expect(alert).toHaveTextContent("vault locked");
+    expect(screen.getByText("3 credentials to save to the app vault")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save to App Vault" })).toBeEnabled();
   });
 
   it("keeps language, proxy, compare, and local data controls working", () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-compare");
 
     fireEvent.click(screen.getByLabelText("Sort connection dropdowns by name"));
+    goToSection("settings-network", "en-US");
     // 代理的落库时机是「提交那一刻」（失焦 / Enter）：轮72 R-B2 之前是逐键写盘，
     // 半成品（空格没 trim、协议都敢乱填）直接进 cs.settings，Go 侧静默用不上代理。
     const httpInputs = screen.getByLabelText("HTTP Proxy");
     fireEvent.change(httpInputs, { target: { value: " http://127.0.0.1:7890 " } });
     fireEvent.blur(httpInputs);
 
+    goToSection("settings-backup", "en-US");
     expect(screen.getByRole("button", { name: "Clear Local History" })).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("cs.settings") || "{}")).toEqual(
       expect.objectContaining({
@@ -507,7 +659,7 @@ describe("SettingsView", () => {
   // ── 轮72B R-B2：代理只在提交那一刻写盘，且写的是 Go 侧认得的那串 ──
 
   it("代理失焦或 Enter 才落库，落库的是归一后的串", () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-network");
 
     const http = screen.getByLabelText("HTTP Proxy");
     fireEvent.change(http, { target: { value: "  HTTP://127.0.0.1:7890  " } });
@@ -525,7 +677,7 @@ describe("SettingsView", () => {
   });
 
   it("三框各给各的示例，照着示例填的值一定生效", () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-network");
 
     expect(screen.getByLabelText("HTTP Proxy")).toHaveAttribute("placeholder", "http://127.0.0.1:7890");
     expect(screen.getByLabelText("HTTPS Proxy")).toHaveAttribute("placeholder", "http://proxy.example.com:3128");
@@ -536,7 +688,7 @@ describe("SettingsView", () => {
   });
 
   it("代理填了 Go 侧认不得的值就不落库，并在这框下面点名问题", () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-network");
 
     const https = screen.getByLabelText("HTTPS Proxy");
     fireEvent.change(https, { target: { value: "socks5://127.0.0.1:1080" } });
@@ -555,7 +707,7 @@ describe("SettingsView", () => {
   });
 
   it("「不走代理」逐项归一，出错那一项被点名而不是整框静默作废", () => {
-    renderSettings("zh-CN");
+    renderSettings("zh-CN", "settings-network");
 
     const noProxy = screen.getByLabelText("不走代理");
     fireEvent.change(noProxy, { target: { value: " *.corp.example.com , localhost , http://x " } });
@@ -573,7 +725,7 @@ describe("SettingsView", () => {
   });
 
   it("输入法组词期间的 Enter 是「选这个词」，不能当提交", () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-network");
 
     const http = screen.getByLabelText("HTTP Proxy");
     fireEvent.change(http, { target: { value: "http://127.0.0.1:7890" } });
@@ -586,11 +738,22 @@ describe("SettingsView", () => {
   // ── 轮72B R-B3/R-B4/R-B5/R-B6：危险行一种长相、整行可点、路径可抄、更新有出口 ──
 
   it("三颗不可逆删除共用同一种危险行长相", async () => {
-    renderSettings("zh-CN");
+    renderSettings("zh-CN", "settings-backup");
+    const backupRow = screen
+      .getByRole("button", { name: "清空本地历史" })
+      .closest(".settings-setting-row.settings-danger-zone") as HTMLDivElement;
 
-    // 版本历史那一行等的是 GetConfigRevisionFacts：没有体量数字时这一行根本不渲染
+    // 版本历史与清理缓存两行都在「开发者」页，等 GetConfigRevisionFacts 回来才渲染版本行
+    goToSection("settings-developer", "zh-CN");
     expect(await screen.findByRole("button", { name: "清除本机版本历史" })).toBeInTheDocument();
-    const rows = Array.from(document.querySelectorAll<HTMLDivElement>(".settings-setting-row.settings-danger-zone"));
+    const revisionRow = screen
+      .getByRole("button", { name: "清除本机版本历史" })
+      .closest(".settings-setting-row.settings-danger-zone") as HTMLDivElement;
+    const cacheRow = screen
+      .getByRole("button", { name: "清理缓存" })
+      .closest(".settings-setting-row.settings-danger-zone") as HTMLDivElement;
+
+    const rows = [backupRow, revisionRow, cacheRow];
     expect(rows.map((row) => visibleLabel(row.querySelector("button")))).toEqual(["清空本地历史", "清除本机版本历史", "清理缓存"]);
     for (const row of rows) {
       const button = row.querySelector("button");
@@ -604,7 +767,7 @@ describe("SettingsView", () => {
   });
 
   it("对比偏好整行可点，说明文字不进复选框的可访问名", () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-compare");
 
     const connections = screen.getByLabelText("Sort connection dropdowns by name");
     const namespaces = screen.getByLabelText("Sort namespace dropdowns by name");
@@ -624,13 +787,16 @@ describe("SettingsView", () => {
     expect(screen.queryByText("App Updates")).toBeNull();
     expect(screen.queryByRole("button", { name: "Check for Updates" })).toBeNull();
     expect(document.getElementById("settings-update")).toBeNull();
-    // 相邻章节照旧：MCP 服务与开发者仍在，顺序没有被打乱
-    expect(document.getElementById("settings-diagnostics")).toBeTruthy();
-    expect(document.getElementById("settings-developer")).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: /App Updates|更新/i })).toBeNull();
+    // 相邻章节照旧：MCP 服务与开发者仍在 rail 的 tab 顺序里，没有被打乱
+    const tabNames = screen.getAllByRole("tab").map((tab) => tab.textContent);
+    expect(tabNames).toContain("MCP server");
+    expect(tabNames).toContain("Developer");
+    expect(tabNames).not.toContain("App Updates");
   });
 
   it("备份节的主数据文件路径带复制键", async () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-backup");
 
     const copy = await screen.findByRole("button", { name: "Copy Local Data File path" });
     // 数据位置那一节里也有同一个路径，所以这里按「复制键所在的那一行」取证：
@@ -646,7 +812,7 @@ describe("SettingsView", () => {
 
   it("主数据文件还没生成时不摆空复制键", async () => {
     docInfoMocks.getAppDataDocInfo.mockResolvedValue({ ...testDocInfo, path: "", savedAt: "" });
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-backup");
 
     expect(await screen.findByText("Not created yet (auto-created on first data change)")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Copy Local Data File path" })).not.toBeInTheDocument();
@@ -655,7 +821,7 @@ describe("SettingsView", () => {
   it("clears the saved indicator timeout when unmounted", () => {
     vi.useFakeTimers();
     const clearTimeoutSpy = vi.spyOn(window, "clearTimeout");
-    const { unmount } = renderSettings("en-US");
+    const { unmount } = renderSettings("en-US", "settings-compare");
 
     fireEvent.click(screen.getByLabelText("Sort connection dropdowns by name"));
     expect(screen.getByText("Settings saved")).toBeInTheDocument();
@@ -670,46 +836,43 @@ describe("SettingsView", () => {
   // 上方约 340px 处、1.2s 就消失——用户读不到「保存」与「我刚点的东西」的因果，于是再点一次
   // （轮72 的实测记录里被投诉过）。现在它钉在被改动那一节的右上角，改动换节就跟着搬家。
   it("「设置已保存」落在被改动的那一节，换节时不留残影", () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-compare");
 
     fireEvent.click(screen.getByLabelText("Sort connection dropdowns by name"));
 
-    const compare = document.getElementById("settings-compare") as HTMLElement;
+    const compare = document.getElementById("settings-compare-panel") as HTMLElement;
     const flag = within(compare).getByText("Settings saved");
     expect(flag).toHaveClass("test-msg", "ok", "settings-panel-flag");
     expect(document.querySelectorAll(".settings-panel-flag")).toHaveLength(1);
     expect(document.querySelector(".settings-saved-flag"), "点名了所在节就不该再落工作区兜底位").toBeNull();
 
     // 代理框失焦提交落在「网络」节：旧的节不许留着上一句「已保存」
+    goToSection("settings-network", "en-US");
+    expect(document.getElementById("settings-compare-panel")).toBeNull();
     const http = screen.getByLabelText("HTTP Proxy");
     fireEvent.change(http, { target: { value: "http://127.0.0.1:7890" } });
     fireEvent.blur(http);
 
     expect(document.querySelectorAll(".settings-panel-flag"), "两处徽章同时亮 = 说不清是哪一次改动存了盘").toHaveLength(1);
-    expect(within(document.getElementById("settings-network") as HTMLElement).getByText("Settings saved")).toBeInTheDocument();
-    expect(within(compare).queryByText("Settings saved")).not.toBeInTheDocument();
+    expect(within(document.getElementById("settings-network-panel") as HTMLElement).getByText("Settings saved")).toBeInTheDocument();
+    // 切回对比页：上一节的「已保存」不跟着搬过来
+    goToSection("settings-compare", "en-US");
+    expect(within(document.getElementById("settings-compare-panel") as HTMLElement).queryByText("Settings saved")).not.toBeInTheDocument();
   });
 
-  it("scrolls the settings panel container from rail navigation", () => {
+  it("switches to a single tab page from rail click; only the active panel lives inside the shared scroll container", () => {
     renderSettings("en-US");
     const panels = document.querySelector(".settings-panels") as HTMLDivElement;
-    const backupPanel = document.getElementById("settings-backup") as HTMLElement;
-    const scrollTo = vi.fn();
-    const scrollIntoView = vi.fn();
-    panels.scrollTo = scrollTo;
-    backupPanel.scrollIntoView = scrollIntoView;
-    Object.defineProperty(panels, "scrollTop", { value: 120, configurable: true });
-    panels.getBoundingClientRect = vi.fn(() => new DOMRect(0, 20, 0, 0));
-    backupPanel.getBoundingClientRect = vi.fn(() => new DOMRect(0, 420, 0, 0));
-
-    fireEvent.click(screen.getByRole("button", { name: "Backup" }));
-
-    expect(scrollTo).toHaveBeenCalledWith({ top: 520, behavior: "smooth" });
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    goToSection("settings-backup", "en-US");
+    expect(screen.getByRole("tab", { name: "Backup" })).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("settings-general-panel")).toBeNull();
+    expect(document.getElementById("settings-backup-panel")).toBeTruthy();
+    const directSections = Array.from(panels.children).filter((el) => el.tagName === "SECTION");
+    expect(directSections).toEqual([document.getElementById("settings-backup-panel")]);
   });
 
   it("shows data locations with copy and open actions", async () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     expect(await screen.findByRole("heading", { name: "Data Locations" })).toBeInTheDocument();
     // 六个位置：根目录、主数据文件、WebView、快照、恢复点、审计
@@ -731,11 +894,11 @@ describe("SettingsView", () => {
   // 轮67 R67-WP5：真机量到 7 行 14 颗按钮的可访问名全是「复制」「打开」各刷 7 遍（aria-label 全 null），
   // 键盘走到第 34 颗听不出这是日志目录还是备份快照。这里钉「名字唯一 + 点名行 + 可见文字不动」。
   it("names each data-location action with the row it belongs to", async () => {
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
     await screen.findByRole("heading", { name: "Data Locations" });
 
     // 第一行是「运行形态与数据根」，只有一个动作按钮，不是同名动作的来源
-    const rows = Array.from(document.querySelectorAll<HTMLElement>("#settings-data-locations .settings-setting-row")).filter((row) =>
+    const rows = Array.from(document.querySelectorAll<HTMLElement>("#settings-data-locations-panel .settings-setting-row")).filter((row) =>
       Boolean(row.querySelector(".settings-data-location-path"))
     );
     expect(rows, "替身给了 6 个位置，渲染出来的行数对不上").toHaveLength(6);
@@ -763,7 +926,7 @@ describe("SettingsView", () => {
   // 中文档也得点名：静态守卫只查「模板含可见文字」，M4 那种「zh 模板把「复制」两个字丢了」
   // 只有这条真渲染能抓住（en 档的组件用例挡不住 zh 的措辞漂移）。
   it("中文界面的数据位置动作同样按行点名", async () => {
-    renderSettings("zh-CN");
+    renderSettings("zh-CN", "settings-data-locations");
     await screen.findByRole("heading", { name: "数据位置" });
 
     expect(screen.getByRole("button", { name: "复制备份快照的路径" })).toBeInTheDocument();
@@ -784,7 +947,7 @@ describe("SettingsView", () => {
 
   it("shows an error message when opening a data location fails", async () => {
     dataLocMocks.OpenDataFolder.mockRejectedValueOnce(new Error("no file manager"));
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     const openButtons = await screen.findAllByRole("button", { name: /Open .* folder/ });
     fireEvent.click(openButtons[0]);
@@ -794,7 +957,7 @@ describe("SettingsView", () => {
 
   it("falls back to an unavailable note when the binding is missing", async () => {
     dataLocMocks.GetDataLocations.mockRejectedValueOnce(new Error("binding missing"));
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     expect(await screen.findByText("Data locations are not available in this environment.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Open .* folder/ })).not.toBeInTheDocument();
@@ -805,7 +968,7 @@ describe("SettingsView", () => {
     dataLocMocks.GetDataLocations.mockImplementation(() => {
       throw new Error("GetDataLocations is not a function");
     });
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     expect(await screen.findByText("Data locations are not available in this environment.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Open .* folder/ })).not.toBeInTheDocument();
@@ -813,7 +976,7 @@ describe("SettingsView", () => {
   // ── 轮62：数据根运行形态与换根迁移 ──
   it("shows runtime mode, decided source, and notes in the data locations panel", async () => {
     dataLocMocks.GetRuntimeLayout.mockResolvedValue({ ...testRuntimeLayout, notes: ["指针文件已损坏，已隔离为 data-root.json.corrupt-1"] });
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     expect(await screen.findByText("Runtime Mode & Data Root")).toBeInTheDocument();
     expect(screen.getByText("Installed (data belongs to the current user)")).toBeInTheDocument();
@@ -825,7 +988,7 @@ describe("SettingsView", () => {
 
   it("asks for a target, shows the plan, and only migrates after confirming", async () => {
     dataLocMocks.SelectDataRootDirectory.mockResolvedValue(testMigrationPlan.target);
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     fireEvent.click(await screen.findByRole("button", { name: "Change location..." }));
 
@@ -846,7 +1009,7 @@ describe("SettingsView", () => {
 
   it("does nothing when the directory picker is cancelled", async () => {
     dataLocMocks.SelectDataRootDirectory.mockResolvedValue("");
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     fireEvent.click(await screen.findByRole("button", { name: "Change location..." }));
 
@@ -864,7 +1027,7 @@ describe("SettingsView", () => {
       valid: false,
       error: "目标位置在当前数据位置内部，会造成递归嵌套",
     });
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     fireEvent.click(await screen.findByRole("button", { name: "Change location..." }));
 
@@ -881,7 +1044,7 @@ describe("SettingsView", () => {
       restartReason: "",
       error: "目标位置已存在另一份主数据文件",
     });
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     fireEvent.click(await screen.findByRole("button", { name: "Change location..." }));
     fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
@@ -892,7 +1055,7 @@ describe("SettingsView", () => {
 
   it("rolls back to the previous root with both data file summaries shown", async () => {
     dataLocMocks.CheckDataRootRollback.mockResolvedValue(testRollbackAvailable);
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     fireEvent.click(await screen.findByRole("button", { name: "Back to previous location" }));
 
@@ -909,152 +1072,140 @@ describe("SettingsView", () => {
 
   // ── 轮67 R67-WP3a：左栏要回答「现在在哪一节」 ──
 
-  it("点索引把当前节指示移到点的那一项", () => {
+  it("点击 rail 的每个 tab 只渲染对应 section：aria-selected/aria-controls 联动，其它章节不在 DOM", () => {
     renderSettings("en-US");
-    const backup = screen.getByRole("button", { name: "Backup" });
-    const developer = screen.getByRole("button", { name: "Developer" });
-    // jsdom 没有布局，挂载时量到的偏移全为 0 ⇒ 按位置判会给最后一节（真机上量的是真实矩形）
-    expect(developer).toHaveAttribute("aria-current", "true");
-
-    fireEvent.click(backup);
-
-    expect(backup).toHaveAttribute("aria-current", "true");
-    expect(backup).toHaveClass("settings-rail-item", "active");
-    expect(developer).not.toHaveAttribute("aria-current");
-    expect(developer).not.toHaveClass("active");
+    const rail = screen.getByRole("tablist", { name: "Settings sections" });
+    const tabs = within(rail).getAllByRole("tab");
+    const expected = [
+      ["General", "settings-general"],
+      ["Network", "settings-network"],
+      ["Smart Compare", "settings-compare"],
+      ["AI settings", "settings-ai"],
+      ["Credentials", "settings-credentials"],
+      ["Backup", "settings-backup"],
+      ["Data Locations", "settings-data-locations"],
+      ["MCP server", "settings-diagnostics"],
+      ["Developer", "settings-developer"],
+    ] as const;
+    expect(tabs).toHaveLength(expected.length);
+    expected.forEach(([label, id], index) => {
+      const tab = tabs[index]!;
+      if (index > 0) fireEvent.click(tab);
+      expect(tab).toHaveAttribute("role", "tab");
+      expect(tab).toHaveAttribute("id", `${id}-tab`);
+      expect(tab).toHaveAttribute("aria-selected", "true");
+      expect(tab).toHaveAttribute("aria-controls", `${id}-panel`);
+      expect(tab).toHaveAttribute("tabindex", "0");
+      expect(tab).toHaveClass("settings-rail-item", "active");
+      expect(tab).not.toHaveAttribute("aria-current");
+      expect(tab).toHaveTextContent(label);
+      tabs.forEach((other, otherIndex) => {
+        if (otherIndex === index) return;
+        expect(other).toHaveAttribute("aria-selected", "false");
+        expect(other).toHaveAttribute("tabindex", "-1");
+        expect(other).not.toHaveClass("active");
+      });
+      const panels = Array.from(document.querySelectorAll<HTMLElement>(".settings-panels section[id^='settings-']"));
+      expect(panels.map((panel) => panel.id)).toEqual([`${id}-panel`]);
+      const panel = panels[0]!;
+      expect(panel).toHaveAttribute("role", "tabpanel");
+      expect(panel).toHaveAttribute("aria-labelledby", `${id}-title`);
+      expect(panel).toHaveAttribute("tabindex", "-1");
+      expect(document.getElementById(`${id}-title`)!.tagName).toBe("H4");
+      expect(document.getElementById(`${id}-title`)!.textContent?.trim()).not.toBe("");
+    });
   });
 
-  it("用户自己滚了就交还位置判定，指示不许赖在点过的那一节", () => {
+  it("rail 键盘 ArrowDown/ArrowUp/Home/End 在 tab 间移动焦点并立即激活对应面板，Enter/Space 仍走原生点击", () => {
     renderSettings("en-US");
-    const updates = screen.getByRole("button", { name: "Backup" });
-    fireEvent.click(updates);
-    expect(updates).toHaveAttribute("aria-current", "true");
+    const rail = screen.getByRole("tablist", { name: "Settings sections" });
+    const tabs = within(rail).getAllByRole("tab");
+    expect(tabs).toHaveLength(9);
+    const last = tabs.length - 1;
 
-    // 滚轮 = 用户表态「我自己在看」，此后按位置判；jsdom 里位置判给最后一节
-    fireEvent.wheel(document.querySelector(".settings-panels") as HTMLElement);
+    tabs[0]!.focus();
+    expect(tabs[0]).toHaveFocus();
+    // preventDefault 生效：方向键不把页面滚走，而是切换 tab
+    expect(fireEvent.keyDown(tabs[0]!, { key: "ArrowDown" })).toBe(false);
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("settings-network-panel")).toBeTruthy();
+    expect(document.getElementById("settings-general-panel")).toBeNull();
 
-    expect(updates).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("button", { name: "Developer" })).toHaveAttribute("aria-current", "true");
+    expect(fireEvent.keyDown(tabs[1]!, { key: "ArrowUp" })).toBe(false);
+    expect(tabs[0]).toHaveFocus();
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("settings-general-panel")).toBeTruthy();
+
+    // 首尾回环
+    expect(fireEvent.keyDown(tabs[0]!, { key: "ArrowUp" })).toBe(false);
+    expect(tabs[last]).toHaveFocus();
+    expect(tabs[last]).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("settings-developer-panel")).toBeTruthy();
+    expect(document.getElementById("settings-general-panel")).toBeNull();
+    expect(fireEvent.keyDown(tabs[last]!, { key: "ArrowDown" })).toBe(false);
+    expect(tabs[0]).toHaveFocus();
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+
+    // End / Home 到端点并激活
+    expect(fireEvent.keyDown(tabs[0]!, { key: "End" })).toBe(false);
+    expect(tabs[last]).toHaveFocus();
+    expect(tabs[last]).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("settings-developer-panel")).toBeTruthy();
+    expect(fireEvent.keyDown(tabs[last]!, { key: "Home" })).toBe(false);
+    expect(tabs[0]).toHaveFocus();
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("settings-general-panel")).toBeTruthy();
+
+    // 未处理按键不切换；Enter 激活聚焦 tab（原生 click）
+    expect(fireEvent.keyDown(tabs[0]!, { key: "ArrowRight" })).toBe(true);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    tabs[4]!.focus();
+    fireEvent.keyDown(tabs[4]!, { key: "Enter" });
+    fireEvent.click(tabs[4]!);
+    expect(tabs[4]).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("settings-credentials-panel")).toBeTruthy();
   });
 
-  it("输入框里的方向键不算用户滚动，容器上的才算", () => {
-    renderSettings("en-US");
-    const updates = screen.getByRole("button", { name: "Backup" });
-    fireEvent.click(updates);
-
-    // 索引点完焦点在章节上，容器里的方向键是真滚页面；但代理输入框里的同一个键只动光标
-    const proxy = document.querySelector(".settings-proxy-grid input") as HTMLElement;
-    fireEvent.keyDown(proxy, { key: "ArrowDown" });
-    expect(updates).toHaveAttribute("aria-current", "true");
-    fireEvent.keyDown(proxy, { key: "Home" });
-    expect(updates).toHaveAttribute("aria-current", "true");
-
-    fireEvent.keyDown(document.querySelector(".settings-panels") as HTMLElement, { key: "End" });
-    expect(updates).not.toHaveAttribute("aria-current");
-  });
-
-  // 轮73 R73-P1：真机量过，焦点停在「基础信息」上按 ↓ 时焦点原地不动（railKeys.json：
-  // railFocusBefore/After 是同一项），而浏览器默认行为会去滚最近的滚动祖先——八项索引原先只能
-  // 一颗一颗 Tab 过去。上下键在列表里的直觉就是「挪一格」，这里照做，但只挪焦点不跳章节。
-  it("左栏方向键挪焦点、首尾回环、Home/End 到端点，且全程不跳章节", () => {
-    renderSettings("en-US");
-    const rail = screen.getByRole("complementary", { name: "Settings sections" });
-    const items = within(rail).getAllByRole("button");
-    expect(items).toHaveLength(8);
-
-    const panels = document.querySelector(".settings-panels") as HTMLElement;
-    const scrollTo = vi.fn();
-    panels.scrollTo = scrollTo;
-
-    items[0].focus();
-    // fireEvent 返回 false 表示 preventDefault 生效：方向键不能顺带把页面滚走
-    expect(fireEvent.keyDown(items[0], { key: "ArrowDown" })).toBe(false);
-    expect(items[1]).toHaveFocus();
-    expect(fireEvent.keyDown(items[1], { key: "ArrowUp" })).toBe(false);
-    expect(items[0]).toHaveFocus();
-
-    // 首尾回环：到顶再往上就是最后一项，反过来同理
-    const last = items.length - 1;
-    expect(fireEvent.keyDown(items[0], { key: "ArrowUp" })).toBe(false);
-    expect(items[last]).toHaveFocus();
-    expect(fireEvent.keyDown(items[last], { key: "ArrowDown" })).toBe(false);
-    expect(items[0]).toHaveFocus();
-
-    expect(fireEvent.keyDown(items[0], { key: "End" })).toBe(false);
-    expect(items[last]).toHaveFocus();
-    expect(fireEvent.keyDown(items[last], { key: "Home" })).toBe(false);
-    expect(items[0]).toHaveFocus();
-
-    // 只挪焦点不跳章节：跳章节是 Enter/Space 的事（原生按钮自带），与全站列表口径一致
-    expect(scrollTo, "方向键把内容区滚走了：用户只是在挑选项就被搬了位置").not.toHaveBeenCalled();
-    expect(items[items.length - 1]).toHaveAttribute("aria-current", "true");
-    expect(items[1]).not.toHaveAttribute("aria-current");
-
-    // 焦点不在索引上时不接管，别截走内容区的方向键
-    items[0].blur();
-    expect(fireEvent.keyDown(items[3], { key: "ArrowDown" })).toBe(true);
-    expect(items[3]).not.toHaveFocus();
-  });
-
-  // ── 轮67 R67-WP3c：切走再回来不丢阅读位置 ──
-
-  it("滚到中途切走再回来，位置还在原处", () => {
+  it("不持久化设置页滚动位置：切走/重挂载回到默认 General 页，滚动容器只承载当前激活面板", () => {
     clearViewState();
-    const restoreProbe = installScrollTopProbe();
-    try {
-      const first = renderSettings("en-US");
-      const panels = first.container.querySelector(".settings-panels") as HTMLElement;
-      panels.scrollTop = 800;
-      fireEvent.scroll(panels);
-      expect(readViewState<number>("settings.scroll.panels"), "滚动没记进唯一实现的账本").toBe(800);
+    const first = renderSettings("en-US", "settings-data-locations");
+    const panels = first.container.querySelector(".settings-panels") as HTMLElement;
+    expect(
+      Array.from((first.container.querySelector(".settings-panels") as HTMLElement).children).filter((el) => el.tagName === "SECTION")
+    ).toHaveLength(1);
+    expect(document.getElementById("settings-data-locations-panel")).toBeTruthy();
+    panels.scrollTop = 800;
+    fireEvent.scroll(panels);
+    expect(readViewState("settings.scroll.panels"), "设置页不再用 viewState 记账本").toBeUndefined();
 
-      first.unmount();
-      const again = renderSettings("en-US");
-      expect((again.container.querySelector(".settings-panels") as HTMLElement).scrollTop).toBe(800);
-    } finally {
-      restoreProbe();
-      clearViewState();
-    }
-  });
-
-  it("账本里没有记住的位置时不动用户：新会话打开就在顶部", () => {
+    first.unmount();
+    const again = renderSettings("en-US");
+    expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById("settings-general-panel")).toBeTruthy();
+    expect(document.getElementById("settings-data-locations-panel")).toBeNull();
+    expect((again.container.querySelector(".settings-panels") as HTMLElement).scrollTop).toBe(0);
     clearViewState();
-    const restoreProbe = installScrollTopProbe();
-    try {
-      writeViewState("audit.scroll.matrix", 640);
-      const { container } = renderSettings("en-US");
-      expect((container.querySelector(".settings-panels") as HTMLElement).scrollTop).toBe(0);
-    } finally {
-      restoreProbe();
-      clearViewState();
-    }
   });
 
-  // ── 轮67 R67-WP3b：点索引要把焦点交给目标章节 ──
-
-  it("点索引把焦点交给目标章节，读屏念得出章节名", () => {
+  it("每一节面板都是可聚焦 tabpanel、带 tabindex=-1 并通过 aria-labelledby 关联到自己的 H4 标题", () => {
     renderSettings("en-US");
-    const backup = document.getElementById("settings-backup") as HTMLElement;
-    expect(backup).toHaveAttribute("tabindex", "-1");
-
-    fireEvent.click(screen.getByRole("button", { name: "Backup" }));
-
-    expect(document.activeElement).toBe(backup);
-    expect(backup).toHaveAccessibleName("Backup");
-  });
-
-  it("每一节都有可聚焦目标与标题关联，索引点了不会把焦点丢在无名容器上", () => {
-    renderSettings("en-US");
-    const sections = Array.from(document.querySelectorAll<HTMLElement>(".settings-panels section[id^='settings-']"));
-    expect(sections.length).toBe(8);
-    sections.forEach((section) => {
+    const rail = screen.getByRole("tablist", { name: "Settings sections" });
+    const tabs = within(rail).getAllByRole("tab");
+    tabs.forEach((tab) => {
+      fireEvent.click(tab);
+      const panelId = tab.getAttribute("aria-controls")!;
+      const section = document.getElementById(panelId) as HTMLElement;
+      expect(section, `${panelId} 不存在`).toBeTruthy();
       expect(section, `${section.id} 不能被设为焦点目标`).toHaveAttribute("tabindex", "-1");
+      expect(section).toHaveAttribute("role", "tabpanel");
       const labelId = section.getAttribute("aria-labelledby");
       expect(labelId, `${section.id} 没有标题关联`).toBeTruthy();
       const heading = document.getElementById(labelId as string);
       expect(heading, `${section.id} 指向的 ${labelId} 不存在`).not.toBeNull();
       expect(heading!.tagName).toBe("H4");
       expect(heading!.textContent?.trim()).not.toBe("");
+      expect(document.querySelectorAll(".settings-panels section[id^='settings-']")).toHaveLength(1);
     });
   });
 
@@ -1066,7 +1217,7 @@ describe("SettingsView", () => {
     dataLocMocks.CheckDataRootRollback.mockImplementation(() => {
       throw new Error("CheckDataRootRollback is not a function");
     });
-    renderSettings("en-US");
+    renderSettings("en-US", "settings-data-locations");
 
     expect(await screen.findByText("Data root")).toBeInTheDocument();
     expect(screen.queryByText("Runtime Mode & Data Root")).not.toBeInTheDocument();
@@ -1086,7 +1237,7 @@ describe("SettingsView", () => {
     });
 
     it("把体量说清楚：记了多少版、几个配置、多大、每键留几版", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       const row = (await screen.findByRole("button", { name: "清除本机版本历史" })).closest(".settings-setting-row") as HTMLElement;
       expect(row).toHaveTextContent("已记录 12 版");
@@ -1106,7 +1257,7 @@ describe("SettingsView", () => {
             releaseFlush = resolve;
           })
       );
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       // 其它数据面照常先出来，只有体量在等这道闸
       expect(await screen.findByText(testRevisionEntry.path)).toBeInTheDocument();
@@ -1119,13 +1270,13 @@ describe("SettingsView", () => {
 
     it("在途追加等不动也要把体量读出来：整块缺席比可能偏小的数更糟", async () => {
       revisionOutletMocks.flushPendingRevisionAppends.mockImplementationOnce(() => Promise.reject(new Error("binding gone")));
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       expect(await screen.findByText("已记录 12 版")).toBeInTheDocument();
     });
 
     it("清除前先在应用内确认，取消就一个字节都不动", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       fireEvent.click(await screen.findByRole("button", { name: "清除本机版本历史" }));
       expect(await screen.findByText(/确定清除本机版本历史吗/)).toBeInTheDocument();
@@ -1138,7 +1289,7 @@ describe("SettingsView", () => {
     });
 
     it("确认后清文件、清前端 md5 记忆，并刷新清单", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       const before = dataLocMocks.GetDataLocations.mock.calls.length;
       fireEvent.click(await screen.findByRole("button", { name: "清除本机版本历史" }));
@@ -1152,7 +1303,7 @@ describe("SettingsView", () => {
     });
 
     it("忙态是完整文案，失败把原因摊开还能抄走", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
       let release!: (error: unknown) => void;
       dataLocMocks.ClearConfigRevisions.mockReturnValue(
         new Promise<void>((_resolve, reject) => {
@@ -1178,7 +1329,7 @@ describe("SettingsView", () => {
       dataLocMocks.GetConfigRevisionFacts.mockImplementation(() => {
         throw new Error("GetConfigRevisionFacts is not a function");
       });
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       expect(await screen.findByText("当前版本还不支持查看或清除本机版本历史。")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "清除本机版本历史" })).not.toBeInTheDocument();
@@ -1232,7 +1383,7 @@ describe("SettingsView", () => {
 
     it("绑定拿不到时整块不出现：绝不在读不到策略的事实上摆「保存」键", async () => {
       revisionOutletMocks.revisionPolicyStoreAvailable.mockReturnValue(false);
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       await screen.findByRole("button", { name: "清除本机版本历史" });
       expect(screen.queryByText("每配置保留版数")).not.toBeInTheDocument();
@@ -1242,7 +1393,7 @@ describe("SettingsView", () => {
 
     it("还没设置过时念「用默认值」，不许念成「你保存的值生效了」", async () => {
       revisionOutletMocks.getConfigRevisionPolicy.mockResolvedValue(policyView({ keepSource: "default-missing" }));
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       const row = (await screen.findByText("每配置保留版数")).closest(".settings-setting-row") as HTMLElement;
       expect(row).toHaveTextContent("还没设置过，当前用默认值 50 版");
@@ -1253,7 +1404,7 @@ describe("SettingsView", () => {
 
     it("合法区间跟着策略视图走：改 Go 回的 min/max，界面立刻按新区间说话并挡下保存", async () => {
       revisionOutletMocks.getConfigRevisionPolicy.mockResolvedValue(policyView({ minKeepPerKey: 20, maxKeepPerKey: 80 }));
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       const row = (await screen.findByText("每配置保留版数")).closest(".settings-setting-row") as HTMLElement;
       expect(row).toHaveTextContent("合法区间 20–80");
@@ -1267,7 +1418,7 @@ describe("SettingsView", () => {
     });
 
     it("保存成功回的是磁盘事实：成功文案与输入框都跟着它，不跟着刚才敲的那串", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
       const before = dataLocMocks.GetConfigRevisionFacts.mock.calls.length;
 
       const row = (await screen.findByText("每配置保留版数")).closest(".settings-setting-row") as HTMLElement;
@@ -1282,7 +1433,7 @@ describe("SettingsView", () => {
     });
 
     it("Go 回钳制档时只能说「已回落默认值」，不许报喜成保存成功", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
       // 只替这一把的保存出口：重拉回来的仍是「策略生效 + 磁盘那份」，屏幕上一句「已回落默认值」
       // 只可能来自保存的结果行，而不是同时出现在两处让人分不清是谁在说话。
       revisionOutletMocks.saveRevisionKeepPerKey.mockResolvedValue(policyView({ keepPerKey: 50, keepSource: "default-out-of-range" }));
@@ -1296,7 +1447,7 @@ describe("SettingsView", () => {
     });
 
     it("保存失败把原因摊开，忙态解除后还能重填", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
       revisionOutletMocks.saveRevisionKeepPerKey.mockRejectedValue(new Error("attempted to write a read-only file"));
 
       const row = (await screen.findByText("每配置保留版数")).closest(".settings-setting-row") as HTMLElement;
@@ -1311,7 +1462,7 @@ describe("SettingsView", () => {
 
     it("「按新上限清理」先在应用内确认，取消就一条历史都不动", async () => {
       revisionOutletMocks.getConfigRevisionPolicy.mockResolvedValue(policyView({ unpinnedOverQuota: 12 }));
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       const row = (await screen.findByText("每配置保留版数")).closest(".settings-setting-row") as HTMLElement;
       expect(row).toHaveTextContent("超出当前上限、待清理的未钉住版本：12 版");
@@ -1325,7 +1476,7 @@ describe("SettingsView", () => {
     });
 
     it("清理删了几版就说几版；一条都不超额时如实说无需清理", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
       revisionOutletMocks.pruneConfigRevisionsByPolicy.mockResolvedValue(4);
 
       const row = (await screen.findByText("每配置保留版数")).closest(".settings-setting-row") as HTMLElement;
@@ -1340,7 +1491,7 @@ describe("SettingsView", () => {
     });
 
     it("清理失败摊开原因，不拿「无需清理」冒充没事", async () => {
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
       revisionOutletMocks.pruneConfigRevisionsByPolicy.mockRejectedValue(new Error("read boom"));
 
       const row = (await screen.findByText("每配置保留版数")).closest(".settings-setting-row") as HTMLElement;
@@ -1357,7 +1508,7 @@ describe("SettingsView", () => {
       const pinnedRef = { connectionId: "a", namespace: "public", group: "G", dataId: "d", hash: "h" };
       revisionOutletMocks.getConfigRevisionPolicy.mockResolvedValue(policyView({ pinned: [pinnedRef], pinnedCount: 3 }));
       dataLocMocks.GetConfigRevisionFacts.mockResolvedValue({ ...testRevisionFacts, pinnedCount: 3 });
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       const row = (await screen.findByText("每配置保留版数")).closest(".settings-setting-row") as HTMLElement;
       expect(row).toHaveTextContent("已钉住 3 版");
@@ -1367,7 +1518,7 @@ describe("SettingsView", () => {
 
     it("策略读不出来时同样不摆编辑器：降级只体现在少了一块，不出空壳", async () => {
       revisionOutletMocks.getConfigRevisionPolicy.mockRejectedValue(new Error("保留策略读不出来：绑定回了空"));
-      renderSettings("zh-CN");
+      renderSettings("zh-CN", "settings-developer");
 
       await screen.findByRole("button", { name: "清除本机版本历史" });
       expect(screen.queryByText("每配置保留版数")).not.toBeInTheDocument();

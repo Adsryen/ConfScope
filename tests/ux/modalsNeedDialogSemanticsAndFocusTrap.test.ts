@@ -45,6 +45,11 @@ const REGISTERED: string[] = [
   // 它自己不含 CodeEditor，正文由宿主经 children 传进来，所以陷阱与 dialog 语义必须在壳上过一次。
   "src/components/EditorDialog.tsx#modal modal-editor",
   "src/components/StartupDialog.tsx#startup-dialog",
+  "src/components/ConnectionVariablesDialog.tsx#modal conn-vars-modal",
+  // AI 设置页的「获取上游模型列表 → 选择模型」弹窗（焦点陷阱 + dialog 语义；取消/遮罩/Esc 不改模型配置）。
+  "src/components/AiSettingsPanel.tsx#modal ai-model-picker-modal",
+  // SSH 档案被连接引用时的处理弹窗：可取消隧道或切换隧道后删除当前档案。
+  "src/components/SSHProfileReferenceDialog.tsx#modal modal-md ssh-reference-modal",
 ];
 
 /** class 词元：模板串里的 `${...}` 与引号都不是类名的一部分，先抹掉再按空白切。 */

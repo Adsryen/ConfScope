@@ -11,6 +11,7 @@ import {
   loadSettings,
   setActiveIgnorePreset,
   setGlobalDefaultIgnorePreset,
+  updateIgnoreKeySettings,
 } from "../store/settings";
 import { listAllConfigsBridge } from "../test/listAllConfigsBridge";
 import type { Connection } from "../store/connections";
@@ -897,7 +898,8 @@ describe("AuditView", () => {
     expect(defaultPresetRules()).toHaveLength(0);
   });
 
-  it("忽略键规则与对比共用 settings：矩阵显示无差异徽标与副文案，隐藏开关即时生效且不重取数", async () => {
+  it("回归：历史 showIgnored=false 不再隐藏矩阵已忽略行，仍显示无差异徽标与副文案且不重取数", async () => {
+    updateIgnoreKeySettings({ showIgnored: false });
     oneRowMatrix();
     const { container } = render(<AuditView connections={twoEnvs()} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit rules" }));
@@ -911,11 +913,12 @@ describe("AuditView", () => {
     expect(screen.getAllByText("app.yaml · Ignored (server.*)").length).toBeGreaterThanOrEqual(2);
     expect(container.querySelector(".audit-summary")?.textContent).toContain("1 ignored (shown as no difference)");
     expect(container.querySelector(".audit-ignore-inline")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Show ignored rows (grey as no difference)" })).toBeNull();
     const listCalls = apiMocks.listAllConfigs.mock.calls.length;
     const getCalls = apiMocks.getConfig.mock.calls.length;
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Show ignored rows (grey as no difference)" }));
-    await waitFor(() => expect(container.querySelector(".audit-matrix-body .audit-matrix-row")).toBeNull());
+    // 旧隐藏偏好已无效果：行仍在、统计不变、无需重新取数。
+    expect(container.querySelectorAll(".audit-matrix-body .audit-matrix-row").length).toBeGreaterThan(0);
     expect(container.querySelector(".audit-summary")?.textContent).toContain("1 ignored (shown as no difference)");
     expect(apiMocks.listAllConfigs).toHaveBeenCalledTimes(listCalls);
     expect(apiMocks.getConfig).toHaveBeenCalledTimes(getCalls);

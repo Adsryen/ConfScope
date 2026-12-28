@@ -131,6 +131,7 @@ resolveIgnorePreset(settings, { right?: Connection; left?: Connection; connectio
 ### 4.4 DiffView / AuditView
 
 - 用 resolver 计算当前生效 preset / rules，替换目前直接取 `settings.ignoreKeyRules.rules` 的位置；keep `showIgnored`。
+- 2026-12-25 行为修正：`showIgnored` 仅保留为旧数据兼容字段，不再驱动隐藏；配置对比与配置矩阵中被忽略的行始终保留原文并显示灰显「已忽略」徽标，DiffView/矩阵面板移除「显示已忽略的行」开关。
 - 工具栏触发器：`忽略键规则 · {preset.name}（{enabledRuleCount}）`；点击打开 `IgnorePresetSwitcher`；自动模式显示来源小提示（目标连接默认 / 来源连接默认 / 全局默认 / 矩阵共同默认）；手动模式不显示自动来源。
 - 选择预设写 `setActiveIgnorePreset(id)`；选「跟随连接默认」写 `""`；修改规则调用 addRuleToPreset/updatePresetRules；矩阵继续原有的本地重算 effect，依赖 effective rules。
 - AuditView 的旧「忽略此键」快捷动作迁移到当前生效 preset（保持只本地重算、不重取数）。

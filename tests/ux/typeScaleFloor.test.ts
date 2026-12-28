@@ -138,7 +138,11 @@ describe("全站最小字号下限", () => {
       }
     };
     walk("src");
-    expect(cssFiles).toEqual([CSS]);
+    const allowed = [CSS, "src/components/AiAssistantView.css", "src/components/ConnectionVariablesDialog.css"];
+    expect(cssFiles.sort()).toEqual([...allowed].sort());
+    for (const cssFile of allowed) {
+      expect(belowFloor(fontDecls(stripComments(readFileSync(join(PROJECT_ROOT, cssFile), "utf8")))), `${cssFile} 存在低于 11px 的字号`).toEqual([]);
+    }
 
     const html = stripComments(readFileSync(join(PROJECT_ROOT, "index.html"), "utf8"));
     expect(belowFloor(fontDecls(html))).toEqual([]);

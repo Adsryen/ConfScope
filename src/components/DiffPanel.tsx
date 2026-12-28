@@ -99,8 +99,6 @@ interface Props {
   ignoreRules?: IgnoreKeyRule[];
   /** onlyDataId 作用域匹配用；对比单文件时为该配置的 dataId。 */
   ignoreDataId?: string;
-  /** 是否显示被忽略的键行（默认显示）。隐藏只影响视图，不影响统计口径。 */
-  showIgnoredRows?: boolean;
   /** 配置对比的注释处理：off 参与对比，pure 忽略纯注释行，all 同时忽略行尾注释。 */
   ignoreComments?: IgnoreCommentMode;
   /**
@@ -268,7 +266,6 @@ export default function DiffPanel({
   active = true,
   ignoreRules,
   ignoreDataId = "",
-  showIgnoredRows = true,
   ignoreComments = "off",
   leftIgnoredRules,
   rightIgnoredRules,
@@ -427,9 +424,9 @@ export default function DiffPanel({
   const rows = useMemo(
     () =>
       (ignoreView ? ignoreView.entries : rawResult.rows.map((row, rowIndex) => ({ row, rowIndex }) as DisplayEntry)).filter(
-        (entry) => (!entry.ignored || showIgnoredRows) && (!onlyChanges || entry.row.type !== "equal")
+        (entry) => !onlyChanges || entry.row.type !== "equal"
       ),
-    [ignoreView, rawResult, onlyChanges, showIgnoredRows]
+    [ignoreView, rawResult, onlyChanges]
   );
 
   const identical = stats.added === 0 && stats.removed === 0 && stats.modified === 0;
@@ -687,7 +684,7 @@ export default function DiffPanel({
                 data-row-index={rowIndex}
               >
                 {renderGutter("left", r.leftNo, leftKey, leftSideBlocked, leftMarks)}
-                <Cell text={r.left} side="left" format={format} marks={leftMarks} ignoredRule={showIgnoredRows ? ignoredLeft?.rule : undefined} />
+                <Cell text={r.left} side="left" format={format} marks={leftMarks} ignoredRule={ignoredLeft?.rule} />
                 {onMergeAction && (
                   <span className={mergeCenterClass(blockMode, blockPosition, showMergeActions)}>
                     {showBlockBrace && <span className="diff-merge-block-brace" aria-hidden="true" />}
@@ -725,7 +722,7 @@ export default function DiffPanel({
                   </span>
                 )}
                 {renderGutter("right", r.rightNo, rightKey, rightSideBlocked, rightMarks)}
-                <Cell text={r.right} side="right" format={format} marks={rightMarks} ignoredRule={showIgnoredRows ? ignoredRight?.rule : undefined} />
+                <Cell text={r.right} side="right" format={format} marks={rightMarks} ignoredRule={ignoredRight?.rule} />
               </div>
             );
           })

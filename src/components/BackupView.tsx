@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRememberedState, useScrollMemory } from "../lib/viewState";
 import { busyProps } from "../lib/busyRegion";
 import { formatBytes } from "../lib/formatBytes";
@@ -13,6 +13,7 @@ import {
   type RemoteSnapshotWebDAVPackage,
 } from "../api/snapshotWebDAV";
 import { getSnapshotStats, formatSnapshotName, formatTime } from "../lib/snapshot";
+import { sortSnapshots, type SnapshotSortOrder } from "../lib/snapshotSort";
 import { snapshotConnectionId, snapshotNamespaceForDiff } from "../lib/snapshotConnection";
 import { reportError } from "../lib/errorCenter";
 import { clickableRowProps } from "../lib/clickableRow";
@@ -28,6 +29,14 @@ import { errorText } from "../lib/errorText";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import { useOverlayDismiss } from "../lib/useOverlayDismiss";
 import { EscapePriority, useEscape } from "../lib/useEscape";
+
+function RequiredMark() {
+  return (
+    <span className="required-mark field-required-mark" aria-hidden="true">
+      *
+    </span>
+  );
+}
 
 export interface BackupDiffJumpParams {
   snapshot: Snapshot;
@@ -55,6 +64,47 @@ function snapshotSourceNamespace(snapshot: Pick<Snapshot, "source">): string {
 
 function snapshotSourceLabel(snapshot: Pick<Snapshot, "source">): string {
   return `${snapshot.source.connectionName} · ${snapshotSourceNamespace(snapshot)}`;
+}
+
+/**
+ * 排序按钮图标：手写 lucide 风格的 ArrowDownWideNarrow（最新在前 / 降序）与
+ * ArrowUpNarrowWide（最早在前 / 升序）。项目未依赖图标库，沿用现有内联 SVG 做法。
+ */
+function SnapshotSortIcon({ order }: { order: SnapshotSortOrder }) {
+  return (
+    <svg
+      className="backup-sort-toggle-icon"
+      viewBox="0 0 24 24"
+      width="14"
+      height="14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      data-sort-icon={order === "newest" ? "arrow-down-wide-narrow" : "arrow-up-narrow-wide"}
+    >
+      {order === "newest" ? (
+        <>
+          <path d="m3 16 4 4 4-4" />
+          <path d="M7 20V4" />
+          <path d="M11 4h10" />
+          <path d="M11 8h7" />
+          <path d="M11 12h4" />
+        </>
+      ) : (
+        <>
+          <path d="m3 8 4-4 4 4" />
+          <path d="M7 4v16" />
+          <path d="M11 12h4" />
+          <path d="M11 16h7" />
+          <path d="M11 20h10" />
+        </>
+      )}
+    </svg>
+  );
 }
 
 /** 备份管理视图：展示本地快照列表，支持查看、删除、对比。 */
@@ -120,6 +170,11 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
   const listScroll = useScrollMemory("backup.scroll.list", snapshots.length);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  // 展示顺序只活在本次挂载：首次进入默认最新在前，用户切换后在本次挂载期间保持，
+  // 不写后端/设置；重新挂载回到默认。排序不改 snapshots 数据本身。
+  const [snapshotSortOrder, setSnapshotSortOrder] = useState<SnapshotSortOrder>("newest");
+  // loadSnapshots 的引用稳定（useEffect 依赖它），用 ref 读取当前排序供「补选」用。
+  const snapshotSortOrderRef = useRef<SnapshotSortOrder>("newest");
   const [webdavDrawerOpen, setWebdavDrawerOpen] = useState(false);
   const [packageDialog, setPackageDialog] = useState<BackupPackageDialog | null>(null);
   const [snapshotWebDAV, setSnapshotWebDAV] = useState(() => loadSnapshotWebDAVState().webdav);
@@ -135,7 +190,9 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
     try {
       const list = await listSnapshots();
       setSnapshots(list || []);
-      setSelectedSnapshot((current) => (current && list?.some((snap) => snap.id === current.id) ? current : (list?.[0] ?? null)));
+      // 首次加载/刷新后若当前选中项已不存在，补选当前展示顺序下的第一条（默认即最新一条）。
+      const ordered = sortSnapshots(list || [], snapshotSortOrderRef.current);
+      setSelectedSnapshot((current) => (current && list?.some((snap) => snap.id === current.id) ? current : (ordered[0] ?? null)));
     } catch (e) {
       const msg = errorText(e);
       setError(msg);
@@ -266,7 +323,12 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
       const list = await listSnapshotWebDAVPackages(target);
       const visible = list.filter((item) => item.name.toLowerCase().endsWith(".cssnapshot"));
       setRemoteSnapshots(visible);
-      recordSnapshotWebDAVActivity({ type: "list", status: "success", target: target.rootPath, message: t("backup.remoteSnapshotsLoaded") });
+      recordSnapshotWebDAVActivity({
+        type: "list",
+        status: "success",
+        target: target.rootPath,
+        message: t("backup.remoteSnapshotsLoaded"),
+      });
       setSnapshotWebDAVStatus(t("backup.remoteSnapshotsLoaded"));
     } catch (e) {
       const message = errorText(e);
@@ -382,8 +444,10 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
   };
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
+  // 先按当前选定顺序排好，再套搜索过滤：过滤只做筛选，不改变相对顺序。
+  const sortedSnapshots = useMemo(() => sortSnapshots(snapshots, snapshotSortOrder), [snapshots, snapshotSortOrder]);
   const visibleSnapshots = normalizedQuery
-    ? snapshots.filter((snap) => {
+    ? sortedSnapshots.filter((snap) => {
         const haystack = [
           formatSnapshotName(snap),
           snap.source?.connectionName ?? "",
@@ -394,7 +458,15 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
           .toLowerCase();
         return haystack.includes(normalizedQuery);
       })
-    : snapshots;
+    : sortedSnapshots;
+
+  const toggleSnapshotSortOrder = () => {
+    const next: SnapshotSortOrder = snapshotSortOrderRef.current === "newest" ? "oldest" : "newest";
+    snapshotSortOrderRef.current = next;
+    setSnapshotSortOrder(next);
+  };
+  const sortActionLabel = snapshotSortOrder === "newest" ? t("backup.sortToOldest") : t("backup.sortToNewest");
+  const sortVisibleLabel = snapshotSortOrder === "newest" ? t("backup.sortNewestFirst") : t("backup.sortOldestFirst");
 
   return (
     <div className="page-surface data-page backup-view dm-redesign" {...busyProps(loading)}>
@@ -445,6 +517,18 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
                 placeholder={t("backup.searchPlaceholder")}
                 aria-label={t("backup.searchPlaceholder")}
               />
+              <button
+                type="button"
+                className="backup-sort-toggle"
+                onClick={toggleSnapshotSortOrder}
+                aria-label={sortActionLabel}
+                title={sortActionLabel}
+                aria-pressed={snapshotSortOrder === "oldest"}
+                data-sort-order={snapshotSortOrder}
+              >
+                <SnapshotSortIcon order={snapshotSortOrder} />
+                <span className="backup-sort-toggle-label">{sortVisibleLabel}</span>
+              </button>
             </div>
             {visibleSnapshots.length === 0 && (
               <div className="backup-search-empty" role="status">
@@ -472,9 +556,7 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
                     <span className="backup-item-count">{t("backup.configCount", { count: stats.totalConfigs })}</span>
                     <span className="backup-item-time">{formatTime(snap.createdAt)}</span>
                   </div>
-                  <div className="backup-item-source">
-                    {snapshotSourceLabel(snap)}
-                  </div>
+                  <div className="backup-item-source">{snapshotSourceLabel(snap)}</div>
                   {/* R80：这里不挂 .btn-sm——它的两条声明在这颗按钮上恒被
                       .backup-item-delete 覆盖，留着只会造出「同特异度赌文档顺序」的冲突。 */}
                   <button
@@ -501,9 +583,7 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
                     <h3 className="data-detail-title backup-detail-title">{formatSnapshotName(selectedSnapshot)}</h3>
                     <span className="backup-local-chip">{t("backup.localChip")}</span>
                   </div>
-                  <div className="data-detail-subtitle">
-                    {snapshotSourceLabel(selectedSnapshot)}
-                  </div>
+                  <div className="data-detail-subtitle">{snapshotSourceLabel(selectedSnapshot)}</div>
                 </div>
                 <div className="backup-detail-actions">
                   <button type="button" className="btn btn-ghost btn-sm backup-detail-upload" onClick={openUploadDialog}>
@@ -528,7 +608,9 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
                 </div>
                 <div className="backup-metric">
                   <span>{t("backup.sourceConnection")}</span>
-                  <strong className="backup-metric-small">{selectedSnapshot.source.connectionName} · {snapshotSourceNamespace(selectedSnapshot)}</strong>
+                  <strong className="backup-metric-small">
+                    {selectedSnapshot.source.connectionName} · {snapshotSourceNamespace(selectedSnapshot)}
+                  </strong>
                 </div>
               </div>
 
@@ -573,14 +655,26 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
 
       {webdavDrawerOpen && (
         <div className="backup-drawer-layer">
-          <button type="button" className="backup-drawer-scrim" aria-label={t("backup.webdavCloseScrim")} onClick={() => setWebdavDrawerOpen(false)} />
+          <button
+            type="button"
+            className="backup-drawer-scrim"
+            aria-label={t("backup.webdavCloseScrim")}
+            onClick={() => setWebdavDrawerOpen(false)}
+          />
           <aside className="backup-drawer" role="region" aria-labelledby="backup-webdav-drawer-title" tabIndex={0}>
             <div className="backup-drawer-head">
               <div>
-                <h4 id="backup-webdav-drawer-title" className="backup-drawer-title">{t("backup.webdavDrawerTitle")}</h4>
+                <h4 id="backup-webdav-drawer-title" className="backup-drawer-title">
+                  {t("backup.webdavDrawerTitle")}
+                </h4>
                 <span className="backup-drawer-subtitle">{t("backup.webdavDrawerSubtitle")}</span>
               </div>
-              <button type="button" className="btn btn-ghost btn-sm backup-drawer-close" onClick={() => setWebdavDrawerOpen(false)} aria-label={t("backup.webdavClose")}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm backup-drawer-close"
+                onClick={() => setWebdavDrawerOpen(false)}
+                aria-label={t("backup.webdavClose")}
+              >
                 ✕
               </button>
             </div>
@@ -592,21 +686,23 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
                 </div>
                 {snapshotWebDAVStatus && <span className="backup-webdav-status">{snapshotWebDAVStatus}</span>}
               </div>
+              <p className="backup-required-hint">{t("backup.requiredHint")}</p>
 
               {snapshotWebDAVError && (
-                <InlineError
-                  title={t("backup.webdavOperationFailed")}
-                  message={snapshotWebDAVError}
-                  extraClassName="backup-webdav-error"
-                />
+                <InlineError title={t("backup.webdavOperationFailed")} message={snapshotWebDAVError} extraClassName="backup-webdav-error" />
               )}
 
               <div className="backup-webdav-grid">
                 <label className="field">
-                  <span>{t("backup.webdavUrl")}</span>
+                  <span>
+                    {t("backup.webdavUrl")}
+                    <RequiredMark />
+                  </span>
                   <input
                     type="text"
                     className="search-input"
+                    aria-label={t("backup.webdavUrl")}
+                    aria-required="true"
                     value={snapshotWebDAV.url}
                     onChange={(e) => setSnapshotWebDAV((current) => ({ ...current, url: e.target.value }))}
                   />
@@ -703,7 +799,13 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
 
       {packageDialog && (
         <div className="modal-overlay backup-package-overlay" {...packageOverlayDismiss}>
-          <div ref={packageModalRef} className="modal backup-package-modal" role="dialog" aria-modal="true" aria-labelledby="backup-package-dialog-title">
+          <div
+            ref={packageModalRef}
+            className="modal backup-package-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="backup-package-dialog-title"
+          >
             <div className="modal-header">
               <h4 id="backup-package-dialog-title">
                 {packageDialog.kind === "upload" ? t("backup.packageDialogUploadTitle") : t("backup.packageDialogImportTitle")}
@@ -716,6 +818,7 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
               <p className="backup-package-desc">
                 {packageDialog.kind === "upload" ? t("backup.packageDialogUploadDesc") : t("backup.packageDialogImportDesc")}
               </p>
+              <p className="backup-required-hint">{t("backup.requiredHint")}</p>
               <div className="backup-package-summary">
                 {packageDialog.kind === "upload" && selectedSnapshot ? (
                   <>
@@ -738,6 +841,7 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
               <div className="backup-package-field">
                 <PasswordField
                   label={t("backup.packagePassword")}
+                  required
                   value={packagePassword}
                   name="snapshot-package-password"
                   autoComplete="new-password"
@@ -752,7 +856,12 @@ export default function BackupView({ onNavigateToDiff, onStartApply }: Props) {
               <button type="button" className="btn btn-ghost" onClick={closePackageDialog} disabled={packageBusy}>
                 {t("common.cancel")}
               </button>
-              <button type="button" className="btn btn-primary backup-package-confirm" onClick={() => void confirmPackageDialog()} disabled={packageBusy}>
+              <button
+                type="button"
+                className="btn btn-primary backup-package-confirm"
+                onClick={() => void confirmPackageDialog()}
+                disabled={packageBusy}
+              >
                 {packageDialog.kind === "upload"
                   ? snapshotWebDAVBusy === "upload"
                     ? t("backup.uploadingSnapshot")

@@ -203,6 +203,26 @@
 选中项用 `#094771` + `#007ACC59` 描边（与侧栏选中一致）；校验通过 / 测试通过用 `#4EC9B0`；
 危险操作文字 `#FF8F8F`，删除确认按钮 `#C8353A` 底白字；时间、dataId、路径用等宽字体；数字用 semibold 18 做主指标。
 
+#### 3.11.1 快照列表排序修复 + 排序切换按钮（2026-12-25，代码 BackupView.tsx / snapshotSort.ts）
+
+**代码事实与对应（23:59 回读）**：`BackupView.tsx`（mtime23:57:54）用 `snapshotSortOrder` state，默认 `"newest"`；`sortSnapshots(snapshots, order)` 在搜索过滤前先排序，`visibleSnapshots` 只过滤不改相对顺序，所以搜索/过滤后保持当前选定顺序。`toggleSnapshotSortOrder` 在 `"newest" ↔ "oldest"` 循环翻转并同步 ref；排序仅本次挂载的视图状态，不写回快照数据、不修改对象或 createdAt。`sortSnapshots` 读取真实 `createdAt`：空串/非法字符串/NaN → null；newest 时间戳降序、oldest 升序；null 在两种顺序下都排末尾，两个 null、相同时间都按输入相对顺序稳定排序，返回新数组不改入参。
+
+- **搜索行**：`.backup-search-row` 在左侧本地快照面板顶部（设计 @面板内 `(14,58)`、332×30），flex 内左 `.backup-search-input` 弹性填充 + 右 `.backup-sort-toggle` 紧邻（gap6）。搜索输入实际 placeholder/aria-label 取 `backup.searchPlaceholder` =「搜索名称 / 来源连接 / 命名空间」。
+- **排序按钮外观**：`.backup-sort-toggle` 是中性小按钮：`$bg` 底 + `$border` 细描边、radius4、高30、icon 14px + 5px 间距 + 可见短标签，文字低对比 `$textDim`、不抢主操作。**newest（默认）**：Lucide ArrowDownWideNarrow 风格（`data-sort-icon="arrow-down-wide-narrow"`，14px 内联 SVG 手写图标），可见标签「最新在前」；`aria-label`/`title="当前最新在前，点击切换为最早在前"`；`aria-pressed="false"`；`data-sort-order="newest"`。**oldest（点击一次）**：ArrowUpNarrowWide（`data-sort-icon="arrow-up-narrow-wide"`），可见标签「最早在前」；`aria-label`/`title="当前最早在前，点击切换为最新在前"`；`aria-pressed="true"`；`data-sort-order="oldest"`。再点切回 newest，反复循环。代码按下态 CSS 为 `$bgActive`+`$accent`+`$textHi`；设计稿为更克制的低对比 `$accentSoft`+`$accentLine`+`$textHi`，hover/focus 状态沿用真实中性交互，仅展示新功能主态。
+
+**设计稿帧（页面「备份快照」`A3DO1`；只改主帧并新增第二顺序状态，其它相关旧背景帧未动）**：
+
+| 状态 | Frame | node id | 尺寸 / 坐标 | 节点数 |
+| --- | --- | --- | --- | ---: |
+| 默认 newest（更新） | 备份快照 · 本地快照（列表 + 详情 + 配置清单） | `x1JOL` | 1280×900 @0,0 | 188→**200** |
+| 切换 oldest（新增） | 备份快照 · 快照列表排序（最早在前） | **`sdBq8`** | 1280×900 @0,1992 | **200** |
+
+- **`x1JOL` 更新明细**：删除旧静态搜索框 `cuCHU`（含 eyouz）。新增 `pssGI` `backup-search-row · 搜索输入 + 排序切换` @面板内 `(14,58)` 332×30；其内 `BMkpb` `backup-search-input · 搜索快照` @row `(0,0)` 238×30，`$bg`+`$border` radius4，占位文字 `Q81kE`「搜索名称 / 来源连接 / 命名空间」11.5px `$textDim`；右侧 `W6Wu8X` `.backup-sort-toggle · 最新在前（默认 newest）` @row `(244,0)` **88×30**，`$bg`+`$border` radius4，图标 `xk6pB` 名为「排序图标 · arrow-down-wide-narrow（最新在前）」@按钮内 `(12,8)` 14×14 `$textDim`，文字 `EhjwS`「最新在前」@`(31,0)` 48×30、11.5px `$textDim`。按钮 context 写入完整 aria/title/data-sort-order/data-sort-icon、循环切换、不改数据及非法时间沉底语义；根 `x1JOL` 与面板 `SIsNZ` context 同步。
+- **列表改为真实 createdAt 降序（最新在前）**：面板计数 `NX9xI` 更新为「5 份 · 34 个配置」；五个 fixture 的名称/时间/配置数/大小/来源保留现有列表格式，时间更新为可区分日期（2026-12-25为今天），字体由旧10.5统一到11.5：① active **`rJ13N` prod-1209 @y102** — 今天16:32 · nacos-prod-01 · public · 7个配置 · 86KB · sha256 ✓；② `Bzhkf` prod-1201 @y188 — 今天14:05 · 同来源 · 7个配置 · 82KB；③ `tMb5l` sandbox-1128 @y274 — 昨天22:10 · nacos-sandbox · public · 5个配置 · 48KB；④ `G35SOc` demo-seed @y360 — 12-23 10:59 · 手工导入 · 12个配置 · 134KB；⑤ 新增 **`b2zg2i` gray-1222 @y446** — 12-22 09:40 · nacos-gray-02 · public · 3个配置 · 27KB · sha256 ✓（子节点 `cYLzs`名/`Oxj3O`时间/`qG13J`来源/`OM63U`徽标+`P6yTNV`3个配置/`c1ewJ`27KB/`yL4sz`校验）。active仍是 prod-1209 原 `$bgActive`+accentLine高亮；右侧副标题 `prj9X` 与创建时间指标 `qup9L` 同步为「2026-12-25 16:32:00」/「今天 16:32」，详情仍对应所选 prod-1209。
+- **新增 `sdBq8` · 备份快照 · 快照列表排序（最早在前）**（200 nodes @页面坐标 `(0,1992)`，由更新后的 x1JOL 复制后仅改顺序与排序控件）：搜索行 `TOFuV` 相同，排序按钮改用 **`l04Gwv` `.backup-sort-toggle · 最早在前（oldest · aria-pressed=true）`** @row `(244,0)`88×30，低对比 `$accentSoft`底+`$accentLine`描边；图标 `S6CZc` `arrow-up-narrow-wide` @`(12,8)`14×14 `$textHi`；可见标签 `yvBzB`「最早在前」@`(31,0)` 11.5px `$textHi`（节点层次名沿用原「最新在前」，正文为最早在前）；context 标注 aria-label/title 切换提示、aria-pressed=true、data-sort-order=oldest，再点循环回 newest。列表按升序重排：`i2jq4` gray-1222 @y102 → `Dpz8P` demo-seed @y188 → `fPKDK` sandbox-1128 @y274 → `pWdO1` prod-1201 @y360 → **active `p17Tl0` prod-1209 @y446**；选中项仍为 prod-1209（时间最新故在最早在前时自然排末位），右侧详情不变。空/非法时间仍沉底、同值稳定、搜索过滤保持选定顺序，由代码统一保证，设计未另画异常态。
+
+**统计与边界**：更新后「备份快照」页 `A3DO1` 为 **8 frames / 1507节点**（旧7帧+新增sdBq8 200；x1JOL +12 nodes）。全库 **14 pages / 95 frames / 15019节点**（不含 document 根；含根15020），ids15020无重复。新增/改动的排序控件与第五条快照节点最小字号11.5px；`x1JOL`/`sdBq8` 复制自旧备份稿，其它未改旧节点仍保留历史基线（含少量旧10.5px文字与未命名 auto-layout 子节点），不在本次排序小迭代重绘范围。页面内其它派生状态帧（远端 WebDAV 抽屉、上传包弹窗、删除确认、远端失败、旧版对照等）仍把原有列表作为压暗/未改背景；最新排序设计的 canonical 为 `x1JOL`（默认）与 `sdBq8`（oldest）两帧。E3deR远端抽屉等未同步的旧列表属于已知范围限制，非本轮新增未完成功能。
+
 ### 3.12 数据管理其余三个 tab 的改版（2026-12-16）
 
 「备份快照」的改版见 3.11；本节是 操作历史 / 任务中心 / 审计日志。三页统一成与备份快照相同的骨架：
@@ -361,6 +381,722 @@
   - 底部执行确认栏 1052×124 保留已选 4 项、确认勾选、Dry-run 检查选中（4）与执行选中（4）。用户明确要求「先设计设计看看」，本帧目前只改设计稿。
 - **放大预览弹窗帧 `Szxvc`**位于 `x=6720,y=996`；预览 `UI/measure/change-plan-redesign/preview-modal.png`。在主预览点「放大预览」后：1280×900 画布遮罩变暗，居中 1120×740 弹窗（背景 `$bg2`、描边 `#40505F`、圆角 12）。头 68px（`dry-run 预览 · svc-gateway.yaml` + 目标 + 覆盖徽标 + 关闭图标）；工具栏 44px 含「仅显示改动」与折叠摘要/差异计数；正文 1072×548、等宽 13px、行高 32px，同样仅显示改动块与折叠标记，右缘自定义滚动条；页脚说明「仅预览，不写入目标；关闭后回到变更清单，执行仍在第五步确认后进行」+「编辑目标内容」/「关闭预览」。推荐落地方式：默认主区已放大 + 只显示改动，需要逐行细读时再打开大图弹窗。
 
+### 3.18 1.15.0 · AI 助手（DSH 输入区、模型级推理档位）与设置页内嵌 AI 设置 · 模型配置折叠与选择模型弹窗（2026-12-25）
+
+设计稿在入库文件 `UI/UI.pen`（仓库根目录没有 `UI.pen`），页面「AI 助手与全局变量」（page id `i3I9D`）现有 **11 个**独立可编辑 frame；AI 设置三帧 `h0STA`/`oqy6a`/`Zaxto` 已迁入 canonical 页「设置 · 一 tab 一页（最终稿）」(`F4mDIa`)，下表为保留跨页索引仍一并列出并标注 canonical 坐标。沿用深色 ConfScope 变量、Inter + JetBrains Mono、184px 主侧栏、导航项 164×34、底部消息中心 + v1.15.0 + 收起。文本最小字号 11px、节点均有名称且 id 唯一。
+
+| 帧名 | 最终 node id | 尺寸 | 页面坐标（x, y） | 节点数 | 对应真实界面 / 状态 |
+| --- | --- | --- | --- | ---: | --- |
+| `1.15 AI 助手 · 空态（未配置服务）` | `SOVkO` | 1280×900 | 0, 0 | 85 | AI 助手空态 + DSH 输入卡；页头右侧无按钮；中央「配置 AI 服务」CTA 跳设置页 AI 章节 |
+| `1.15 AI 助手 · 多轮对话` | `G5uSwi` | 1280×900 | 1344, 0 | **149** | 多轮对话 + DSH 输入卡；用户纯文本气泡；助手气泡内默认折叠「思考过程」+ Markdown 富文本回答 |
+| `AI 助手 · 思考过程展开与 Markdown 回答` | **`j4obU`** | 1280×900 | 0, 2988 | **145** | 独立展开态：思考过程展开（chevron-up、低对比推理、仅展示提示）+ Markdown 富文本回答 |
+| `AI 助手 · 工具调用与写操作确认` | **`bEadB`** | 1280×900 | 1344, 2988 | **112** | 工具循环等待确认：完全权限 composer；只读工具 trace；非 modal `.ai-tool-confirm` 写操作确认卡，脱敏参数只含变量引用 |
+| `AI 助手 · 历史会话侧栏` | **`wWY1H`** | 1280×900 | 2688, 2988 | **246** | 基础历史会话能力：256px中性历史侧栏（新对话/active/悬停/重命名/删除/滚动条/仅本机提示）+ 现有 Markdown/折叠思考主聊天区与800宽DSH composer |
+| `设置 · AI 设置（AI 配置页签）` | `h0STA` | 1280×900 | **0, 996（canonical `F4mDIa`，rail第4页）** | **175** | 设置页内嵌 AI 配置：服务列表 + 表单 + 已回显 API Key（掩码/眼睛/复制 API Key）+ 模型列表摘要 |
+| `历史对照 · CC Switch 导入（旧弹层，现为设置页内嵌视图）` | `n1nV6` | 1280×900 | 4032, 0 | 220 | 旧版导入弹层历史对照；当前设计为 AI 设置章节内页内视图 |
+| `1.15 连接全局变量 · 弹层` | `b5RS1` | 1280×900 | 0, 996 | 148 | 连接管理 · 全局变量 |
+| `1.15 AI 助手 · 开启完全权限二次确认` | `Q6M8fi` | 1280×900 | 1344, 996 | 122 | DSH 对话页 ConfirmModal danger；背景右上仅 ghost「清空对话」 |
+| `设置 · AI 设置（AI 参数页签）` | `oqy6a` | 1280×900 | **1344, 996（canonical `F4mDIa`，rail第4页）** | 111 | 同一设置页内嵌 panel · AI 参数选中 · 仅全局参数三字段 + 已保存状态 |
+| `1.15 AI 助手 · 输入区（附件与模型选择）` | `FGHZ4` | 1280×900 | 0, 1992 | 129 | DSH composer · 文本附件 + 模型菜单（仅服务/模型 + 协议/输入类型，无来源、无底部入口） |
+| `1.15 AI 助手 · 输入区（权限与推理等级菜单）` | `gSmVZ` | 1280×900 | 1344, 1992 | 125 | DSH composer · 权限菜单 + 当前模型专属推理等级菜单并排合成展示 |
+| `设置 · AI 设置（AI 配置 · 模型配置展开）` | `Zaxto` | **1400×900** | **2688, 996（canonical `F4mDIa`，rail第4页）** | **193** | 设置页内嵌 AI 设置 · rail AI 设置 + 二级 tab AI 配置选中 · 模型折叠卡：deepseek 展开，gpt/qwen 收起；仅维护配置 |
+| `AI 设置 · 获取上游模型列表（选择模型弹窗）` | `j9WI9S` | 1280×900 | 4176, 1992 | **260** | Zaxto 设置页压暗背景 + DSH 风格「选择模型」520×640 弹窗：搜索、全选可见、已添加 badge、交叉更新 |
+
+- **入口与页头**：`SOVkO` 右上留空，仅中央 primary「配置 AI 服务」CTA 跳设置页 AI 章节；`G5uSwi`、`FGHZ4`、`gSmVZ` 右上仅轻量 ghost「清空对话」@`(1136,23)`；`Q6M8fi` 背景 `AMmdm` 同样只带 ghost。无 AI 设置、权限/模型切换或其它配置控件；composer 保持圆角大卡、附件 `+`、只读 pill、推理 pill、模型 pill、圆形蓝发送。
+- **DSH 输入区帧**：`SOVkO` composer `d6aCLl` `(312,738)` 840×144，未配置 pill `IYmoR`、off 推理 `STHlw`；`G5uSwi` composer `T57Of`，模型 pill `QV7wj` 主行 `deepseek-v4.1-flash · off`、次行公司中转。`FGHZ4` composer `FfZzl` `(312,704)` 840×178，附件 `gateway.yaml`/`application-prod.yaml`，推理 `giPLV` amber `xhigh`，模型 pill `gpt-6.2-sol · xhigh`；模型菜单 `a0gB2` `(730,545)` 352×272，仅四行配置，无来源、无底部入口：公司中转·deepseek-v4.1-flash → `Responses · 文本 / 图片`；公司中转·gpt-6.2-sol（当前高亮 + xhigh badge + check）→ `Responses · 文本 / 图片`；Claude 官方·claude-opus-4-6 → `Anthropic · 文本 / 图片`；本地模型·qwen3.5-27b → `Chat · 文本`。`gSmVZ` 权限菜单 `y7MS8v`、推理菜单 `hxBKw` 保持；`Q6M8fi` ConfirmModal `y1rvEX` danger/默认焦点保持只读。
+- **统一「设置」页外壳（h0STA / oqy6a / Zaxto）**：真实 SettingsView 风格页面内嵌设计，无外层遮罩、无 modal；184px 主侧栏「设置」选中，顶部「设置」页头 `$bg2` 高79，190px rail `role=tablist` 9 项顺序对齐 `SECTION_NAV`：基础信息 / 网络 / 智能对比 / **AI 设置 active** / 凭据 / 备份 / 数据位置 / MCP 服务 / 开发者；右侧仅当前 AI 设置 settings panel，独立滚动。active rail 为 accentSoft 底 + accentLine 描边 + 左侧2px accent 条 + 白字半粗，其它透明底。右侧页标题「AI 设置」+ 说明「管理 AI 服务、模型能力与全局对话参数」，内嵌 `.ai-settings-panel` `$bg2`+`$border`+radius8。二级 tabs 高48，选中 `$bg3` 圆角上沿+`$border`+`$textHi`半粗+2px `$accentText` 下划线，未选透明底 `$textDimRaised`。
+  - **`h0STA` AI 配置页签**（canonical `F4mDIa` @`0,996`，1280×900，**175 节点**；原在 AI 页 @2688,0，已整节点移动保留 id）：内嵌面板 `LVaJg` @`(386,172)` 882×716，tabs `XOPcE`：`AI 配置` `EK0Jx` 选中（下划线 `KTKwW`）、`AI 参数` `rqHy3` 未选。左列 `o6r5x` 服务列表/新建/从 CC Switch 导入/三张服务卡与来源 badge/密钥安全；右列 `sS4Cr` 表单含名称、模型名、协议、Base URL、API Key 掩码、说明、保存/测试/当前服务/删除。**模型配置摘要 `SMWA2` 本轮更新**：可见文字改为「模型配置 · 已添加 3 个模型」`bft05` +「3 个模型 · 各自独立保存上下文、输入类型与推理档位」`kXAqn` +「管理模型…」`rCvEM`；去掉对单一当前模型的措辞（服务编辑本身的当前 provider/当前服务徽标与按钮保留，不涉及模型切换）。
+  - **`oqy6a` AI 参数页签**（canonical `F4mDIa` @`1344,996`，1280×900，111 节点；原在 AI 页 @2688,996）：同一设置页壳，面板 `ltpnA` @`(386,172)` 882×716，无遮罩。tabs `TkVX8`：`AI 配置` `e4eIhE` 未选，`AI 参数` `rqmFn` 选中（下划线 `rx4aj`）。正文 `TFSZI` @面板内 `(161,98)` 560×570，仅全局参数：sliders 图标+「全局对话参数」+说明、系统提示词默认值 textarea、温度 `0.2`、最大输出 Token `2048`、范围 hints、绿色「对话参数已保存。」、保存参数；无服务/模型配置。
+  - **`Zaxto` 本轮改造 → 模型配置折叠，取消「当前模型 / 设为当前」**（canonical `F4mDIa` @`2688,996`，1400×900，**193 节点**；原在 AI 页 @2688,1992）：相同设置页壳，rail「AI 设置」active，二级 tabs `o9nYt6` AI 配置选中，内嵌面板 `DgtLL` @`(390,158)` 1000×734。左列 `bPJfp` 服务卡改为「编辑中 / 已配置 3 个模型」，不再写当前模型。主区域 `HT8Hd` @面板内 `(274,52)` 708×674 重命名「模型配置折叠列表（仅维护配置，无当前模型）」，其 children 全部重建：标题「模型配置」+副标题「为每个模型单独维护上下文、输入类型与推理等级。」；右上旧「添加模型」改为 **`r9SDS` primary-soft「获取上游模型列表」**（x536,y0,w172,h32，refresh-cw 下载/刷新图标，accentSoft 底 + accentLine 描边 + accentText）；说明 `OnLRI`：「模型切换由 AI 输入区的模型选择器完成；本页仅维护模型配置。」
+    - 展开卡 **`b4BZAT` `模型折叠卡 · deepseek-v4.1-flash（展开编辑）`** @主区域 `(0,72)` 708×488，`$bg2` + `$accentLine` 描边 radius8：标题行 accentSoft 底，sparkles 图标、模型名、右侧回收站删除图标、chevron-down 表示已展开。**无模型名输入字段、无 radio、无当前模型 badge**。编辑区：上下文窗口 `272K tokens`、最大输出 Token `128K tokens` 两列输入；输入类型两张已勾选卡（文本：可阅读配置文件、日志与代码；图片：可理解截图、架构图等视觉输入）；右侧推理等级开关开 +「已开启 · 5 个档位」；分区「档位与 API 参数值」+「＋添加档位」`ZZv1U`；五档表 `off`（当前档位 badge，API 值「关闭思考 · 留空不发送参数」）/`low`→low/`medium`→medium/`high`→high/`xhigh`→xhigh，每行删除图标；底部范围提示「保存后写入该服务的模型列表；模型切换由 AI 输入区的模型选择器完成。」+ ghost「取消」`VMcoX` + primary「保存服务」`HcFul`。
+    - 收起卡仅有模型名+右侧 chevron-right（可保留删除图标），点击行/chevron 可展开，均为 708×46、`$bg2`+`$border`：`DOdFc` gpt-6.2-sol @主区域 `(0,568)`；`f75QR` qwen3.5-27b @主区域 `(0,622)`。源码回读确认可见 UI 已无「设为当前/当前模型」控件；模型运行期选择由 composer 的模型 pill 负责，本页只维护模型列表配置。
+  - **`j9WI9S` 新增：获取上游模型列表 → DSH 风格「选择模型」弹窗**（1280×900 @`4176,1992`，**260 节点**，独立 frame，仍留 AI 页 @`4176,1992`（旧邻接空位保留，不随 canonical 移动；非 rail 页面，仅 AI 设置辅助弹窗）。其背景是迁出前 Zaxto 的静态嵌套副本，移动 Zaxto 本体不影响本帧）：背景为改造后的 Zaxto 设置页复制到1280视口并压暗 `#000000A6`（右缘按视口裁切；仅作背景，无当前模型语义）。前景弹层 `LHeX6` @根内 `(380,130)`、**520×640**、`$bg2` + `#40505F` + radius14 + 阴影、clip。标题 `p8fTs`「选择模型」+ 右上 X `duPEf`；说明 `f0m9Cy`「以下是模型提供商的可用模型，勾选的模型即为模型列表。」；搜索框 `Iwtx3` 占位「搜索模型」；右侧 `FRXOK`「全选」复选为部分选中的 minus 态（accentSoft 框 + accentText minus），下方范围提示 `wA70B`「仅作用于当前可见模型」。
+    - 列表 `my8s8` @modal `(0,149)` 520×382 clip，行高38；首屏可见10行，共11个 checkbox 模型行 + 末尾1个未返回提示行（内容高456，可滚动）。顺序：`deepseek-v4.1-flash`（已添加，默认勾选，实心 accent checkbox+check，右端轻 badge「已添加」）、`gpt-6-astra`、`gpt-6-luna`、`gpt-6.1-sol`、`gpt-6.2-astra`（未勾选且悬停高亮：`$bgHover` 底 + 左侧2px accentText 指示条）、`gpt-6.2-sol`（已添加，默认勾选+轻 badge）、`gpt-6.3-astra`、`gpt-image-2`、`gpt-image-2.6`、`gpt-image-2.6-flare`（以上新上游模型均未勾选空框）；首屏下方继续滚动可见 `gpt-image-2.6-sunburst`（未勾选）与提示行 `U4T0TE`「qwen3.5-27b · 已添加但上游未返回，保留现有配置」。滚动条轨道 `uUmnb` + 可见滑块 `N0vQJ`。底部顶线 y=554，提示「已选 2 项 · 取消或关闭不修改配置」；右侧 ghost 取消 `ycILZ` + primary 更新列表 `GkxmZ`（x406,y574,w90,h36）。
+    - **弹窗交互标注（context 已写）**：打开时已添加模型默认勾选并标「已添加」，新上游未勾选；搜索只过滤可见行；全选作用于当前筛选可见结果（隐藏行状态保留）；选中为空时「更新列表」禁用并提示至少保留一个（本帧是已选2项可用态，禁用为注记）。确认更新按勾选结果与已添加模型求交：仍勾选且已有的复用原配置（不丢上下文/输入类型/档位等），新勾选加入默认配置，已添加但未勾选或上游未返回的项从表单列表移除（未返回项以琥珀提示显式提示，默认保留，可取消勾选移除）。取消/X/Esc/遮罩不改父级草稿；更新仅改未保存表单，必须再点「保存服务」才落盘。
+- **本轮 API Key 已回显态（仅 `h0STA` 改动，2026-12-25 18:23）**：检查 `h0STA`、`Zaxto`、AI 配置相关帧，只有 `h0STA` 的已保存服务表单含 API Key 输入；`Zaxto` 仅模型配置无该字段，`n1nV6` 历史对照只有「API Key 已配置」状态文字，`b5RS1` 是全局变量敏感值，均不改。`h0STA` 右列表单 `sS4Cr`：`WDkCl` 改名「输入框 · API Key（已回显 · 默认圆点掩码）」、x0,y302，宽度由590缩为 **470**，context 注明凭据库回显到密码框、仅内存表单、可眼睛切换显示隐藏、不写设置/日志；值 `ibwZQ` 更新为 `sk-••••••••••••3R2`（示意掩码，非真实 Key；填充 `$textHi`、字号12.5、宽400），默认只显示圆点；眼睛 `i7GrO` 移到输入内 x442,y9，改名「图标 · eye-off（点击显示已回显 Key）」，点后切换显示/隐藏。新增 **`X18a6Q`「按钮 · 复制 API Key」** @`sS4Cr` 内 `(478,302)` **112×34**，`$bg3`+`$border`+radius6，左侧 accentText copy 图标 `mHxP5`、文字 `ybZ22`「复制 API Key」`$text` 500，与输入框间距8；context 注明复制当前回显/修改后的值到剪贴板，不改设置。旧 hint `gD5Gr` 更名「API Key 提示 · 已回显可查看复制修改」，旧「不回显/留空保持原 Key」主提示删除，新原文：**「已回显系统凭据库中保存的 Key；点击右侧眼睛可查看、可直接复制或修改；留空保存仍沿用原 Key。」** 密码框现在是有值的圆点回显态，不再用「留空保持原 Key」充当主占位提示。其余标签、表单、状态条、模型摘要与按钮不动。
+- **模型级能力与推理（延续）**：`AIProvider.modelConfigs` 逐模型 `{id,name,contextWindow,maxOutputTokens,inputTypes,reasoningEnabled,reasoningLevels}`；`reasoningSelections` 按模型记忆档位，默认 off→空串、low/medium/high，xhigh 可由添加档位自定义（≤24）。`resolveAIModelReasoning` 用于发送/测试连接；composer 左侧推理 pill 实际将 off 本地化为「关闭思考」，设计稿使用技术化 `off`/`xhigh`；composer 模型 pill 负责运行期选模型，设计稿在 pill 主行追加 `· off / · xhigh`，实际 provider 次行+model 主行未拼后缀。附件仍仅文本（≤5、单文件256KB、合计512KB、内存态）；`inputTypes` 的图片/文本仅为模型能力配置，不代表已支持图片附件。
+- **模型配置实现对应（最新回读 2026-12-25 18:23）**：`AiSettingsPanel.tsx` 已实质更新：新增 `expandedModelIds`、`toggleModelExpanded`、`ai-model-config-card`/aria-expanded/chevron；新增 `handleFetchUpstreamModels()` → `listAIModels({baseUrl,apiKey,apiFormat:protocol})`，校验 Base URL、防重入/过期结果丢弃、错误脱敏；新增 `AiModelPickerModal`：`buildModelPickerRows` 标 added、把已添加但上游未返回的自定义模型追加在后并默认选中；搜索仅过滤可见行，全选仅作用 `visibleRows` 且 indeterminate，隐藏状态保留；`selected.size===0` 时确认禁用并提示；取消/X/Esc/遮罩不改父级；`handleModelPickerConfirm` 按弹窗顺序生成数组，同名已有配置复用，新模型用 `createAIModelConfig(id)`，不立即写 settings；可见层已去掉旧「添加模型/设为当前/当前模型」控件。**仍存差异**：① 实际每个展开编辑体仍保留可重命名的「模型名」输入（`modelConfigName`）；设计稿按本轮要求省略该字段；② `ProviderFormState` 内部仍保留 `activeModelId/model` 用于保存 provider.model 兼容与测试连接默认模型，不再是用户可选的当前模型控件，设计稿不呈现；③ 后续 18:23 回读 `zh-CN.json`（mtime18:19）已补齐新 TSX 引用的 `ai.models.*`（fetchModels/fetching/search/picker 等）以及 API Key 回显文案；旧 addModel/currentModelBadge/selectModelAria 等键仍可能在 locale 残留，但当前 TSX 可见层已不再使用它们。本轮只改设计稿与文档，未改源码/locales。
+
+- **API Key 回显实现对应（18:23 回读）**：`AiSettingsPanel.tsx`（mtime18:19:11）已新增 `applyProviderApiKey`：选中已保存服务时对 `provider.apiKeyRef` 调 `resolveSecret` 读取真实 Key，只 `setForm(apiKey)` 进入内存密码框，不写设置/日志；用 `apiKeyLoadSeqRef` 防异步过期、`apiKeyTouchedRef` 防覆盖用户编辑，读取失败显示 `ai.settings.apiKeyReadFailed`；保存时留空/未改动沿用已回显原值，输入新值覆盖。渲染用 `PasswordField`（`autoComplete="new-password"`，默认圆点掩码，眼睛显示/隐藏），右侧 `<CopyButton label/ariaLabel=ai.settings.copyApiKey>` 文案「复制 API Key」；提示 `ai.settings.hint.apiKeyKeep` 精确为「已回显系统凭据库中保存的 Key；点击右侧眼睛可查看、可直接复制或修改；留空保存仍沿用原 Key。」，`locale.zh-CN.json` mtime18:19 已包含 copyApiKey、上述 hint 与 placeholder「已回显已保存的 Key」。设计稿 `h0STA` 与该行为一致：示意 mask `sk-••••••••••••3R2` 为脱敏 fixture（实际密码输入默认全圆点，显示时可见真实值），复制按钮为版本内紧凑文案按钮。本轮只做设计稿与文档，未改源码/locales；本轮 h0 新增复制按钮子树3个节点（`X18a6Q`/`mHxP5`/`ybZ22`），其他帧不改。
+
+- **本轮对话富文本迭代（2026-12-25 18:33）· G5uSwi 折叠思考 + Markdown**：`G5uSwi` 现 **149 节点**（@`1344,0`，1280×900）。角色/气泡上移30：你标签 `Pp1vs` y112、纯文本用户气泡 `iRoZg` @`(968,132)` 224×44、AI助手标签 `Tu8Lf` y192；用户消息仍纯文本不做 Markdown。助手气泡 `AG8qP` 更新 @`(272,212)` **760×452**、`$bg2`，children 全部重建：顶部 **`kxgpR` 思考过程条 · 折叠态（默认）** @气泡内 `(16,14)` 728×36、`$bg3`+`$border`+radius8，sparkles 图标 `OT9WW`、标题 `g4nz8a`「思考过程」、摘要 `FeXrq`「已分析 3 处差异 · 约 420 字」、右侧 `hPcc3`「点击展开」+ `qRHJG` chevron-down；context 标注点击整条/chevron 展开独立推理，不混入最终回答、不落盘不写审计。下方最终回答是渲染后的 Markdown（无原始 `**`/`##`/反引号标记泄漏）：`AXC5d` H2「配置差异摘要」；`nrdfZ`普通 + `TrXCO`粗体「3 处差异」+ `K8r7W`普通；无序列表三条 `sGqQN`/`Qm6A5`/`x4TXWK` 项目符号，行内代码 chip `clAg9` `jdbc:mysql://db-prod:3306/orders`、`Y8SYEJ` `hikari.maximum-pool-size`、`QZjHc` `jpa.show-sql`，差异值 `L1sfG` `32 → 16`、`nYI4u` `false → true` amber 等宽；左侧围栏代码块 `z882Uc` @`(16,198)` 354×132 `$bg`，语言标签 `sGTzK` `yaml` accentText mono + 复制按钮 `RgNrh`（图标 `lUaC8`、文字 `tU7tA`「复制」），代码正文 `s7IMVn` 为无注释简短 YAML 建议（spring/datasource/url/jpa/show-sql，避免换行溢出）；右侧管道表格 `t083Jl` @`(384,198)` 360×104（表头 `k9BNMH` 配置项/生产/预发，三行 `PsosW` hikari.maximum-pool-size 32→16、`pUQBm` jpa.show-sql false→true、`mkOuI` spring.datasource.url db-prod→db-pre）；引用块 `ByIFt` 左侧 amber 竖线 + `i7qcUq` 建议；链接 `sBBO7`「查看完整差异明细」accentText + external-link 图标 `TS2b4`（`s8uy2g` 紧邻文字）；底部分隔线 `vpGN2` + 元信息 `Pzvwc`「模型 deepseek-v4.1-flash · 耗时 1.2 s · 320 tokens」。composer `T57Of`、四快捷提示、页头 ghost、模型 pill 均保留。
+- **新增独立 frame `j4obU` · `AI 助手 · 思考过程展开与 Markdown 回答`**（**145 节点**，1280×900 @`0,2988`，AI 页第4行）：为长回答让出阅读空间，隐藏快捷提示（其他 shell 保留）；用户标签 `UXZEM` y94、用户气泡 `L7Ljqx` @`(812,114)` 380×44，提问「分析这段 Nacos 配置的风险并给出修改建议」纯文本；AI 标签 `Ep3Mg` y174；助手气泡 `ajg2F` @`(272,194)` **840×532**，children 重建：**思考过程 `bdSkz` 展开态** @气泡内 `(16,14)` 808×162，`$bg3` + accentLine 描边 radius8；标题 `WJ8XW`「思考过程」、摘要 `U57wB`「已展开 · 约 520 字 · 深度分析」、右侧小按钮 `rXPiT`「复制思考」（copy 图标）与 `oyfkd`「收起」+ `mbPsL` chevron-up；正文 `L0obIp` @`(36,40)` 缩进低对比 `$textDimRaised` 12.2px/1.55 可读推理（环境误连/连接池/SQL日志/拆分建议），左侧 `HqeDg` 引导线；底部 `w5roX` 提示「思考内容仅展示，不写入审计日志；不落盘、不混入最终回答。」。下方最终回答 Markdown：`c7qH4` H2「风险分析」；段落 `XLBC4`+粗体 `s8jpCF`「3 项风险」+行内代码 `WyuIp` `spring.datasource.url`；有序列表序号 `uw8nW`/`U53qmB`/`IHvI7` 1./2./3. + 粗体风险名 `N3k9IO` 生产误连、`TGCLc` 连接池耗尽、`s87Up` 敏感信息泄露 + 说明；围栏代码块 `OIdTP` @`(16,324)` 392×126，语言标签 `FDpGU` `yaml` + `HBqML` 复制按钮 + `RRztr` 加固 YAML（`${DB_URL}`、`hikari.maximum-pool-size: 16`、`show-sql: false`）；管道表格 `qTh0T` @`(422,324)` 402×104，表头 配置项/当前值/建议，三行 `MHrcl` datasource.url db-prod→按环境注入、`uNGB6` maximum-pool-size 32→评估后降至16、`pPsYm` show-sql true→生产关闭；引用块 amber 竖线 `S7BpOd` + `xtq7y` 修复原则；链接 `wo8ia`「查看修复计划」+ link 图标；底部分隔线 `spwrU` + 元信息 `gJn49`「模型 deepseek-v4.1-flash · 耗时 3.8 s · 860 tokens」。composer仍保持底部。
+- **思考内容来源与展示语义**：后端统一响应字段 `reasoningContent`：OpenAI Chat 提取 `reasoning_content`／`reasoning`（兼容不同供应商），OpenAI Responses 读取 reasoning summary，Anthropic 读取 thinking block 文本（Go `internal/ai` 组装 `ReasoningContent`）；不支持的供应商为空字符串。前端 `splitThinkContent` 额外提取正文 `<think>...</think>`（大小写不敏感、可多个、跨行）并从最终回答移除，`combineReasoning(result.reasoningContent, extracted)` 合并/去重，作为消息的内存 `reasoning` 字段；没有思考时只显示普通回答，仅 `<think>` 时最终正文为空显示空回答 fallback。展示交互：每个助手消息独立折叠，默认折叠，仅点击该条切换，不混入最终回答；用户消息保持纯文本；G5uSwi 为折叠主态，j4obU 为展开阅读态（含「复制思考」「收起」设计按钮，属可选增强）。思考内容仅展示，不写审计日志、不落盘；`clearChat` 清空时 `expandedThinking` 一并复位。
+- **Markdown 支持范围与安全**：标题 H1–H6、段落、粗体/斜体/粗斜体/删除线、行内代码、围栏代码块（语言标签如 yaml，独立复制按钮）、有序/无序与嵌套列表、引用块、管道表格（对齐）、链接与自动链接。纯 React 安全渲染，不使用 innerHTML；原始 HTML 仅作为文本转义显示；链接只允许 `http://`、`https://`、`mailto:`（危险协议不生成可点击链接），外链 `target=_blank rel=noopener noreferrer`。代码块与表格在 840 宽长回答气泡中并排排版（设计取示例内容），保证最小字号≥11、深色高对比可读。
+- **实现对应 / 差异（18:33 回读）**：源码已更新——`AiAssistantView.tsx`（mtime18:29）新增 `reasoning?`、`expandedThinking`、`splitThinkContent`、`combineReasoning`，渲染 `.ai-thinking` 折叠按钮 aria-expanded/aria-controls、标题 `ai.thinkingProcess=思考过程`、字数 `ai.thinkingChars={count} 字`、chevron；展开渲染独立 `.ai-thinking-body`，最终回答 `<MarkdownView content={message.content}/>`；`MarkdownView.tsx` 新文件实现纯 React parseBlocks/renderInline（heading/inline strong/em/del/code/link、code fence+lang、ordered/unordered list、blockquote、table、CopyButton），`sanitizeUrl` 只放行 http/https/mailto，文件尾注明原始 HTML 只作文本转义；`zh-CN.json` 已新增 `ai.thinking*` 与 `ai.markdown.*`。设计稿以实际支持范围为准做静态富文本示例。仍存差异：① 实际折叠条只显示字数「N 字」和通用图标，设计稿增加「已分析3处差异·约420字」摘要与折叠「点击展开」提示；② 实际无「复制思考」按钮，j4obU 的复制思考/收起为可选设计增强；③ 实际渲染样式由 CSS 决定（标题层级/表格/代码栏可能为单列流式），设计稿为 760/840 宽深色气泡的排版示意，将代码块与表格并排以适配1280×900；④ 实际模型/耗时/tokens 元信息仍在气泡底部；设计耗时/tokens为 fixture。本轮只改 `UI/UI.pen` 与文档，未改源码/locales/测试。
+
+- **本轮新增 `bEadB` · `AI 助手 · 工具调用与写操作确认`**（**112 节点**，1280×900 @`1344,2988`，AI 页第4行 j4obU 右侧；新 node id，背景为 AI 助手页原生态非模态）。保留侧栏、AI助手页头、ghost清空、DSH composer `Zsh4x` `(312,738)` 840×144；为给确认状态留白，此帧不显示快捷提示，旧会话正文/思考/Markdown 均不在本状态出现。
+  - **Composer 完全权限态**：`UH7fw` 权限下拉 pill 改名「完全权限（已开启）」，x64,w140,h34，`$accentSoft` + `$accentLine` 低对比高亮；文字 `Hh0tE`「完全权限」`$textHi`/600，chevron `fAUfm` 移到x114；推理 pill `I8rTyp` 顺移到x214（仍 off）；模型 pill `DUJ3r` 保持 `deepseek-v4.1-flash · off` / 公司中转，附件 `+`、发送按钮保持。
+  - **用户请求（纯文本气泡）**：角色标签 `Vfr5a` @`(1152,96)`；气泡 `leOzS` @`(632,116)` 560×48，`$bgActive`；唯一正文 `NSndH`：「把预发和生产 Nacos 连接的密码改为 ${NACOS_PASSWORD}，先给我看预览」。用户输入是自然语言请求，不包含任何实际密码或敏感值。
+  - **助手消息 · 只读工具 trace 与预览说明 `Q7AAV`** @`(272,196)` 760×132，`$bg2`+`$border` radius12，角色标签 `T79h78` y176。顶部轻量 trace：terminal 图标 `tK3uU` + 标题 `qEEG9`「工具调用记录」+ 右侧 `x4Jwp`「只读 · 自动执行」，全部灰色低对比；三行带灰勾的已执行记录 `xsXdv`「已执行只读工具 · 列出连接」、`ZerrK`「已执行只读工具 · 查看连接」、`vmY46`「已执行只读工具 · 列出全局变量」，仅工具名、不含任何参数/返回值/敏感值。细分隔线 `A1Xmp` 下为助手中间说明 `DXo1b`：「已整理好变更预览。写操作尚未执行，请你确认后我再继续。」不是最终回答，等待确认。
+  - **非 modal 写操作确认卡 `.ai-tool-confirm` → `f31EN`** @`(272,342)` **760×340**，`$bg2` + `$border` + radius12，无全屏遮罩、无 modal 语义、无居中弹窗，位于消息流下方与 composer 之间的独立常驻区域，context 标注 role=group/始终可见；等确认时 composer 处于发送 busy/等待状态（本稿只展示权限 pill 与禁用语义，不改变布局）。
+    - 头部：`ZFj0T` 小号 amber `circle-alert` warning 图标（本帧唯一 amber）；标题 `pwpfi`「AI 请求执行写操作」15px/600；右侧弱状态 `XzWqw`「尚未执行」；副文 `juzVz`「确认后才会执行下列写工具；取消则不会修改任何数据。」
+    - 待确认工具列表项 `je2aO` @卡内 `(24,82)` 712×176，`$bg3` + `$border` radius8：标题 `BMzaT`「批量绑定全局变量到连接字段」（真实 `ai/tools/bind_variable_to_connections.json` title），右侧等宽内部名 `NUpWP` `bind_variable_to_connections`（dim）；小标签 `CZ75k`「参数摘要」。脱敏 displayArgs 区 `m6MASr` @项内 `(18,70)` 676×94，`$bg` 深底 code 样式，正文 `Di66o` 为格式化参数：`{"variableKey":"NACOS_PASSWORD","bindings":[{"connectionId":"预发/云上公网","fields":["password","username"]},{"connectionId":"生产/云上公网","fields":["password","username"]}]}`（展示为多行缩进 JSON）。只出现变量 key 引用、连接显示名、目标字段名；**不出现真实密码、密文、secretRef 值或任何敏感参数值**。
+    - 操作区右下：中性细描边 ghost `f9rtw`「取消」80×36 @卡内 `(532,280)`，左侧；accent 实心主按钮 `y959K`「确认执行」112×36 @`(624,280)`，右侧。取消不执行 pendingWrites，确认仅执行本次卡片展示的写操作 list；不存在默认自动确认。
+    - 卡下弱提示 `TszuC` @`(272,696)` 760×20：中性 info 小图标 + `B0BgCo`「确认仅对本次展示的写操作生效；执行结果会继续由 AI 汇总并记入审计。」
+- **工具循环与确认交互（实现对应，2026-12-25 22:30 回读）**：
+  - **权限闸门**：`AiAssistantView.tsx`（mtime22:23:36）读取 `permissionMode = ai.permissionMode ?? "readonly"`。只读工具（permission=readonly 且不需确认）在 full 模式下自动执行，无需用户每次点确认；写工具 permission=full / requiresConfirmation=true **必须经用户确认**，full 仅代表允许发起写工具调用，不等于绕过确认。readonly 模式下写工具被拒绝并显示 `ai.tools.readonlyRejected`；未知/不在当前过滤清单的工具拒绝 `ai.tools.unknownTool`。本帧展示 full 且等待确认的中间状态，不表示确认已通过。
+  - **最多 8 轮**：源码 `MAX_TOOL_ROUNDS = 8`，发送循环 `for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1)`；每次模型响应若含 toolCalls，只读项自动执行；收集本批需确认的写入 `pendingWrites`；若还有下一轮则把 assistant toolCalls 与按调用顺序排列的 tool 结果追加到 `apiHistory` 再请求模型。到上限停止并显示 `ai.tools.maxRounds`「工具调用轮次已达上限（8 轮），已停止。」。
+  - **确认 / 取消**：写工具只收集为待确认项，不先执行；`pendingToolConfirm` 非空时渲染 `.ai-tool-confirm`（位于 messages 滚动区之外、输入区之上，非 modal，始终可见，等待中 composer 禁用/发送 busy，并显示等待确认提示）。`resolveToolConfirmation(confirmed)` resolve 内存 Promise：确认后只执行当前 `pendingToolConfirm.items`，结果作为 role=tool 回传模型继续汇总；取消不执行写 handler，结果记为 `ai.tools.cancelledResult=用户取消执行` 并让模型/界面收口，绝不产生部分写入。卡片不落盘，不自动确认后续新写请求；一次多个待确认工具会逐项列出。
+  - **脱敏**：`redactAIToolArgsForDisplay(call.name,args)` 在渲染前递归处理 `displayArgs`；`SENSITIVE_ARG_KEYS` 含 password/privatekey/passphrase/accesskeysecret/securitytoken/apollotoken/consultoken/apikey/authorization，敏感字符串替换为 `••••••`（空串仍空）；`upsert_connection_variable` 且 secret=true 时 value 也打码。`bind_variable_to_connections` 真实 schema 仅 variableKey + bindings[{connectionId,fields}]，本帧连接显示名「预发/云上公网」「生产/云上公网」为可读化 fixture（实际 displayArgs 的 connectionId 可能为连接 ID，界面按字段脱敏）；字段 username/password 是目标字段名而非值，所以可展示。敏感值不进入确认卡、trace 或日志。
+  - **trace 与审计**：实际 `.ai-tool-trace` 标题 `ai.tools.traceTitle=工具调用记录`，条目由结果生成 `已执行工具：{title}` / `工具调用失败：{title}` / `已拒绝工具：{title}` / `已取消工具：{title}`，只显示工具标题与状态，不展示参数/敏感值；设计稿用「已执行只读工具 · …」及右侧「只读 · 自动执行」做更直观的静态说明。写操作确认后由真实 handler 执行并 `auditOperation` 记入审计（如 `ai_tool_bind_variable_to_connections`：AI 将变量 ${KEY} 绑定到连接字段）；工具 trace 与确认卡仅内存展示、不落盘，执行结果与后续最终回答继续由 AI 汇总。实际按钮 DOM/样式为 `btn btn-primary btn-sm ai-tool-confirm-ok`「确认执行」与 ghost `.ai-tool-confirm-cancel`「取消」，设计按要求排成右侧 ghost 取消 + accent 确认执行；实际等待时输入区 busy 细节可能略异，本稿只作状态示意。
+
+- **本轮新增 `wWY1H` · `AI 助手 · 历史会话侧栏`**（**246 节点**，1280×900 @`2688,2988`，AI 页第4行第三列；由 `G5uSwi` 多轮对话副本改造，保留现有 G5uSwi 原帧不动）。整体延续克制深色：只新增一个 accent 主按钮「新对话」与低对比 active/hover；蓝色不铺满侧栏。
+  - **布局**：最左仍应用主导航184px（`c26da` 原样，AI助手active）；其右新增 **`TQdWs` 历史会话侧栏** @根内 `(184,80)` **256×820**，`$bg2` 中性底 + `$border` 右边线 `Ermku`；主聊天区缩到 x440..1280 宽840。页头标题/副标题、ghost `XG1tn`「清空对话」保持；原 `清空对话` 语义更新/标注为仅清空当前选中会话的消息，不等同删除历史会话。
+  - **新对话**：顶部主按钮 `pqNDB`「＋ 新对话」@侧栏内 `(16,16)` 224×38，accent 实心唯一主按钮；plus图标 `gsCYW`、文字 `w1TND`。context：若当前已是空会话可复用，否则新建并切换；首个问题自动生成标题且不覆盖手动重命名；请求中/待确认工具执行期间禁用/阻止。
+  - **历史列表**：分区弱标题 `fqcUY`「最近会话」；`S3h75V` 列表 @侧栏内 `(0,102)` 256×656、clip、可滚动，节点名记空态「暂无历史会话」。有记录主态显示12条会话（前10条首屏完整可见，其余滚动查看），每项224×62、间距4、圆角8：
+    - **active** `jB8mJ`「总结预发与生产的配置差异」：低对比 `$accentSoft` 底 + 左侧2×30 accent 指示条 `jEs05` + 标题 `$textHi`/600；弱meta `mLTuE`「今天 14:32 · 8 条消息」`$textDimRaised`。与主区显示的配置差异会话为同一上下文。
+    - **hover 示例** `F3DOLU`「修复 Nacos 鉴权失败」：中性 `$bgHover` 底、标题 `$text`、弱meta「今天 11:08 · 6 条消息」；其它非active项透明底，hover反馈用低对比中性，不新增彩色。
+    - 其余真实感 fixture 标题：`LetCW` 把全局变量绑定到连接（昨天18:45·12条）、`giV3l` 检查发布前的配置风险（昨天16:20·5条）、`XOx0V` Apollo 限流配置对比（12月23日·9条）、`iDVZN` 生成测试环境变更预览（12月22日·7条）、`ysAV4` 排查 Consul 健康检查（12月21日·10条）、`fsCZs` 解释发布被阻止的原因（12月20日·4条）、`oUYO8` 整理 SSH 隧道连接清单（12月19日·6条）、`uTbX1` 优化对比忽略规则（12月18日·11条）、`NxD6t` 查看操作历史的失败记录（12月17日·5条）、`otAvi` 整理本周的配置巡检摘要（12月16日·7条）。标题13px、弱meta11.5px，均单行不截断。
+    - 每项右侧常驻低对比小图标按钮：重命名（pencil 14px，`aria-label=重命名会话`）与删除（trash-2 14px，`aria-label=删除会话`），各24×24，共12对；层次名与 context 写入 aria-label/交互语义，active/hover时图标略提亮，仍为中性色。
+    - 滚动条：轨道 `u1sBh` x246,y4,w4,h648 `$bg3`；滑块 `c6uunM` x246,y4,w4,h538 中性灰蓝 `#5A6672`，表示还有历史记录可下滚。底部由 `L7wX8Z` 分隔线隔开，lock-keyhole小图标 `A2dlUV` + 弱提示 `i6N2g`「历史记录仅保存在本机」11.5px dim。
+  - **主聊天区适配（保留原有内容）**：用户角色 `UVHrb` x1200、用户纯文本气泡 `WtXYd` x1016（仍右对齐到1240）；AI角色 `jCRJP` x480、助手气泡 `rViqD` x480..1240 宽760，内部折叠思考条 `kxgpR`、Markdown 标题/粗体/列表/行内代码/yaml代码块/管道表格/引用链接/元信息全部沿用 G5uSwi 不变。四快捷提示居中于新主区：`gC9LR` x656、`XgrFx` x784、`K5VOc` x888、`DJKAI` x968，y690不变。DSH composer `cN9Z8` x460,y738 宽 **800**×144（原840缩窄，保留大卡样式），占位 `tuajY` 宽680，附件/权限/推理等左侧控件不变，模型 pill `QezIB` 移到x470、发送按钮 `N3I7f` 移到x742，右缘仍20px内边距；仍 `deepseek-v4.1-flash · off` / 公司中转。
+  - **历史会话交互语义（根/侧栏/各按钮 context 均已写）**：①「新对话」：当前为空会话则复用，否则创建/切换新的空会话；首问后自动根据问题生成标题，但**手动重命名后不被自动标题覆盖**。② 单击整行切换会话并恢复其消息/思考/元信息；请求发送中、等待写操作确认、工具执行期间阻止切换/新建/删除（以及清空当前对话）。③ 重命名：点击铅笔进入该会话标题 inline 文本输入，Enter 保存、Esc 取消（不保存）；不改变选中会话。④ 删除：垃圾桶需确认或二次确认，确认后移除会话及本机历史；若删除当前活动会话应切到相邻/空会话（空态备注「暂无历史会话」）。⑤「清空对话」只清空当前会话的消息内容，不删除该会话历史条目。⑥ 历史记录仅保存在本机，遵循并行实现的实际存储层/生命周期。
+- **历史会话实现对应（2026-12-25 23:22 回读，仍在并行迁移）**：历史存储与侧栏 UI 正由并行 agents 落码——`AiAssistantView.tsx` 最新 mtime23:21:51（64564 bytes）已开始引入 `../store/aiConversations` 的 `autoTitleAIConversation`、`clearAIConversation`、`createAIConversation`、`deleteAIConversation`、`getAIConversationsSnapshot`、`getActiveAIConversationId`、`loadAIConversations`、`renameAIConversation`、`setActiveAIConversationId`、`subscribeAIConversations`、`updateAIConversation`、`AIConversation`/`AIConversationMessage`，并新增 `conversations`、`activeConversationId`、`renamingId`、`renameDraft`、`deleteConfirmId`、`historyOpen` 等状态。回读时 `src/store/aiConversations.ts` 尚未出现在工作区，`zh-CN.json`（mtime22:38:30）也尚未新增历史侧栏文案键，组件渲染/处理函数仍在迁移中；因此不能把导入名当作最终行为保证。本帧 `wWY1H` 是设计目标/交互契约：实际文案、布局宽度、空态（设计备注「暂无历史会话」）、重命名 Enter/Esc、删除确认形式、是否可折叠历史侧栏（源码已有 `historyOpen` 状态）、在途请求/待确认工具时禁用规则与本地存储生命周期均以并行实现最终代码为准。设计稿仅定义克制的历史侧栏视觉与交互语义，不改源码/locales。
+
+复核记录（2026-12-25 模型配置改造）：MCP `Get`/截图回读 `Zaxto` = `1400×900 @2688,1992`、**193节点**、最小字号11、全部有名称；主区域 `HT8Hd` 含展开 `b4BZAT` 与收起 `DOdFc`/`f75QR`。新增 `j9WI9S` = `1280×900 @4176,1992`、**260节点**、最小字号11、全部有名称，模态 `LHeX6` 520×640 @`(380,130)`，列表 `my8s8` 520×382。`h0STA` **175节点**（API Key 回显新增复制按钮子树3节点：按钮 `X18a6Q` + copy图标 `mHxP5` + 文案 `ybZ22`；原172），摘要已去单一当前模型措辞。**合并与历史侧栏后计数（canonical 终稿仍有效）**：AI 页 `i3I9D` 现 **11 frame / 1741节点**（上一轮合并后10帧1495 + 新增 `wWY1H` **246节点**）：SOVkO85、G5uSwi149、n1nV6 220、b5RS1 148、Q6M8fi122、FGHZ4 129、gSmVZ125、j9WI9S260、j4obU145、bEadB112、wWY1H246。`h0STA`175、`oqy6a`111、`Zaxto`193 仍在 canonical `F4mDIa`，该页不变 **11 frame / 1334节点**；旧 `qz9ai` 归档页仍8帧1105节点。全库 **14 pages / 94 frame / 14807节点**（不含 document 根；含根14808），ids14808无重复；新增 `wWY1H` 全部节点命名、最小字号11px。设计稿仅改 `UI/UI.pen` 与本说明，未改源码/locales/测试，未提交 git。
+
+### 3.19 设置页最终稿 · Canonical「设置 · 一 tab 一页（最终稿）」· 克制减法重设计 + 合并归档（2026-12-25）
+
+**Canonical 页面**：`设置 · 一 tab 一页（最终稿）`，page id **`F4mDIa`**。最终设置页设计集中在此页；原 11 个 rail 最终帧为 1334 nodes，2026-12-28 新增 `Tdivu`「设置 · 备份 · 必填项标识」168 nodes、`TqPjb`「设置 · 备份 · 自动备份（已启用 / 密码复用）」178 nodes，并给 `R4pm0` 概述追加1条自动备份摘要弱行后，2026-12-28 又新增双 Tab 重设计的 `XlOEf`「设置 · 备份 · 本地备份（Tab 选中）」177 nodes 与 `zKRSb`「设置 · 备份 · 云端备份（Tab 选中）」181 nodes，2026-12-28 又按用户「Tab 必须在最顶部＋重新美化」产出最终美化稿 `XLhER`「设置 · 备份 · 本地备份（最终稿 · 顶部 Tab）」162 nodes 与 `WewQD`「设置 · 备份 · 云端备份（最终稿 · 顶部 Tab）」165 nodes（随后同一最终 ID 直接精修：`XLhER`新增1条细分隔线→163，`WewQD`仍165；2026-12-28 凭据韧性修复再给两最终帧各+2条便携备份弱说明，并新增弱警告状态 `YjY0Q`169 nodes：`XLhER`165、`WewQD`167），当前为 **18 frames / 2540 nodes**（11 个 rail 最终页 + 备份最终美化双 Tab 两状态 + `XlOEf`/`zKRSb` 第一版双 Tab 与 `R4pm0`/`Tdivu`/`TqPjb` 均保留历史/备选），按 rail 页序网格排布（列 x=0/1344/2688，行 y=0/996/1992/2988/3984/4980）。所有最终帧命名完整、id 全局唯一、文本最小字号 **11px**。AI 助手功能帧不再混入设置终稿。
+
+| rail顺序 / 页 | 最终 frame 名 | node id | 来源 / 合并方式 | 尺寸 | Canonical 坐标 | 节点数 |
+| ---: | --- | --- | --- | --- | --- | ---: |
+| 1 基础信息 | 设置 · 基础信息（一 tab 一页） | `sQFPw` | F4mDIa 克制版，保留根 id，重建内容区 `F0KOvP` | 1280×900 | 0, 0 | **89** |
+| 2 网络 | 设置 · 网络（一 tab 一页） | `u588P` | F4mDIa 克制版，内容区 `f3SV9` | 1280×900 | 1344, 0 | **99** |
+| 3 智能对比 | 设置 · 智能对比（一 tab 一页） | `nk7T1` | F4mDIa 克制版，内容区 `yAR4R` | 1280×900 | 2688, 0 | **92** |
+| 4 AI 设置 · AI 配置 | 设置 · AI 设置（AI 配置页签） | `h0STA` | 原 `i3I9D` 最终 AI 配置帧，整节点 Move 迁入，保留 id/全部子节点 | 1280×900 | 0, 996 | **175** |
+| 4 AI 设置 · AI 参数 | 设置 · AI 设置（AI 参数页签） | `oqy6a` | 原 `i3I9D` 最终 AI 参数帧，整节点 Move 迁入 | 1280×900 | 1344, 996 | **111** |
+| 4 AI 设置 · 模型配置折叠 | 设置 · AI 设置（AI 配置 · 模型配置展开） | `Zaxto` | 原 `i3I9D` 最终模型配置折叠展开态，整节点 Move 迁入；1400宽占第3列 | 1400×900 | 2688, 996 | **193** |
+| 5 凭据 | 设置 · 凭据（一 tab 一页） | `lhpIm` | F4mDIa 克制版，内容区 `POTjz` | 1280×900 | 0, 1992 | **93** |
+| 6 备份 | 设置 · 备份（一 tab 一页） | `R4pm0` | F4mDIa 克制版，内容区 `GCAfR` | 1280×900 | 1344, 1992 | **120** |
+| 7 数据位置 | 设置 · 数据位置（一 tab 一页） | `wNHye` | F4mDIa 克制版，内容区 `wtGof` | 1280×900 | 2688, 1992 | **137** |
+| 8 MCP 服务 | 设置 · MCP 服务（一 tab 一页） | `d5HVZp` | F4mDIa 克制版，内容区 `gI6pg` | 1280×900 | 0, 2988 | **125** |
+| 9 开发者 | 设置 · 开发者（一 tab 一页） | `rf24s` | F4mDIa 克制版，内容区 `iN8T0` | 1280×900 | 1344, 2988 | **100** |
+
+原11个最终帧合计：**89+99+92+175+111+193+93+120+137+125+100 = 1334 节点**；加 `Tdivu` 168 + `TqPjb` 178 + `R4pm0` 新增摘要1 + 第一版双 Tab `XlOEf` 177 + `zKRSb` 181 + 最终美化稿 `XLhER` 162 + `WewQD` 165 + 第二轮精修 `XLhER`新增细分隔线1 + 凭据韧性 `XLhER`+2、`WewQD`+2、新状态 `YjY0Q`169 → canonical 页当前 **2540 节点**。第4页 AI 设置的三张状态稿属于同一 rail tab 的 AI 配置/二级展开/二级参数三态，并非三个不同 rail 章节；其余8个克制版 frame 每个壳仍为77节点。
+
+**本轮合并操作与映射**：① 通过 Pencil MCP `Move("h0STA","F4mDIa")`、`Move("oqy6a","F4mDIa")`、`Move("Zaxto","F4mDIa")` 直接跨页移动真实节点（非复制），三重 IDs 与全部后代保持原样，原 `i3I9D` 不再保留副本；随后 `Update` 坐标到 canonical 网格。② 原 F4mDIa 的8帧保留根 IDs，仅调整 x/y：`lhpIm`→(0,1992)、`R4pm0`→(1344,1992)、`wNHye`→(2688,1992)、`d5HVZp`→(0,2988)、`rf24s`→(1344,2988)；前三帧 `sQFPw/u588P/nk7T1` 留在第一行。③ 用 `Move(id,"F4mDIa",index)` 将图层顺序同步整理为 rail 顺序：sQFPw→u588P→nk7T1→h0STA→oqy6a→Zaxto→lhpIm→R4pm0→wNHye→d5HVZp→rf24s；页面重命名「设置 · 一 tab 一页（最终稿）」。④ 移动前后截图回读 h0STA/oqy6a/Zaxto 画面与节点数完全一致，说明整帧/变量引用未破坏。
+
+**AI 页 / 辅助帧边界**：`i3I9D` 名称仍「AI 助手与全局变量」，迁移后 **10 frames / 1495 nodes**：`SOVkO`85@0,0、`G5uSwi`149@1344,0、`n1nV6`220@4032,0（历史导入对照）、`b5RS1`148@0,996、`Q6M8fi`122@1344,996、`FGHZ4`129@0,1992、`gSmVZ`125@1344,1992、`j9WI9S`260@4176,1992、`j4obU`145@0,2988、`bEadB`112@1344,2988。为遵守「有效 AI 帧不动」，未搬动这些帧及它们坐标；旧三帧移出后原位留空，不做大搬动。`j9WI9S`「选择模型」仍为 AI 设置辅助弹窗，不占 canonical 第12帧；其背景是迁出前 Zaxto 的静态嵌套副本，与 canonical 中真实 Zaxto 彼此独立；文档3.18的坐标引用仍有效。
+
+**旧稿归档**：原 page `qz9ai` 从「设置」重命名为 **`设置 · 历史对照（已归档）`**，保留全部8个旧 frame（`LSzBD`130、`L2Qovl`150、`qG5tz`134、`MrjRP`142、`Wrnua`111、`opklY`146、`CGKs3`174、`d2KBL`118，共1105节点），均为 old settings / old MCP 上下半 / 忽略键预设旧版对照，标记 **superseded by F4mDIa**，不再作为当前设置页依据、未删除。`i3I9D` 的 `n1nV6` 同样保留为 CC Switch 旧弹层历史对照（superseded by 页内导入说明），仍有效其它 AI/变量/选择模型/思考/工具确认帧未动。归档帧可能保留旧字号/匿名图层，不属于最终稿验收范围。
+
+**克制减法原则（8个简化帧统一）**：每页一个主任务、2-4组信息；主内容左对齐x=40、宽840、右侧留白，正文12-13px、分组标题14、页标题20，全部≥11px。90%为 `$bg/$bg2/$bg3/$text/$textHi/$textDim/$border` 中性深色；仅主按钮/链接/选中控件用 `$accent/$accentText`。颜色审计：简化帧仅 `$green`×2（凭据库可用点、MCP运行点）、`$amber`×1（MCP可写的一行弱警示）、`$redText`×4（危险动作文字），无彩底大卡/彩虹icon/装饰渐变。每页最多一个accent实心主按钮；其它 ghost/文字按钮；危险动作置底弱化，只动作文字danger色。共同壳：184px主侧栏「设置」active、页头「设置」+副标题、190px rail `role=tablist`9项（基础/网络/智能对比/AI设置/凭据/备份/数据位置/MCP/开发者），active为低对比accentSoft底+accentLine+左2px accent条+白字，其余透明text；右侧仅当前设置页内容。
+
+**8个克制版逐页记录（AI设置三帧保持3.18详稿）**：
+- **基础信息 `sQFPw` 89**：`F0KOvP` 极简壳。840×112 `$bg2` 面板仅「界面语言」一行（标题+说明+右侧中文下拉 `KR21S`）；下方一条弱提示「连接级认证、SSH 隧道与写入策略在连接管理中配置。」；删除三张作用域卡、彩标/单选项双色胶囊、底部说明卡。
+- **网络 `u588P` 99**：`f3SV9` 单一中性面板 `TjUHb`840×304，三行真实字段 HTTP代理 `VsG19` / HTTPS代理 `kxaqm` / 不走代理 `sI1RK`（中性占位示例），每行一行弱hint；下方一条弱说明仅应用更新使用代理，Nacos/Apollo/Consul/SSH不走代理；删除绿有效块、amber非法示例、四色no_proxy卡。
+- **智能对比 `nk7T1` 92**：`yAR4R` 单面板 `OHf3D`840×208，两行「连接下拉按名称排序」`WImTW`/「命名空间下拉按名称排序」`oV1qE`，右侧仅两个accent on开关；底部一句仅影响对比页显示顺序，不改对象/服务端；删除排序预览、下拉模拟、装饰图标、蓝色提示卡，无保存按钮。
+- **凭据 `lhpIm` 93**：`POTjz` 主面板 `s4PVed` 840×252；小标题「系统凭据库」+一行「1 个凭据待迁移」`Wmi7A`（前置6px小绿点 `vknQL`）+唯一accent主按钮 `BNp28`「迁移凭据」；细线下三条弱说明（OS凭据库存连接口令/SSH私钥与通行短语；主数据仅secretRef；迁移可重复/跳过已迁移/失败可重试）；删除三色指标、左右功能卡与绿/灰/红结果卡；成功/失败/无待迁移状态仅在真实动态出现。
+- **备份 `R4pm0` 120**：`GCAfR` 无彩卡套娃。两组：应用数据备份（本地导出 accent主按钮 `Npbrd`「导出加密文件」、文字链接「预览本地备份」；WebDAV行+低对比「远端备份…」抽屉入口 `i3cgYv`；一行弱提示恢复先预览/创建恢复点并覆盖本地、加密密码可存系统凭据库）；配置快照（中性「共12个快照」、搜索框 `FRgHQ`、文字操作 `AAeqJ`上传/`FlyCn`刷新、三行中性快照列表、弱提示快照包密码仅本次不保存）。底部独立危险区只 `$redText` 文字「删除快照…」「清空本地历史」与简短影响。删除所有彩色metrics卡、badge、插画子卡、红底大条。
+- **数据位置 `wNHye` 137**：`wtGof` 平铺。`pihXk` 中性信息面板840×180三行key-value（便携版/数据根路径等宽示例/环境变量判定依据），行内复制图标 `pvqKb`；右上唯一accent主按钮 `R00S4`「更改位置…」+下方弱化文字 `grYnI`「回退到旧位置」。下方数据落点直接背景平铺：中性一行体量摘要、两列清单8行（名称/等宽路径）+细线+低对比复制/打开图标；底部两行弱说明预览规模→确认→复制逐项校验/重启生效/旧位置保留可回退/回退只改指针/清理入口。删除四步彩卡、amber回退大卡、体量彩卡、8落点卡。
+- **MCP 服务 `d5HVZp` 125**：`gI6pg` 中性平铺。状态行小绿点 `XqPgk`+「运行中」+accentText端点 `YMp2W` +中性ghost `D015n`「停止服务」；令牌行打码值 `R0fukl` +文字「复制」`ip1ix`/「重置」`EoDvb`；权限两行radio（只读推荐选中 `n2zBHh`；可写未选 `c19dM7`，只附一行小号amber弱警示 `kJ4h2`）；可访问连接全选/反选文字、三条干净复选框行+细分隔线+一句弱说明；客户端配置标题+文字复制 `PWqWP`+单一中性代码块 `P3Uu8A`。删除状态/权限/连接/配置彩卡与多色badge。
+- **开发者 `rf24s` 100**：`iN8T0`。清理缓存标题+弱说明+中性细描边ghost `o2qkg`（仅文字red）；细线；配置版本历史标题+弱说明「钉住版本不会被清理…」+输入框 `xCIQR`（20版示例）+唯一accent主按钮 `G1OoS`保存；弱化幽灵按钮 `C0rmv`「按新上限清理」+弱说明只删超额未钉住版本/服务端不受影响。底部独立危险区低对比标题+纯 `$redText` 文字按钮 `f1cEAd`「清除本机版本历史」+简短不可恢复/可能含密钥/服务端不受影响说明。删除红/绿/amber结果条、彩卡指标、钉住badge、红底危险大块。
+
+**AI 设置三帧（canonical rail第4页）继承 3.18 全部最终细节**：`h0STA`175：AI配置选中，服务列表/表单/已回显掩码API Key `WDkCl`+眼睛 `i7GrO`+复制按钮 `X18a6Q`/hint `gD5Gr`；模型摘要 `SMWA2`「已添加3个模型」。`oqy6a`111：AI参数选中，仅全局参数三字段+已保存 `TFSZI`。`Zaxto`193：模型配置折叠，无当前模型语义；`HT8Hd`内展开 deepseek `b4BZAT`（272K/128K/文本图片/推理开关/五档/添加档位/取消/保存服务）、收起 `DOdFc`/`f75QR`，顶部 `r9SDS`「获取上游模型列表」。三者仍为设置页内嵌样式，非 modal；与克制版共享壳与rail active但保留其原有更丰富控件密度（AI设置不改，用户已认可）。
+
+**功能与实现对应**：减法仅减装饰/颜色/并陈示例，真实字段与核心操作未减：语言、三代理字段、两排序、凭据迁移、备份/WebDAV/快照搜索上传刷新、数据根/复制/更改/回退/落点、MCP停止/令牌/权限/白名单/客户端配置、缓存清理/版数保存/清理/清除历史。实际 `SettingsView.tsx` 已为真正一rail tab一页；现行动态成功/失败/amber告警/空态仍由源码状态触发，主设计稿只画平稳主态。既有落位差异仍记录：源码版本历史策略/清理/清除本机历史 JSX 尚在 `settings-data-locations` section，而设计归入开发者页；AI `AiSettingsPanel` 折叠/上游选择、API Key回显、工具循环等对应见3.18。演示数值/路径/连接名/fixture 非真实用户数据。
+
+复核记录（2026-12-25 合并 canonical）：MCP `Move`/`Update`/截图与 `pencil-workpc-get_app_state` 回读：canonical `F4mDIa`「设置 · 一 tab 一页（最终稿）」**11帧/1334节点**，按rail顺序和3列网格确认：sQFPw89、u588P99、nk7T1 92、h0STA175、oqy6a111、Zaxto193、lhpIm93、R4pm0 120、wNHye137、d5HVZp125、rf24s100。最终11帧全部节点有名、id唯一、最小字号 **11px**。`i3I9D` 10帧/1495节点，仅余有效AI助手/变量/选择模型/思考/工具确认及已标历史对照n1nV6；`qz9ai`已改名`设置 · 历史对照（已归档）`8帧/1105节点未删。全库 **14 pages / 93 frames / 14561节点**（不含document根；含根14562），ids14562无重复。只改 `UI/UI.pen` 与本说明，未改源码/locales/测试，未 git提交；本轮无未完成项。
+
+### 3.20 SSH 首次连接 · 通用主机密钥信任确认（2026-12-28）
+
+**新增独立 frame**：`SSH 首次连接 · 主机密钥信任确认（通用）`，新 node id **`tc7fG`**，1280×900，位于页面「SSH 隧道」(`s3PXFc`) `(1344,0)`，原 `J6WG8`「SSH 隧道 · 档案与详情」保留在 `(0,0)` 不动。新帧 127 节点；其中复制的压暗背景100节点（旧自动布局生成的无名中间节点83个为继承基线），新绘前景27节点全部命名、最小字号11.5px。整帧文本最小11px。
+
+**前景：复用 ConfirmModal 的未知主机确认（非 danger）**
+
+- **遮罩** `pigZ1`「全屏遮罩 · modal-overlay」@根内 `(0,0)` 1280×900，`#000000A6`；下方为复制自原 SSH 隧道页的 `$bg`/`$bgSide` 中性背景，仅压暗示意，不修改原页。
+- **弹窗容器** `EeFfx`「统一确认窗 · ConfirmModal hostKeyUnknown（600×456）」@根内 `(340,222)`，**600×456**，`$bg2` + `$border` + radius8 + 阴影，`clip:true`。视觉沿用深色中性 ConfirmModal `.modal.modal-sm`：header 高52、body、footer 顶部分隔，不使用大色块/装饰插图。context：role=dialog aria-modal=true，aria-labelledby/aria-describedby，非 danger；仅用于 hostKeyUnknown。
+- **标题** `kbG4x` @modal `(24,14)` 510×24，16px/600 `$textHi`：**「首次连接：确认主机密钥」**。关闭按钮 `ub70A` @`(552,12)` 28×28，内部 x 图标 `L3Hk8` 14px `$textDim`，命名/context 写 `aria-label=关闭`，点击等同取消；头部底线 `xMDxP` @y51。
+- **说明** `O4pExg` @`(24,70)` 552×44，13px `$text`、lineHeight1.65：**「该主机还没有信任记录。请核对下面的 SHA256 指纹确实属于你要连接的跳板机；确认后会把记录写入 known_hosts 文件并继续连接。」**
+- **事实列表 `fNgYj`「confirm-details（四行）」** @modal `(24,132)` 552×168，`$bg` + `$border` radius8，内部细线分隔，四行标签 `$textDim` 12.5px、值等宽 `$fontCode`/`$textHi`（记录文件弱化 `$textDimRaised`），不截断：
+  1. `q2lMYn`「主机:端口」→ `Bg8Zh` **`203.0.113.10:22`**（连接端点 fixture）；
+  2. `m47mS`「密钥算法」→ `cVPv1` **`ecdsa-sha2-nistp256`**；
+  3. `I1uTQt`「SHA256 指纹」→ `wU1VM` **`SHA256:q3V7mZ9tK2xR8pN4wS6yB1cD5fG0hJ2lQ9uE4iO7aM`**（完整格式示意 fixture，不截断/可选中复制，不是实际服务器指纹）；
+  4. `qIrca`「记录文件」→ `smgkV` **`<数据根>/ssh/known_hosts`**。
+- **弱提示** `NXwB0` @modal `(24,320)` 552×44：14px shield-check 图标 `dIQxU` `$textDim` + `WqdxL` 12px `$textDimRaised` 两行：**「确认后自动保存主机密钥并重试刚才的 SSH 操作；仅本次确认，不静默信任。」「取消不会写入 known_hosts，也不会重试连接。」**
+- **底栏** 顶线 `vt6Ud` @y384。右侧中性 ghost `uj5FL`「取消」@modal `(358,402)` 80×36，`$border` 描边、`$text` 13px；右侧 accent 实心主按钮 `hIQLS`「确认并连接」@`(450,402)` 126×36，`$accent`+`$onAccent` 13px/600。弹窗非 danger，沿用 ConfirmModal 默认把初始焦点放主操作；两个按钮 context 分别写明取消不写不重试、确认写入并自动重试。
+
+**通用信任链路语义（根/按钮 context）**
+
+- **全局统一触发**：不是仅 SSH 隧道测试页。任何连接加载、配置浏览（经 SSH 隧道访问配置中心）、连接测试、隧道启动或其它 Wails 调用遇到 SSH `hostKeyUnknown` 挑战，都由 **App 顶层的全局 ConfirmModal host** 渲染同一张确认窗。中央 Wails 调用拦截层暂存该次调用与未知挑战，经 `SSHGetLastHostKeyChallenge` 取回 challenge（host、port、keyType、keyBase64/presented fingerprint、known_hosts path 等），确认 `TrustSSHHostKey(...)` 写入成功后**自动重试原 Wails 调用**；调用方无需各自拼弹窗。
+- **确认**：「确认并连接」仅表示用户核对指纹后信任这一把主机密钥；`TrustSSHHostKey` 把记录写入 `<数据根>/ssh/known_hosts`，成功后自动重试刚才被挂起的操作并继续连接。写入失败应保留错误提示/不得假装已信任；只确认本次 challenge，下一次未知主机仍会重新询问，不静默信任、不批量信任。
+- **取消 / 关闭**：「取消」、右上 ×、Esc、点击遮罩均走取消：不调用 TrustSSHHostKey、不写 known_hosts、不重试原 Wails 调用，调用方得到未信任/已取消结果（SSHManagerView 旧文案 `hostKeyRejected=未信任该主机密钥，未建立连接。`）。
+- **hostKeyChanged / hostKeyMismatch 硬阻断**：服务端出示的密钥与已有信任记录不一致时绝不显示「确认并连接/信任」放行按钮，也不得走未知主机确认；使用单按钮 **AlertModal**（如「知道了/关闭」）硬阻断连接，说明可能遭中间人替换、记录指纹与新指纹、known_hosts 路径与需人工核查的 recordId；工具不自动删除旧记录。设计稿只画未知主机确认，不把 changed/mismatch 画成可信任确认。
+- **SSHManagerView probe 保留自己的确认**：SSH 管理页「测试 SSH」先 `ProbeSSHHostKey` 的流程仍可保留页面自己的 `hostKeyPrompt` ConfirmModal（同一 locale/同一视觉）及 changed AlertModal；全局 host 处理其它调用拦截，两者使用相同文案/语义，不双重弹窗（probe 自己的挑战不应再被全局层重复询问）。
+
+**实现对应（2026-12-28 10:05 回读）**：`SSHManagerView.tsx` 已有未知主机确认：`hostKeyConfirmTitle`「首次连接：确认主机密钥」、`hostKeyConfirmMessage` 上述说明、details 四项按 `hostKeyDetailEndpoint/KeyType/Fingerprint/KnownHostsPath`、`confirmLabel=hostKeyConfirmButton`「确认并连接」，`onConfirm=confirmHostKey` 调 `trustSSHHostKey` 写入并重走连接，`onCancel=cancelHostKey` 不信任；`hostKeyChanged` 使用 `AlertModal` 仅关闭。`src/api/ssh.ts` 对应 Wails `ProbeSSHHostKey/TrustSSHHostKey`；locale `zh-CN/en-US` 已有确认/变更整套文案。并行落码中：本次回读的工作区 `App.tsx` 尚未见全局 host 的 `SSHGetLastHostKeyChallenge/TrustSSHHostKey` 引用，中央 Wails 拦截+App顶层 host 的最终文件/命名/错误与重试细节以并行 agents 实际代码为准；设计稿 `tc7fG` 是该全局通用链路的最终目标视觉与交互契约，未改源码/locales。SHA256 指纹/端点/算法为演示 fixture。
+
+**统计**：「SSH 隧道」页 `s3PXFc` 由1帧100节点增至 **2 frames / 227 nodes**（新增 `tc7fG` 127节点：背景副本100 + 前景27）。全库 **14 pages / 96 frames / 15146 nodes**（不含 document 根；含根15147），ids15147无重复。Canonical 设置页 `F4mDIa` 11帧1334节点、AI 页 `i3I9D` 11帧1741节点、备份快照帧 `x1JOL/sdBq8` 等全部未动。只改 `UI/UI.pen` 与本文档，无未完成设计稿；仅顶层全局拦截实现由并行代码落定后以实际为准。
+
+### 3.21 SSH 档案被引用时的快捷处理与统一处理弹窗（2026-12-28）
+
+**实现依据（11:36 回读）**：`src/components/SSHProfileReferenceDialog.tsx`（mtime11:34:17，9521 bytes）、`SSHManagerView.tsx`（mtime11:35:21）、`src/lib/sshProfileReferences.ts`（mtime11:33:41）与 locale `ssh.reference*` 已由并行 agent 落盘；设计稿按实际组件/文案对齐。页面「SSH 隧道」`s3PXFc` 新增两帧，旧 `J6WG8`（@0,0，100节点）与 `tc7fG`（@1344,0，127节点）保持不动。
+
+| Frame | node id | 尺寸 | 页面坐标 | 节点数 |
+| --- | --- | --- | --- | ---: |
+| SSH 隧道 · 档案被引用时的快捷处理 | **`AOxZG`** | 1280×900 | 0, 996 | **121** |
+| SSH 隧道 · 处理档案引用弹窗 | **`W3x7ZP`** | 1280×900 | 1344, 996 | **157** |
+
+两帧均由本轮新建/复制：`AOxZG` 是完整深色 SSH 隧道编辑状态（应用侧栏184px、页头79px、内容左 x206/y104、右 x502/y104）；`W3x7ZP` 为 `AOxZG` 整帧复制后压暗并叠加独立弹窗，背景内容不改。两帧全部节点命名、无匿名节点、最小字号11px（前景新绘字号≥11）。
+
+**1 · `AOxZG`「SSH 隧道 · 档案被引用时的快捷处理」**
+
+- 页头「SSH 隧道」+ 说明「用跳板机把目标地址映射到本机；连接选择「通过 SSH 隧道」时生效。」；右上中性白描绘「＋ 新建 SSH 档案」；左侧现代主侧栏 「SSH 隧道」低对比 active。
+- 左面板 `S3O7u` @root `(206,104)` 280×764 `$bg2`+`$border` radius10：标题「SSH 档案」+「4 个档案」。`H4kvh` 当前编辑 `117内网NPC`（`ops@203.0.113.10:22`）低对比 accentSoft + accentLine + 左指示条 `N45DC`，中性 badge `Uzdl1`「3 个引用」；其它 fixture：阿里云中间件服务器 `deploy@192.0.2.15:22`、159内网NPC `ops@198.51.100.21:22`、测试跳板 `ops@198.51.100.5:22`。
+- 右编辑面板 `zggMY` @root `(502,104)` 754×764，标题 `FB39w`「117内网NPC」+ 中性标签 `Vr7QT`「已被引用 · 3 个引用」；字段 fixture：主机 `203.0.113.10`、端口 `22`、用户 `ops`、本地端口 `18081`、目标地址 `127.0.0.1:8848`。底部 `bz0pL` ghost「测试 SSH」、`dAxN9` accent 主按钮「保存」、左侧 `s0VI2v` 危险文字按钮「删除档案」。
+- **引用关系区**：标题 `H6aiq1`「引用关系」+ 弱说明 `Z0PZj`「这些项目 / 环境 / 来源连接会受到当前档案修改影响。」；只读列表 `MeBnY` @`(28,456)`698×118，3行：`n0zw6S` 公司内网 · 生产 · nacos-prod-01、`B5oc8` 公司内网 · 预发 · nacos-gray-02、`DidSl` 公司内网 · 生产 · apollo-prod-01，细线分隔无彩色 chip。
+- **可操作引用提示（取代旧红色阻塞条）`ZqkZ8`** @编辑面板局部 `(28,322)` **698×116**，`$bg3`+`$border` radius8；只保留左侧 **2px amber 细线** `rUueh` 作为状态强调，不铺红/黄大底，不再是单纯阻塞。正文 `E7Gy2`：「该 SSH 配置档案正在被 3 个连接引用。」两个 ghost/secondary 紧随其下：
+  - **`kNXUU`「取消隧道」** @提示内 `(22,54)` 122×34，`$bg2`+`$border` radius6，中灰 unlink 图标 `xUaIS` + `$text` 标签 `rnw5E`。context：点击 `openReferenceDialog(profile,"cancel")`，只打开统一处理弹窗并**高亮/聚焦方案 A「取消隧道并删除」**，不立即执行、不修改任何连接或档案。
+  - **`yUXjU`「切换到其他隧道」** @`(154,54)` 164×34，同款中性 ghost，arrow-right-left 图标 `q2yIS` + 标签 `l2L8hp`。context：点击 `openReferenceDialog(profile,"switch")`，打开同一弹窗并**高亮/聚焦方案 B 与目标 SSH 隧道 select**（有可用目标时默认第一项），不立即修改；方案 A 仍完整可见。
+- **删除入口 `s0VI2v`**「删除档案」低对比红文字+trash图标 @`(28,692)`：被引用时 `remove(profile)` → `openReferenceDialog(profile,"switch")`，打开同一处理弹窗，不直接删；只有引用为0才进普通危险 ConfirmModal 删除确认。其它普通操作（保存/测试）保持。
+
+**2 · `W3x7ZP`「SSH 隧道 · 处理档案引用弹窗」**
+
+- 背景为 `AOxZG` 原样复制后 `$000000A6` 遮罩 `w1oXRa` @root `(0,0)`1280×900；前景为独立 `SSHProfileReferenceDialog`，**不叠 ConfirmModal**。
+- **弹窗 `oyPVO`** @root `(320,90)` **640×720**，`$bg2`+`$border` radius10+阴影+clip，对应实际 `.modal.modal-md.ssh-reference-modal { width: min(640px, calc(100vw - 32px)) }`。实际语义：独立 DOM `.modal-overlay`→`.modal.modal-md.ssh-reference-modal`，`role="dialog" aria-modal="true" aria-labelledby aria-describedby`，`useDialogFocus` 焦点陷阱、`useEscape(EscapePriority.confirm)`、`useOverlayDismiss(onClose,!busy)`；`×`、底部取消、Esc、遮罩均 `onClose`，无变更。
+- Header：标题 `KxvZw`「处理 SSH 档案引用」17px/600 + 右上 `e2jaw` X；底线 `B2fCB`。intro `Hk7ay` @`(24,68)`592×44，13px/1.65 **精确原文**：「当前档案「117内网NPC」正在被 3 个连接引用。必须先取消这些连接的隧道或切换到另一个档案，再删除当前档案。」
+- **引用连接（3）**：标题 `jeY1A`；清单 `I0x6y` @`(24,152)`592×112 `$bg`+`$border` radius6，三行 `sPC6q`/`y1zG2`/`CYpPT`（公司与环境/来源 fixture 同上），中性圆点与细分隔线。实际 `.ssh-reference-list { max-height:132px; overflow-y:auto; overscroll-behavior:contain; padding:8px 10px; background:var(--bg); border:1px solid var(--border); border-radius:4px }`，`role=region tabIndex=0` 可键盘聚焦滚动；当前3行自然全可见。
+- **方案 A · 取消这些连接的隧道（始终可见，不隐藏另一出路）** `SOHVj` @`(24,280)` **592×130**，`$bg`+`$border` radius8（本帧 initialAction=switch，所以 A 为普通中性态；若从快捷「取消隧道」打开则 `.is-highlighted` + 焦点落此按钮）。标题 `P1gUF`「取消这些连接的隧道」13.5px/600；说明 `fzJ3s` 12px dim/1.55：「将以下 3 个连接改为直连（清除 SSH 隧道配置），然后删除当前档案。连接密码等其它设置保持不变。」按钮 **`A62xxS`** @A 内 `(438,84)`134×34 **ghost-danger**：淡红透明底 `#F4474712` + 红棕细边 `#F4474770`，不整块红底；unlink 图标 `OeGAm` `$redText` + 文字 `N6EiS`「取消隧道并删除」`$redText`。
+- **方案 B · 切换到其他 SSH 隧道（本帧 initialAction=switch 高亮）** `gBQzy` @`(24,424)` **592×216**，低对比 `#007ACC14` 底 + `$accentLine` 描边 radius8（实际 `.is-highlighted` 为 accent rgba 边/底）。标题 `Y1jM4`「切换到其他 SSH 隧道」；说明 `X2q6d`：「将以下 3 个连接改指向另一个 SSH 档案，然后删除当前档案。连接密码等其它设置保持不变。」标签 `S7GXOi`「选择目标 SSH 隧道」；**select `X5Ko34`** @B 内 `(20,116)` **552×38**，`$bg`+`$accentLine` radius6，当前默认推荐选中 `lZqaa` **「阿里云中间件服务器 (deploy@192.0.2.15:22)」** + chevron-down。context 标注 targets=`profiles.filter(id !== 当前)`，其它选项 159内网NPC `(ops@198.51.100.21:22)`、测试跳板 `(ops@198.51.100.5:22)`；默认 `targets[0]`；空时不展示选项并 disabled，select placeholder「请选择 SSH 档案」、按钮 disabled、弱提示「暂无其他 SSH 档案，可先新建或选择取消隧道」。主按钮 **`gLmjb`**「切换并删除」@B 内 `(452,164)` **120×36** accent 实心 `$onAccent` 13/600。
+- Footer：`h1zpe` 分隔线 y662，左弱提示 `X6WYb`「关闭或取消不会修改任何连接或档案。」；右幽灵 `Fnz7l`「取消」@`(540,678)`76×34。与右上 X/Esc/遮罩语义一致：仅关闭，不调用 resolver。
+
+**3 · 快捷按钮 / 焦点 / busy 状态**
+
+- `openReferenceDialog(profile, initialAction)` 实时重读 connections/profiles：引用>0才打开本 dialog；引用=0走普通删除确认。`initialAction` 只决定初始高亮与焦点，永不禁用/隐藏另一方案。
+- quick「取消隧道」→ `initialAction="cancel"`：方案 A `.is-highlighted`，`data-dialog-autofocus` 在「取消隧道并删除」；方案 B 仍可选。quick「切换到其他隧道」或点被引用档案的删除→ `initialAction="switch"`：方案 B 高亮，若有目标 `focusSwitch=true`，`data-dialog-autofocus` 在目标 select；方案 A 仍可选。本帧 `W3x7ZP` 画的是后者的 switch 高亮状态。
+- `busy: "cancel" | "switch" | null`：发起后当前动作按钮文案换 `ssh.referenceWorking`「正在处理…」，两按钮/select/关闭×/底部取消皆 disabled，`useEscape(focused=!busy)`、`useOverlayDismiss(onClose,!busy)` 禁止关闭；防止重复提交/半途关闭。失败时在引用列表与方案区之间显示 `.ssh-reference-error` 行内错误（淡红透明底/红文字），dialog 保留供重试或取消；错误码按 locale 翻译（profileNotFound/targetNotFound/targetCurrent/updateFailed/deleteFailed/rollbackIncomplete/unexpected）。
+
+**4 · 两方案真实存储影响（`sshProfileReferences.ts`）**
+
+- **方案 A 取消隧道**：对每个 `sshProfileId===当前profile` 的引用连接调用 `updateConnection(id,{sshProfileId:undefined,sshConfig:undefined,sshSecretRefs:undefined},{omitEmptySSHProfileId:true})`，清除关联并落盘省略字段、清内联隧道配置和 SSH 凭据指针，使连接改为直连；连接密码、环境、来源等其它字段完全未 patch、保持不变。全部改完再删当前 SSH 档案。
+- **方案 B 切换隧道**：逐个改为 `{sshProfileId: target.id, sshConfig:undefined, sshSecretRefs:undefined}`，指向所选其它档案并清掉旧内联隧道配置/旧 SSH 凭据指针，其它字段保持不变；全部改完再删当前档案。目标不得为当前档案（targetCurrent）、必须存在（targetNotFound）。
+- **失败/回滚**：helper 先 snapshot 原连接的 sshProfileId/sshConfig/sshSecretRefs（深拷贝 inline）。若某个 update 抛错或回滚后字段校验不一致，按逆序尽可能恢复已 touched 连接并抛 `updateFailed`；全部更新后重新读取连接，若仍有当前引用也回滚并报错；只有确认无引用才 `deleteSSHProfile`，删除失败同样尝试恢复全部 touched 连接并抛 `deleteFailed`。任何失败都保留当前档案，不报告成功；`rollbackFailures>0` 在错误末尾附「另有 N 个连接未能恢复，请检查连接管理」。只有连接更新和档案删除都成功，才异步尽力清理旧内联 SSH 大凭据（单项失败不回退成功事务）。
+- **成功**：实际执行时若引用已为0，helper 直接普通删除返回 `{action:"deleted",affectedCount:0}` → 页面 `settings.sshProfileDeleted`；方案A返回 `{action:"cancel",affectedCount:3}` → toast/状态 `ssh.referenceSuccessCancel`「已取消 3 个连接的隧道并删除档案」；方案B返回 `{action:"switch",affectedCount:3,targetName}` →「已将 3 个连接切换到「阿里云中间件服务器」并删除档案」。Manager 关闭 dialog、刷新 liveConnections/profiles、若删的是当前 draft 则重置新建档案，否则清 blocked/save-impact 状态。
+- **取消**：`onClose` 只清 referenceDialog，不调用 `resolveSSHProfileReferences`，所有连接/档案/草稿保持原样。
+
+**5 · 实现对应与设计边界**：对话框组件/hook/样式类名与文案已按源码：`.ssh-reference-notice`（主页面提示：细边+左amber细线及两个 ghost 快捷钮）/`.ssh-reference-notice-actions`；dialog `.modal-overlay` + `.modal.modal-md.ssh-reference-modal`、`.ssh-reference-body/intro/heading/list/items/options/option/is-highlighted/switch-row/select-label/select/empty-note/error`。设计稿 `AOxZG` 现代中性壳与 `W3x7ZP` 640×720 为对现有旧 SSH 帧的补充细化，未改旧帧；真实错误提示、busy「正在处理…」、`initialAction=cancel` 高亮态、无目标 disabled/placeholder 均按上述代码语义保留，未另绘派生状态。实际测试与删除/回滚守卫由代码 agent 负责，本轮只改 UI.pen 与文档。
+
+**脱敏修正（2026-12-28）**：3.20 `tc7fG` 与本轮 `AOxZG`/`W3z7ZP` 中的端点、档案连接串、select默认值/选项与文档说明统一使用 RFC 文档保留示例地址：`203.0.113.10`（原跳板机端点）、`192.0.2.15`、`198.51.100.21`、`198.51.100.5`、`192.0.2.8`；`127.0.0.1:8848` 仅本机回环目标示例保持。`tc7fG` 背景副本里旧占位连接串同步脱敏，SHA256/密钥算法仍是演示 fixture；无真实内网/公网 IP。
+
+**统计**：「SSH 隧道」页 `s3PXFc` 现 **4 frames / 505 nodes**（J6WG8 100 + tc7fG127 + 新 AOxZG121 + 新 W3x7ZP157）。全库 **14 pages / 98 frames / 15424 nodes**（不含 document 根；含根15425），ids15425无重复。两个新帧所有节点命名、最小字号11px；旧帧/其它页面未动。无未完成设计项。
+
+### 3.22 备份设置与快照 WebDAV 表单 · 必填项红色 * 标识（2026-12-28）
+
+**实现依据（11:59 回读）**：并行代码已落盘。`src/components/AppDataBackupPanel.tsx`（最终 mtime11:59:33，34132 bytes）、`PasswordField.tsx`（12:01:27，5531 bytes）、`BackupView.tsx`（11:59:33，37673 bytes）、`src/locales/zh-CN.json`/`en-US.json`（11:57:02）、`src/styles.css`（12:01:27，393128 bytes）。以真实 required 校验/JSX required 标记为准，不凭字段名猜测；最终回读的必填/可选字段集合未变，仅内部重构与样式细节收口。
+
+**代码语义**：`AppDataBackupPanel` 内 `RequiredMark()` 渲染 `<span className="required-mark field-required-mark" aria-hidden="true">*</span>`；`.required-mark` 为 danger `var(--red)`、`margin-left:3px`、`font-weight:700`，`.field-required-mark` 12px/1.2。`PasswordField required` 只在 label 后加红色星号并给 input `aria-required="true"`，**不启用浏览器原生校验弹窗**，保留页面自己的报错。WebDAV 地址是普通 input，`aria-required="true"`。必填提示集中说明：`AppDataBackupPanel` 在面板标题说明下有 `.app-data-backup-required-hint`；BackupView 的 WebDAV 抽屉和快照包弹窗各有 `.backup-required-hint`，弱色 `$textDim` 12px。
+
+**必须加 * 的真实字段（9 项，AppDataBackupPanel）**：
+
+| 分组 | 字段 label（zh locale） | 真实校验 / 语义 | 设计稿星号节点 |
+| --- | --- | --- | --- |
+| 备份加密密码 | 备份加密密码 | `saveBackupPassword` 空白 trim 报 `passwordRequired`；`PasswordField required` | `KDrmc` |
+| 备份加密密码 | 确认备份加密密码 | 与新密码确认一致；`PasswordField required` | `G9MF7` |
+| 本地导出 | 本地备份密码 | 加密本地导出需操作密码或已保存密码回退；`required` | `aUb2v` |
+| 本地导出 | 确认本地备份密码 | 与新密码确认一致；`required` | `ZJ4rn` |
+| 本地恢复 | 备份文件 | 未选时 `localFileRequired`；`.app-data-backup-required-label` 后 RequiredMark | `QChCO` |
+| 本地恢复 | 恢复密码 | 解密需操作密码或已保存密码回退；`required` | `GFOIK` |
+| WebDAV 备份 | WebDAV 地址 | 测试、刷新、上传在地址空时报 `webdavUrlRequired`；普通 input `aria-required=true` | `yuzVl` |
+| 上传与恢复 | WebDAV 备份密码 | 上传当前应用数据时 `requireBackupPassword(webdavBackupPassword)` 可回退已保存密码；`required` | `gZmNy` |
+| 上传与恢复 | 远端恢复密码 | 预览远端备份时 `requireBackupPassword(remoteRestorePassword)` 可回退已保存密码；`required` | `dg9ck` |
+
+**可选字段不加 *（3项）**：`WebDAV 用户名`（输入框 `A8JIjl`）、`WebDAV 密码`（`tVP9T`）、`远端目录`（`z9jzp4`）；没有 required/aria-required，设计稿保持原中性 label，不附红色星号。密码字段均 eye-off 眼睛控件；演示密码仅固定圆点掩码，不含真实密钥/IP（域名 `dav.example.com` 为保留示例）。
+
+**必填弱提示原文（实际 locale）**：`appDataBackup.requiredHint` = **「带 * 为必填项；已保存备份加密密码时，本地导出、WebDAV 备份与远端恢复的密码可留空使用已保存密码。」**（en-US 同步有对应长句）。`backup.requiredHint` = **「带 * 为必填项」**（en-US "Fields marked * are required"）。提示一行弱化在表单顶部；每项 * 为 label 同行独立 danger 红字符，不在输入框里、不占 placeholder。
+
+**设计稿改动（保留已有根 ID/壳与已认可布局）**：
+
+1. **新增 `Tdivu` · `设置 · 备份 · 必填项标识`**，**1280×900 @canonical `F4mDIa` `(2688,2988)`，168节点**，全部节点命名、最小字号11px。由 `R4pm0` 复制壳后仅重建右侧内容区为 `tDm0e`「设置内容区 · 备份 · 必填项标识（应用数据备份表单细稿）」906×820，保留 canonical rail「备份」active；原 `R4pm0` 简化概述帧（120节点）未改，因为它只有摘要/入口没有具体输入字段，不在无字段处生造星号。新帧是同一设置→备份页的完整表单细化状态，不新增 rail 页。
+2. `Tdivu` 顶部标题/说明 + `T9e2d` `.app-data-backup-required-hint`：红色 * `z5ISCX` + 弱文字 `cgzCf` 使用上面实际长提示。表单用 5 个 `$bg2`+`$border` radius10 中性面板，按真实分组承载全部字段/操作：
+   - **A `DIGDl` 备份加密密码** @main `(40,122)` 414×196：说明 + `f2uMKr`「备份加密密码」+红 * `KDrmc`（font13/$redText/700，aria-hidden）→输入 `bzxNB` 178×34；`z5q1X`「确认备份加密密码」+ `G9MF7` → `VozRp`；ghost `lEYzo`「保存密码」。
+   - **B `hIHwg` 本地导出** @`(40,330)` 414×194：`g4Bou`「本地备份密码」+`aUb2v`→`NDrBQ`；`f2g7KS`「确认本地备份密码」+`ZJ4rn`→`VZZ0r`；accent 主按钮 `MqXbg`「导出加密文件」。
+   - **C `FF5XN` 本地恢复** @`(40,536)` 414×270：`KkVJs`「备份文件」+`QChCO` → 文件选择行 `Z74iId`（尚未选择备份文件 + ghost `cF1RL`「选择本地备份」）；`KSpLw`「恢复密码」+`GFOIK`→`saJoX`；ghost `FDEqm`「预览本地备份」。
+   - **D `x4rPJX` WebDAV 备份** @`(466,122)` 414×360：`wur5S`「WebDAV 地址」+`yuzVl`→`kxYo4` 374×34（aria-required=true，示例 `https://dav.example.com/confscope`）；可选 `p2V0Vv`「WebDAV 用户名」→`A8JIjl`、`W1Z6d`「WebDAV 密码」→`tVP9T` 均无星号；可选 `gdjca`「远端目录」→`z9jzp4`（默认 `/confscope`）无星号；ghost 保存地址 `Yvd6T`、测试 `fue72`。
+   - **E `fyZ51` 上传与恢复** @`(466,494)` 414×312：`s1A0IQ`「WebDAV 备份密码」+`gZmNy`→`RzZVR`；`z9jnV`「远端恢复密码」+`dg9ck`→`b7tzsU`；ghost `kbRw4`「上传当前数据」、`b4oysq`「刷新远端列表」；中性空态 `yR01S`「暂无远端备份」。
+   - 9个红色星号都是独立 text 节点、名称带 `aria-hidden=true`；所有必填输入 frame 名称/context 标 `aria-required=true`（含 PasswordField required 语义），可选输入明确 `无 aria-required`。文字没有被星号挤换行，WebDAV 两个长标签宽度已调到110/134并复查截图。
+3. **同步更新已有「备份快照」页 WebDAV 表单旧帧**（保留根/原节点 ID 与原尺寸位置，只追加必填标识）：
+   - `E3deR`「备份快照 · 远端备份（WebDAV 抽屉）」@`A3DO1` `(1344,0)`：240→**242节点**。WebDAV 地址 label `ZVQdS` 后新增红 * `l9wfG` @parent `GzgcP` `(104,111)`；连接设置区右对齐弱提示 `EJFiM`「带 * 为必填项」@`(300,88)`。用户名/密码/远端目录保持可选、无星号。
+   - `Dx2h2`「备份快照 · 远端备份（连接失败 · 远端为空）」@`(2688,996)`：229→**231节点**。地址 label `WmUzo` 后红 * `FGtFH` @`UwIuD` `(104,111)`；提示 `d8oddg` @`(300,88)`。失败态错误信息/布局保留。
+   - `uDEg6`「备份快照 · 上传到远端（打包密码弹窗）」@`(2688,0)`：205→**207节点**。实际代码已改用共享 PasswordField `label=backup.packagePassword`（locale 实际值「快照包密码」）required，旧标签 `R4zfe` 由「打包密码」订正为「快照包密码」并改名「快照包密码 标签（必填）」；新增红 * `QT0WM` @弹窗内 `K0byr` `(82,147)`、弱提示 `Uxvlf`「带 * 为必填项」@`(300,42)`；输入框 `cPfL7` 名称/context 标必填、aria-required=true。下方原「打包密码只用于本次加解密，不保存」说明保留。
+   - 旧快照列表 `x1JOL`/`sdBq8` 无此类表单字段，不动。旧标签自身仍为历史10/10.5px字号，本次仅新增节点保持12px（≥11）；不因添加星号移位既有输入/按钮。
+4. **BackupView 对照**：`BackupView.tsx` 在 WebDAV 抽屉内加 `backup-required-hint`，仅 `WebDAV 地址` label 嵌 RequiredMark 且 input `aria-required="true"`；`WebDAV 用户名/WebDAV 密码/远端目录`没有星号。快照包弹窗 `.backup-package-body` 同样显示 hint，`PasswordField required` 计算「快照包密码」必填，并为 input 传 `aria-required=true`；`requireSnapshotWebDAVTarget` 空 URL 报 `backup.webdavUrlRequired`，`requirePackagePassword` 空白报 `backup.packagePasswordRequired`。设计稿对应一致。
+
+**统计与未完成项**：canonical `F4mDIa` 现 **12 frames / 1502 nodes**（原11帧1334 + `Tdivu`168）；其中 `Tdivu` 全部168节点有名、最小字号11。备份快照页 `A3DO1` 仍8帧，节点1507→**1513**（+6：三个旧帧各+2）。全库 **14 pages / 99 frames / 15598 nodes**（不含document根；含根15599），ids15599无重复。只改 `UI/UI.pen` 与此文档，未改源码/locales/测试，未提交git。源码已实装，所有真实必填/可选字段均已对齐；无未完成设计项。脱敏：演示仅保留示例域名/固定圆点掩码，无真实IP/密钥。
+
+### 3.23 备份设置 · 自动备份开关 / 最近自动备份 / 保存一次密码后自动复用（2026-12-28）
+
+**实现依据（最终回读 12:18）**：`src/components/AppDataBackupPanel.tsx`（mtime12:17:45，42750 bytes）、`src/lib/appDataAutoBackup.ts`（12:12:23，9653 bytes）、`src/store/appDataBackup.ts`（12:12:22，7650 bytes）、`internal/app/app_auto_backup.go`（12:11:10，8116 bytes）、`src/locales/zh-CN.json`（147169 bytes）/`en-US.json`（152388 bytes，均12:17:45）、`src/styles.css`（12:14:32，395748 bytes）；`App.tsx` 已在启动时调用 `startAppDataAutoBackupWatcher()`。以最终代码为准。
+
+**新增 frame `TqPjb` · `设置 · 备份 · 自动备份（已启用 / 密码复用）`**：**1280×900 @canonical `F4mDIa` `(4032,2988)`，178 nodes**，全部节点命名、最小字号 **11px**。由 `Tdivu` 复制 canonical 壳后仅重建右侧内容区 `yrhVa`「设置内容区 · 备份 · 自动备份已启用与密码复用（细稿）」906×820；保留 `R4pm0` 主体、`Tdivu`（未保存密码/全部条件必填态）不破坏。新帧是「已保存密码 + 自动备份已开启」的紧凑完整表单细稿，不新增 rail 页。
+
+**帧内新节点（均在 `yrhVa` 内；下表偏移相对所在面板）**
+
+- 顶部：`eqvzx` 标题「备份」、`I0qb2` 说明；`AMoBj` `.app-data-backup-required-hint` = 红 `*` `XR6h8` + `yy74s` 实际长句「带 * 为必填项；已保存备份加密密码时，本地导出、WebDAV 备份与远端恢复的密码可留空使用已保存密码。」。
+- **A 已保存主密码 `XS63H`** @content `(40,122)` **414×196**：标题 `rUIFQ`；状态徽标 **`qcRpe`** @A `(266,18)`128×24 `$accentSoft`+`$accentLine` radius12，circle-check `YsDGp` + `PJtdo` **「已安全保存」**（实际 `savedPasswordConfigured`；context：已配置已保存的备份加密密码、系统凭据库存储、不回显明文/掩码）；说明 `DvZGs`。主密码设置区仍是需输入确认的设置区：`l9awq`「备份加密密码」+红 * `JwVn2` @`(98,93)`→`TWue3` @`(20,116)`178×34（required/aria-required=true，空值不回显）；`hqlqt`「确认备份加密密码」+红 * `YeJUr` @`(315,93)`→`jOblV` @`(212,116)`。底部 ghost `Jt8tn`「保存密码」（保存新值替换已保存、清空草稿）、ghost `o8jIs`「清除已保存密码」128×30。
+- **自动备份区 `auwkh`** @content `(40,330)` **414×310**，`$bg2`+`$border` radius10、无彩色大底：标题 `Q7f1s`「自动备份」；说明 `RGDgl` 使用实际长原文「开启后，应用配置（连接、SSH 隧道、应用设置、配置发布等）发生变更时会自动创建本地加密备份，保留最近 10 份，使用系统凭据库中保存的备份加密密码，无需重复输入。」；
+  - **原生开关 `YFdFA`** @`(20,109)` 16×16：`input type=checkbox role=switch checked aria-checked=true`，accent 实心小勾选框 radius3 + check 图标 `SrszE`；标签 `Uyseo`「配置变更后自动备份」（12.5px `$textHi`）。
+  - ghost `t4sXP`「立即备份」@`(298,102)`96×30，已启用可用；状态行 `k1V9AZ` @`(20,138)` 12px `$textDimRaised`：**「已开启，配置变更后将自动备份（保留最近 10 份）。」**（实际 `autoBackupEnabledHint`）。
+  - 中性分隔线 `n6EJZ`；`BUe9W`「最近自动备份」+右侧弱计数 `Rd7Wj`「共 3 份」。只读列表三项：`TfcJV` @`(20,197)`、`wu5je` @`(20,233)`、`jMznX` @`(20,269)`，均374×32、无彩底，两行中性文字：文件名 `WVuWz`/`UyLdz`/`nNEFW`（如 `auto-backup-20261228T063200.000Z.csbackup`）+时间·大小 `wepC7`/`Qx01Y`/`avTqd`（`今天 14:32 · 1.8 MB`、`今天 13:58 · 1.8 MB`、`今天 12:10 · 1.7 MB`）；细线分隔。**时间/大小/文件名均为 fixture**，仅演示最近3条，符合实际只渲染 slice(0,3)。
+- **B 本地导出 `HyoEd`** @content `(40,652)` **414×154**：标题 `uOGdv`。`jNqa0`「本地备份密码」、`CVvTk`「确认本地备份密码」**均无红色星号**；输入 `FKf6p`/`QyM3M` 178×34，占位 `QblgN`/`z64bL` **「留空使用已保存密码」**，`required=false` 无 aria-required。accent 主按钮 `e6H1vu`「导出加密文件」。
+- **C 本地恢复 `BOfbD`** @content `(466,122)` **414×214**：标题 `d95IpC`；`H8A3qF`「备份文件」+红 * `tzaeb` @`(73,47)` → 文件选择行 `uK3sj`（占位 `s7Hy2` + ghost `guJFO`「选择本地备份」）。`JT1AU`「恢复密码」**无星号**；输入 `C93VTE` @`(20,134)`178×34，占位 `h2nwcq`「留空使用已保存密码」。ghost `n0nqq`「预览本地备份」。
+- **D WebDAV 备份连接 `OILwz`** @content `(466,348)` **414×292**：标题 `vQIZU`；`v6Eb3`「WebDAV 地址」宽110 +红 * `UrbTi` @`(117,47)`，输入 `B3uo6` 374×34（必填 aria-required=true；示例 `https://dav.example.com/confscope`，仅 RFC 保留示例域名）。始终可选无星号：`oY5F2`「WebDAV 用户名」→`i93v6J`（fixture `ops`）、`EUCFs`「WebDAV 密码」→`Z7rjS0`（空，无星号）、`JNs7G`「远端目录」→`UhT70`（`/confscope`）。ghost `t9ogZ`「保存 WebDAV 地址」、`NrFYf`「测试 WebDAV」。
+- **E 上传与恢复 `u2jOA`** @content `(466,652)` **414×154**：标题 `rCjIF`。`e5ghnx`「WebDAV 备份密码」→`B5zBP0`、`W2TdC`「远端恢复密码」→`Ud6n7`，两 label **均无星号**，两输入178×34占位 `kS5CI`/`ZK2fc`「留空使用已保存密码」。ghost `XWE9m`「上传当前数据」、`N3Es6O`「刷新远端列表」。
+
+**必填 vs 保存密码后复用（以 `hasSavedBackupPassword = backupPasswordSecretRef?.status === "stored"` 为准）**
+
+| 字段 | 未保存密码（`Tdivu`） | 已保存密码（`TqPjb`） |
+| --- | --- | --- |
+| 备份加密密码 / 确认备份加密密码 | 红 *，required | **仍红 ***（主密码设置区要输入并确认新值才能替换；当前草稿为空且不回显明文） |
+| 本地备份密码 | 红 *，required，最高可临时覆盖 | **无红 *，required=false**，placeholder「留空使用已保存密码」 |
+| 确认本地备份密码 | 红 *，required | **无红 *，required=false**，同 placeholder（实际 `required={!hasSavedBackupPassword}`；输入自定义操作密码时仍需与确认一致） |
+| 备份文件 | 红 *，必填 | **仍红 ***（未选择报 `localFileRequired`） |
+| 恢复密码 | 红 *，required | **无红 ***，placeholder 复用已保存密码 |
+| WebDAV 地址 | 红 *，`aria-required=true` | **仍红 ***（空报 `webdavUrlRequired`） |
+| WebDAV 备份密码 | 红 *，required | **无红 ***，placeholder 复用 |
+| 远端恢复密码 | 红 *，required | **无红 ***，placeholder 复用 |
+| WebDAV 用户名 / WebDAV 密码 / 远端目录 | 始终可选，无 * | 始终可选，无 * |
+
+`TqPjb` 共5个红色星号文本（顶部提示1 + 字段4）；上表五个“保存后无星号”的操作密码字段均为 `PasswordField required={!hasSavedBackupPassword}`、`placeholder={hasSavedBackupPassword ? t("appDataBackup.passwordReusePlaceholder") : undefined}`，均为 `留空使用已保存密码`，无 aria-required；恢复/导出时 `requireBackupPassword(operationPassword)` 先认可临时覆盖，空白则从 `backupPasswordSecretRef` 用 `resolveAppDataBackupPassword(pointer)` 从系统凭据库取已保存密码，不提示不落盘。保存主密码草稿同上仍需非空且两次一致，保存后只存指针并清空草稿、不回显。
+
+**自动备份交互（对照最终 JSX / lib / Go）**
+
+- **状态**：`AppDataBackupState.autoBackupEnabled:boolean` + `backupPasswordSecretRef`；有效开启=`backupState.autoBackupEnabled === true && backupPasswordSecretRef.status === "stored"`。store 规范化无可用已保存密码时强制降为 false。`TqPjb` 展示有效开启并复用已保存密码。
+- **开关**：原生 `<input type="checkbox" role="switch" checked={autoBackupEnabled} aria-checked={autoBackupEnabled} disabled={!hasSavedBackupPassword || autoRunning}>`，`aria-describedby="app-data-backup-auto-hint"`，CSS `accent-color: var(--accent)`、16×16；无已保存密码时 `is-disabled` + 中性提示 `autoBackupNeedPassword`「请先设置并保存备份加密密码，再开启自动备份。」（程序化开启也被 store 阻止并报错）。本帧画已启用态；未启用但有密码时显示 `autoBackupDisabled`「自动备份已停用，已有自动备份不会被删除。」。
+- **开启**：`toggleAutoBackup(true)` 写 enabled=true，若有效则立即 `runAutoBackupNow("enabled")` 先创建一份自动备份，状态「正在创建自动备份…」→成功 `autoBackupEnabledSuccess`「自动备份已开启，已创建一份自动备份。」并刷新列表；运行中禁用开关/立即备份。关闭：`cancelScheduledAppDataAutoBackup()`+enabled=false，状态 `autoBackupDisabled`，**不删除已有自动备份**。
+- **立即备份**：ghost `t4sXP` 仅在有效开启且非 `autoRunning` 可用，`runManualAutoBackup()`→`runAutoBackupNow("manual")`，使用已保存密码立即写一份；busy 按钮文案 `autoBackupRunning`「备份中…」（设计稿展示空闲态「立即备份」）。busy/成功/失败经 subscribe 刷新自动备份列表与统计。
+- **最近自动备份**：面板挂载及每次 auto backup 通知后 `listAppDataAutoBackups()`，只读元数据 `{name,path,size,createdAt}`，最新在前；JSX 固定 `.slice(0,3)` 渲染最多3条，计数用完整 `autoBackups.length`（fixture 3条/共3份）。每项展示文件名（strong）+格式化时间 · 大小（time+span），中性文字；本稿未加彩色卡/不强调哪条 active。空态 `autoBackupsEmpty`「尚未生成自动备份」；读取失败 `autoBackupsListFailed`「无法读取自动备份列表：{message}」弱错误色；运行中的成功/失败用 toast/状态与错误中心，不把该列表清空。
+- **清除已保存密码**：`clearBackupPassword` 删系统凭据库条目→清 pointer→`cancelScheduledAppDataAutoBackup()`；若原已开启则 store 降级 autoBackupEnabled=false，状态 `autoBackupDisabledAfterPasswordClear`「已清除保存的备份加密密码，自动备份已停用。」；之后操作密码重新变为必填星号（Tdivu 态）。
+
+**全局 watcher 与后端**（`appDataAutoBackup.ts` / `App.tsx` / `app_auto_backup.go`）
+
+- **全局**：App 启动调用 `startAppDataAutoBackupWatcher()`（幂等），模块订阅 `subscribeAppDataLocalWrites`，不依赖 React/设置面板是否挂载。仅真实配置 key：`cs.connections`、`cs.sshProfiles`、`cs.settings`、`cs.snapshotWebDAV`、`cs.operationHistory`、`cs.applyPlans`、`cs.applyVerifications` 触发；备份状态/UI/AI会话等不触发避免自激。实测常量 `APP_DATA_AUTO_BACKUP_DEBOUNCE_MS = 1500`（不是区间，最终代码1500ms）：连续配置写入重置计时器，静默1500ms后触发一次 `debounced`。
+- **串行单飞**：防抖到点执行；备份进行中如又有变更仅置 `pendingAfterRun`，当前完成后补跑一次，不并发多份。恢复流程用 `runWithAppDataAutoBackupSuppressed` 包裹，期间配置写入/旧防抖不触发自备份。每次执行前重读 state：disabled 或 password-missing 跳过；仅从系统凭据库 `resolveAppDataBackupPassword(pointer)` 取已保存密码，无明文密码写入 localStorage/日志，不弹输入框。
+- **加密落盘**：前端收集 portable payload（应用数据、配置、快照清单等）调用 `createAppDataAutoBackup(JSON.stringify(payload), password, meta)` → Go `CreateAppDataAutoBackup`。后端先校验密码/内容非空并用 `appbackup.EncryptPackage` 加密，再在互斥锁下写数据根恢复点目录的 `auto-backups` 子目录（`auto-backup-<UTC timestamp>.csbackup`）；写失败清掉空文件；写成功后按 `AutoBackupRetention = 10` 只保留最新10份，清理更旧自动备份。密码/明文不落盘不记录，自动备份不进入手动恢复点。
+- **列表/活动**：`ListAppDataAutoBackups` 只读扫描元数据、最新在前，不为列表创建目录、不解密。前端每次成功 `recordAppDataBackupActivity({type:"auto_backup",status:"success",target:path,message:autoBackupSuccess…})`，失败记 failure 并经 `reportError`/toast 显示 `autoBackupFailedTitle`、`autoBackupFailed`；活动类型 `auto_backup` 在操作历史/最近备份活动中显示 locale `activityAutoBackup`「自动备份」。记录活动失败不推翻已成功的加密备份结果。
+
+**更新已有 canonical 备份总览 `R4pm0`**：根/原节点 ID与布局保留，仅追加 **`gVIXu`**「自动备份摘要弱行」@parent `GCAfR` 内 `(40,330)` **840×18**，12px `$textDimRaised`：**「自动备份：已开启 · 保留最近 10 份 · 使用已保存的备份加密密码」**。位于原恢复提示 y298 与「配置快照」y366之间，不挤占原按钮/列表；`R4pm0` 120→**121 nodes**。它是备份页摘要的安静弱行，不替代表单；详细启用/复用见 `TqPjb`。`Tdivu` 168节点保持未保存密码/全部必填初态不破坏。
+
+**统计与边界**：canonical `F4mDIa` **13 frames / 1681 nodes**（原11帧1334 + `Tdivu`168 + `TqPjb`178 + `R4pm0` +1）；`TqPjb` 178节点全命名、最小字号11px、无匿名，新文本颜色仅 accent 小勾选/状态徽标、主操作 accent 与必填 danger red，无满屏彩卡。全库 **14 pages / 100 frames / 15777 nodes**（不含 document 根；含根15778），ids15778无重复。仅改 `UI/UI.pen` 与此文档，未改源码/locales/测试，未提交 git。脱敏：域名 `dav.example.com`、用户名 `ops`、文件名/时间/大小/份数均为 fixture；没有真实公网/内网 IP、真实密钥或明文密码；主密码草稿空且不回显。未另绘无密码禁用/关闭/列表空态/错误/运行中等派生帧，其实际文案与行为已在本节和节点 context 备注；无未完成设计项。
+
+### 3.24 设置 → 备份 · 双 Tab 工作区重设计：本地备份 / 云端备份（2026-12-28）
+
+**实现依据（最终回读）**：`src/components/AppDataBackupPanel.tsx` mtime12:32:43、47633 bytes；`src/locales/zh-CN.json` mtime12:31:33、147265 bytes / `en-US.json` 152483 bytes；`src/styles.css` mtime12:31:43、397761 bytes。源码已落盘 `BackupTab = "local" | "cloud"`、`tabsAria/tabLocal/tabCloud`、tablist/tab/tabpanel、方向动画与预览归属；最终以该文件为准。
+
+**新 canonical 备份工作区（两帧，全新 node id）**
+
+| Frame | node id | 位置 @`F4mDIa` | 尺寸 | 节点数 | 右内容区 |
+| --- | --- | --- | --- | ---: | --- |
+| `设置 · 备份 · 本地备份（Tab 选中）` | **`XlOEf`** | `(0,3984)` | 1280×900 | **177** | `LUzxi` 906×820（100 nodes） |
+| `设置 · 备份 · 云端备份（Tab 选中）` | **`zKRSb`** | `(1344,3984)` | 1280×900 | **181** | `NpC9f` 906×820（104 nodes） |
+
+两帧从旧备份壳复制 canonical rail/侧栏（「设置 → 备份」active）后仅重建右内容，不新增 rail 页、不删除旧稿。两帧全部节点命名、无匿名、最小字号 **11px**。**旧 `R4pm0`（121）/ `Tdivu`（168）/ `TqPjb`（178）全部原样保留为 pre-tab 历史/旧状态**，不再代表最新 IA；新版以 `XlOEf`（本地选中）与 `zKRSb`（云端选中）为准。canonical `F4mDIa` 现 **15 frames / 2039 nodes**。
+
+**1 · 顶部：共享标题 / 说明 / 必填提示 / 凭据卡（两个 Tab 共有，不随切换卸载）**
+
+- 两帧顶部一致：页标题「备份」、页说明、`*` 弱提示。本地帧节点：标题 `dRDUg`、说明 `XCVNa`、`oeUg7` = 红 `*` `DAm67` + `TYWxu`；云端帧：标题 `KvCcM`、说明 `OemMJ`、`Wcbne` = `nqW1q` + `wyHMx`。提示原文实际 `appDataBackup.requiredHint`：「带 * 为必填项；已保存备份加密密码时，本地导出、WebDAV 备份与远端恢复的密码可留空使用已保存密码。」
+- **共享「备份加密密码」凭据卡**：本地 `jtz5U` / 云端 `MLDkA`，均 @main `(40,106)` **840×106**，中性 `$bg2`+`$border` radius10。位置在主 Tab 栏**之上**、两帧均在；源码中该 section 在条件 tabpanel 之外，一次保存供本地与云端复用，切 Tab 不丢失/不卸载。
+- 卡片内部（每帧独立新节点）：标题 `csRRB`/`reWws`「备份加密密码」；已保存徽标 `ankLY`/`lYoWd` @card `(126,15)`128×24 `$accentSoft`+`$accentLine` + circle-check `qcaQc`/`nltwp` + `pJpmd`/`K0Khgp`「已安全保存」；说明 `Hthpm`/`y3Is5`。**主密码设置区仍必填**：本地字段 label `D5Ve9`/`hvxQE` + 红星 `KO9PY`(@378,19)/`Fmcec`(@595,19) → 输入 `h4wEO`(@300,42 178×34)/`hGxES`(@492,42)，云端 `vUxaz`/`mfRcl`+星 `m9LwAm`/`n94kh`→`FQoMg`/`n3ci9`；空草稿、不回显明文或掩码，required/aria-required=true。ghost 保存 `o20GyJ`「保存密码」/清除 `FSCNU`「清除已保存密码」（云端 `K3NYmf`/`Ja4b8`）在右侧竖排 @`(690,18)`/`(690,58)`；清除会停用自动备份、使操作密码恢复必填（本稿保存态）。
+
+**2 · 主 Tab 栏（role=tablist，中性克制）**
+
+- 本地帧 `aLzpB` / 云端帧 `veMvN` @main `(40,224)` **840×36**，role=tablist，`aria-label="备份类型"`。两个 `button role=tab` 等分：每项 **418×36**，gap4，底部1px `$border`；设计稿高36符合目标约36–40px，tab文字13px（active600/textHi、inactive500/textDim）。实际最终 CSS `.app-data-backup-tab` 为 `flex:1`、`min-height:32px`、padding6px12px、line-height1.5、font12px/500、圆角上5；若要求设计图像素同高，前端可再把32调到36，属于细微尺寸差，不改语义/布局。
+- **本地 active**：`zxG2K` @tabbar `(0,0)`，fill `$bg3`、radius6、底部2px `$accent` 指示线 `Y5kiI`；文字 `pXxdv`「本地备份」textHi/600。`aria-selected=true`、`aria-controls=app-data-backup-tabpanel-local`、`tabIndex=0`。对侧云端未选 `aLdaT` @`(422,0)` 透明底、`$textDim`/500，文字 `y4Won`；`aria-selected=false`、`aria-controls=app-data-backup-tabpanel-cloud`、`tabIndex=-1`。
+- **云端 active**：`qxUTU` @tabbar `(422,0)` 同款 `$bg3` + accent底线 `DN5EX`，文字 `ATKeV`「云端备份」textHi/600；`aria-selected=true`、`tabIndex=0`、aria-controls cloud panel。本地未选 `fXCpj` @`(0,0)` 透明/ textDim，文字 `rmcZ6`，`aria-selected=false`、`tabIndex=-1`。
+- **状态语义**：hover 未选→文字 `$textHi` + `$bgHover`（170ms ease-out）；active 保持 `$bg3`/底部 `$accent`；`:focus-visible` 2px `--focus-outline`、offset −2px（保证键盘可达可见，不依赖颜色唯一）。具体焦点环不在静态帧中常亮，已在 tab/tablist context 标注。
+- **键盘/roving tabIndex**：仅活动 Tab `tabIndex=0`，非活动 `-1`；ArrowLeft/ArrowRight 两键在 `local↔cloud` 间切换（两 Tab 时两方向均切到另一项），Home→本地备份，End→云端备份；`event.preventDefault()`，传给 `activateTab(next,true)` 后把真实焦点移到新 Tab。鼠标点击激活不强制抢焦点；点当前已活动项只确保聚焦，不重启动画。实际源码未写显式 aria-orientation（水平 tablist 默认语义）；设计 context 已注明默认 horizontal。
+- **切换保持**：`activateTab` 只 `clearMessages()`（status/error 瞬时反馈）、设置方向与 activeTab；**不保存、不备份、不上传、不刷新远端、不发网络请求**。主密码草稿、本地导出/恢复草稿、WebDAV草稿、远端列表、进行中 busy 操作保持；切走再回来不丢值、不误提交。源码条件渲染仅挂载活动 panel，非活动内容不在 DOM，因此两帧互斥归属明确。
+- **动效实际实现（以最终 CSS 为准）**：tab色/底边过渡 `170ms ease-out`；panel进入 `.is-enter-forward` / `.is-enter-backward` `190ms ease-out both`（目标口头约180ms，最终常量190ms）。forward（local→cloud）keyframes：opacity 0→1，translateX(+8px)→0；backward（cloud→local）translateX(−8px)→0。只淡入+轻水平位移，不弹跳/不缩放。静态帧展示过渡完成后的 opacity1/translateX0；root/panel context 记方向时序。`prefers-reduced-motion: reduce`：全局 animation-duration/transition-duration压到0.01ms，并对 `.app-data-backup-tab`、`.app-data-backup-tabpanel` 及两个 enter 类显式 `animation:none!important; transform:none!important; transition:none!important`，尊重减少动态直接到位。
+
+**3 · 本地 Tab panel（`XlOEf` / `LUzxi`）**
+
+- **`NkvEX`** @main `(40,280)` **840×540**，role=tabpanel id `app-data-backup-tabpanel-local`、aria-labelledby `app-data-backup-tab-local`、`tabIndex=0`；可聚焦并有 focus-visible outline2px/offset2/radius4。只含本地内容：节点审计 `自动备份`/`最近自动备份`/`本地导出`/`本地恢复`/`恢复确认` 仅在本地帧，`WebDAV 备份`/`上传与恢复`在本地帧无任何可见文本节点。
+- **自动备份 `OMvJX`** @panel `(0,0)` **840×154**，为本地 tab 内第一段（不再与云端并排）：标题 `BdQyV`「自动备份」，实际长说明 `CmqGy`（保留最近10份/系统凭据库保存密码无需重复输入）。原生 checkbox `OfijN` @AU `(24,104)`16×16 accent+check `vgeEn`，已启用 checked/aria-checked=true，标签 `r8tIU`「配置变更后自动备份」；ghost `N1yucS`「立即备份」@`(368,96)`96×30；状态 `A8w00`「已开启，配置变更后将自动备份（保留最近 10 份）。」。右侧竖分隔 `wkw0j` @x464，`cSm5F`「最近自动备份」+ `r5T0Pg`「共 3 份」+三项 fixture `RFhiN` 今天14:32·1.8MB、`ZT7y9` 今天13:58·1.8MB、`bz4S2` 今天12:10·1.7MB（文件名 `qaKnb`/`dCPwC`/`BMZ2z`，元数据 `RBKSU`/`t2s2W`/`LjpCS`）。
+- **本地导出 `EiI2Z`** @panel `(0,166)` **414×184**：标题 `w0YAoj`。实节点 `e7I3Gh`「本地备份密码」、`ZGIP8`「确认本地备份密码」**均无红***；输入 `S3P6eM`/`QCj1P` 178×34、required=false、无aria-required；占位 `FDfUV`/`utWG9`「留空使用已保存密码」。accent 主按钮 `AyOym`「导出加密文件」@`(20,130)`112×30。
+- **本地恢复 `J5crE`** @panel `(426,166)` **414×184**：标题 `ixjYN`。`mftpc`「备份文件」+ 红`*` **`mnDiP`** @card `(73,47)`；已选 fixture 文件行 `W4xBQ` @`(20,68)`374×34 显示 `vutEf`「confscope-20261228-1205.csbackup」（选择按钮 `qhJhW`「选择本地备份」保持可用）。`mT0gy`「恢复密码」**已保存后无星号可选**；输入 `s0TRl` @`(20,132)`178×34 placeholder `oNXma`「留空使用已保存密码」，required=false；预览 ghost `t90L0L`「预览本地备份」@`(210,132)`112×34。
+- **仅本地来源的恢复确认内联预览 `w8Qqd`** @panel `(0,362)` **840×178**：代码 `renderRestorePreview("local")` 实际在 local tabpanel 内 work-area 之后，仅 `preview.source==="local"` 才渲染；非全局浮层、不会出现在云端 Tab。2px amber左线 `AfXaY`，标题 `hxnUz`「恢复确认」、提示 `c07rUs`「恢复前先检查解密后的备份内容。」，ghost-danger `F2pXs`「恢复此备份」@`(704,14)`116×32（淡红透明细边，不整块红底，实际先建恢复点失败停止）。`A8tSU`「备份预览」+ `VtoOT` fixture 目标 `<备份目录>/confscope-20261228-1205.csbackup`；摘要 `LtuvJ/zsPgX/KMdcJ/dKCPr/sGdoE/f4g8s/ce2TH/hdPaT/Tyqh3/AKTY8`（版本1.15.0/平台windows/创建时间2026-12-28 12:05/连接6/SSH3/计划2/验证4/历史128/快照12/包含已加密敏感字段，均 fixture），警告 `pxWeK`「恢复会完整覆盖当前本地应用数据。系统会先创建恢复点；恢复点失败时会停止恢复。」。
+- 本地帧红`*`：提示 `DAm67` + 字段星 `KO9PY`、`Fmcec`、`mnDiP`；本地导出/恢复的3个可复用操作密码无星号。
+
+**4 · 云端 Tab panel（`zKRSb` / `NpC9f`）**
+
+- **`CzkrO`** @main `(40,280)` **840×540**，role=tabpanel id `app-data-backup-tabpanel-cloud`、aria-labelledby `app-data-backup-tab-cloud`、`tabIndex=0`，focus-visible 同上。只含云端：节点审计 `WebDAV 备份`/`上传与恢复`/`恢复确认` 仅在云端帧；`自动备份`/`最近自动备份`/`本地导出`/`本地恢复`在云端内容中无节点（仅有未选/选中tab文字「本地备份」）。
+- **WebDAV 目标配置 `bD49Q`** @panel `(0,0)` **414×350**：标题 `P67Ea`「WebDAV 备份」、说明 `ULflq`。`c2HnbH`「WebDAV 地址」+ 红`*` **`q9upMm`** @card `(117,89)` →输入 `VgQH5` @`(20,110)`374×34，required/`aria-required=true`，示例 `E3ekS` `https://dav.example.com/confscope`（仅RFC保留示例域名）；地址始终必填，不因保存密码变可选。始终可选无星号：`KvjSD`用户→`Ggj7k` fixture `ops`（`mesvz`）；`aDsP2`登录密码→`DpGCz`空、eye-off；`THSgu`远端目录→`au5eK` `/confscope`（`WSrj3`）。底部 ghost `iYgiP`「保存 WebDAV 地址」、`VKXqv`「测试 WebDAV」@y286。保存目标不触发备份/上传/恢复。
+- **上传与恢复 `t32k3`** @panel `(426,0)` **414×350**：标题 `QFuvN`「上传与恢复」+说明 `BGa8j`。`BTBnL`「WebDAV 备份密码」→`Shn9d`、`xdlzZ`「远端恢复密码」→`v6mMZ`，两 label **无红***（hasSaved=true、required=false、无aria-required），178×34 placeholder `DYTBO`/`e9ifz`「留空使用已保存密码」。ghost `g51lND`「上传当前数据」、`YZbfX`「刷新远端列表」@y136。
+- **远端备份列表**：分隔线 `qtupg` y180；三项 fixture（最新在前）：`SrLTa` `prod-1209.csbackup` / `1.8 MB · 2026-12-28 12:05` / ghost `JT5nr`「预览 prod-1209.csbackup」；`w0v3WE` `gray-1208.csbackup` / `1.7 MB · 2026-12-27 18:22` / `vO5bD`「预览 gray-1208.csbackup」；`pgx9p` `local-dev.csbackup` / `1.6 MB · 2026-12-26 09:41` / `g5EEk`「预览 local-dev.csbackup」。按钮文案对应实际 `t(previewRemoteBackup,{name})`，触发下载解密后预览；不自动恢复。
+- **仅云端来源的恢复确认内联预览 `Es4PC`** @panel `(0,362)` **840×178**：`renderRestorePreview("webdav")` 只在云端 tabpanel 内、仅 `preview.source==="webdav"` 时渲染；不跨到本地。标题 `CCaj0`「恢复确认」、提示 `GCFPU`、危险ghost `EXKF1`「恢复此备份」、预览 `vn3PR`、目标 `r5w8Z` fixture `/confscope/app-backups/prod-1209.csbackup`、摘要 `QkSjR/hhpfu/h8szh/x8H7hy/axb0j/ljsaa/w2NS2/Pfxg9/XlJAN/cM2qO`、警告 `rwYnW`，与本地确认结构一致但来源/路径不同。
+- 云端帧红`*`：提示 `nqW1q` + 字段星 `m9LwAm`/`n94kh`（共享主密码两字段）与 `q9upMm`（WebDAV地址）；云端两个可复用操作密码无星号。**若尚未保存密码**：`hasSavedBackupPassword=false`，这两个字段 required=true 重新显示红星/aria-required，自动备份开关也 disabled 并提示先保存密码；本两帧展示已保存复用态，未另绘未配置派生帧。
+
+**5 · 共享「最近应用备份活动」归属说明**：最终 TSX 的 `.app-data-backup-activities` 在条件 local/cloud panel 之后、`app-data-backup-panel` 内部，不隶属任一 tabpanel；切换 Tab 时仍保留并位于当前活动 panel（及对应恢复确认）下方。本稿两帧为 1280×900 主任务/首屏状态，已画两 Tab 各自内部内容与内联预览，未把共享活动列表硬塞进任一 Tab，也未画其下方可选长列表；其实际数据/空态/计数行为见 3.23，非本次缺漏核心状态。
+
+**统计**：新增 `XlOEf`177 nodes、`zKRSb`181 nodes，共 +358；canonical `F4mDIa` **15 frames / 2039 nodes**。全库 **14 pages / 102 frames / 16135 nodes**（不含 document 根；含根16136），ids16136无重复。仅改 `UI/UI.pen` 与此文档，未改源码/locales/测试，未提交 git。脱敏：`dav.example.com`/`ops`/`<备份目录>`/`/confscope/app-backups/`、时间/大小/版本/计数/文件名均 fixture；无真实公网/内网 IP、真实密钥或明文密码。未完成项：设计必需的两 Tab 状态与内联预览均已画；仅上述实现CSS tab最小高度32 vs 设计36的细微数值差、活动共享区未另画，需最终视觉验真时以源码/实际界面为准。
+
+### 3.25 备份页最终美化稿 · Tab 升至页面最顶部 + 紧凑已保存凭据 + 舒展中性工作区（2026-12-28）
+
+> **版本说明**：本节为第一轮美化基线（162/165、合计2366）。用户反馈「方向对，细节继续打磨」后，直接在同一 `XLhER`/`WewQD` 上完成第二轮精修，最新位置/尺寸/节点数/微交互/导出以 **3.25.1** 为准；旧第一版 `XlOEf`/`zKRSb` 与 `R4pm0`/`Tdivu`/`TqPjb` 继续保留历史。
+
+**用户反馈与设计取舍**：第一版 `XlOEf`/`zKRSb` 把共享展开式「备份加密密码」卡放在 Tab 上面，Tab 落在页面中部，动线像「先设置密码再选模式」，且表单/提示偏密。本轮只改设计稿/文档，不动源码/locales/测试。最终稿把**备份类型 segmented Tab 放到主内容面板最顶部**，成为进入备份页后的第一导航层级；页头下只有这一体化面板，不再有任何凭据/输入卡压住 Tab。凭据改为**每个活动 Tab 内首块、已保存紧凑管理态**：状态一目了然、折叠隐藏长输入，给自动备份/本地卡/云端列表留出舒展留白。旧两帧不删，作第一版历史备选。
+
+**新最终帧（canonical `F4mDIa`，1280×900）**
+
+| Frame | node id | 坐标 | 节点数 | 主内容区 |
+| --- | --- | --- | ---: | --- |
+| `设置 · 备份 · 本地备份（最终稿 · 顶部 Tab）` | **`XLhER`** | `(0,4980)` | **162** | `tjT7K` 906×820（85 nodes） |
+| `设置 · 备份 · 云端备份（最终稿 · 顶部 Tab）` | **`WewQD`** | `(1344,4980)` | **165** | `Azxbf` 906×820（88 nodes） |
+
+两帧全部节点有名、无匿名、最小字号 **11px**、id 全局唯一。旧 `XlOEf`（177）/`zKRSb`（181）为第一版双 Tab 历史备选；`R4pm0`121/`Tdivu`168/`TqPjb`178 等更旧稿保留。canonical `F4mDIa` **17 frames / 2366 nodes**。
+
+**一、页头与顶部一体化主面板**
+
+- 两帧页头只保留：大标题「备份」24px/600（本地 `NYjut` / 云端 `tpcTh` @main `(40,22)`）、一行简短说明 `KCi37`/`Tp4Fa`「加密备份应用数据与配置，需要时可预览并恢复。」、右上弱提示 `ok2D3`/`AwN2L`「* 为必填项 · 已保存的备份加密密码可在操作中复用」右对齐。无任何上方凭据卡。
+- **主内容面板** `dqEXU`（本地）/`wdAX2`（云端）@main `(40,104)`、**840×716**、`$bg2`+`$border` radius14+轻微投影+clip；一体式 Tab header 高58px，底部细分隔线 `G308pf`/`xsMqW` @surface `(0,57)` w840。顶部留白到页头说明，底部 root 留32px，不溢出。
+- **顶部主 Tab 栏**：本地 `O9iNK` / 云端 `Sw3ls` @surface `(24,11)`、**276×36**，`role=tablist aria-label=备份类型`。分段胶囊轨道 `$bg`+`$border` radius10，内含两个133×30分段 gap4——明显是全页内容的第一导航控件，不再横跨页面中部。
+- **本地 active**：`OqdYb` @rail `(3,3)` 133×30，`$accentSoft`+`$accentLine` 淡蓝克制底/边 radius7，文字 `S8Dtn`「本地备份」textHi/600，底部24×2px `$accent` 小下划线 `RZT6P`；`aria-selected=true`、`aria-controls=app-data-backup-tabpanel-local`、`tabIndex=0`。对侧云端 inactive `qPLqE` @`(140,3)` 透明/textDim/500，文字 `G63HFT`，`aria-selected=false`、`tabIndex=-1`。
+- **云端 active**：`NBRaQ` @rail `(140,3)` 同款 accentSoft/accentLine，文字 `zwWT4`「云端备份」textHi/600，小下划线 `KgI5K`；本地 inactive `YxE64` @`(3,3)`，文字 `iSPQl`。两端 selected/controls/tabIndex 对调。
+- **语义/动作**：hover 未选→bgHover+textHi；active 保持淡蓝选中+小下划线；focus-visible 2px焦点环。roving tabIndex 仅 active0；点击切换，键盘 ArrowLeft/ArrowRight local↔cloud，Home→本地，End→云端并聚焦新Tab。切换只改 activeTab/方向并清临时提示，**不保存/上传/备份/刷新远端/发请求**，不丢草稿或进行中操作；仅活动 panel 的父级状态留存。动效实际目标沿用现有代码：forward（本地→云端）opacity0→1 + translateX(+8→0) `190ms ease-out both`；backward（云端→本地）从−8px→0；accent小下划线/底色也可轻淡入。`prefers-reduced-motion: reduce` 时禁用 animation/transform/transition，直接到位。
+
+**二、紧凑已保存凭据管理态（目标设计，需后续代码同步）**
+
+- 两个活动 panel 内**第一块且仅一份**：本地 `Autkk` / 云端 `FUNEK` @panel `(28,22)`、**784×80**、`$bg`+`$border` radius10。状态由父级保存，保存一次两端复用；切 Tab 不在上方常驻第二份。
+- 左图标底座 `x6PL6i`/`f81jVQ` @cred `(18,22)` 36×36，淡 accentSoft+accentLine radius9 + `shield-check` `NOHR0`/`PWqw4` accentText。标题 `a4V77L`/`fGtdH`「备份加密密码」@`(68,17)` 14px/600；小 accent状态点 `b1wTOp`/`HgtHs` @`(166,26)` 5×5，状态 `D0qky`/`Np1cH` @`(178,19)`「已安全保存」accentText/500。副状态 `WfSmb`/`clBnG` @`(68,43)`：「已保存到系统凭据库，本地与云端操作密码可留空自动复用，无需重复输入。」
+- 右侧轻入口：ghost `k8cb8`/`RD56O`「更改密码」@cred `(548,24)` 92×32，中性细边；文字弱按钮 `EcVOI`/`QT0ZL`「清除已保存密码」@`(654,24)` 112×32，透明底 `$textDimRaised` 不抢主操作。
+- **必填语义不在已保存折叠态噪音常驻**：已保存且折叠时两主密码输入/红星不渲染在可见稿；点击「更改密码」才展开编辑区，显示「备份加密密码 *」「确认备份加密密码 *」（required/aria-required=true、空草稿不回显、保存/取消）。清除保留真实后果：删除系统凭据、停用自动备份、操作密码恢复必填。其他操作密码在已保存态仍按 `required={!hasSavedBackupPassword}` 无星、placeholder「留空使用已保存密码」。
+
+**三、本地最终稿 `XLhER` 内容（仅本地，云端字段完全不出现）**
+
+- **Tabpanel `Hafdo`** @surface `(0,58)` **840×560**，role=tabpanel local、aria-labelledby local tab、tabIndex=0；仅 active 本地内容。无 WebDAV/上传节点。
+- **自动备份（开放留白区，不再套大卡）**：标题 `c1Zdo` @panel `(28,126)` 15px/600；说明 `jxddX` @`(28,158)` w720、12px/1.5、保留实际长规则原文（配置变更自动本地加密、保留10份、用系统凭据库保存密码无需重复输入）。右上 ghost `CdVDI`「立即备份」@`(716,122)` 96×32。原生 checkbox switch `llPPj` @`(28,207)` 16×16 accent+勾 `NqXyS`，标签 `p99y3` @`(52,205)`「配置变更后自动备份」textHi/500；状态 `hVnvp` @`(28,232)`「已开启，配置变更后将自动备份（保留最近 10 份）。」
+- **最近自动备份** `b3GnWn` @panel `(448,202)` **364×126**，`$bg` recessed 轻卡，中性无彩条。标题 `TI810`「最近自动备份」+弱计数 `EHp0I`「共 3 份」。三行 fixture：`TKw9r` 今天14:32·1.8MB、`dviok` 今天13:58·1.8MB、`CoFDA` 今天12:10·1.7MB；文件名 `ZZwK6`/`btGPd`/`D3Pvn`，元数据 `VipfP`/`nPXFh`/`v9RHsv`，细线分隔。
+- **本地导出** `StbNN` @panel `(28,350)` **384×188**、`$bg`+`$border` radius10轻内嵌卡。标题 `Z6R9H`。两复用密码字段标签 `G5wzP`「本地备份密码」/`AdtdE`「确认本地备份密码」**无星号**；输入 `F1HTZ0`/`eFLvr` 166×34 y84，无aria-required，占位 `u0fLhC`/`SMeZR`「留空使用已保存密码」。唯一本地实心 accent 主按钮 `DDwjb`「导出加密文件」@card `(20,138)`112×32。
+- **本地恢复** `K1eFOd` @panel `(428,350)` **384×188**轻卡。标题 `rY7ah`；`Ane3M`「备份文件」+红 `*` `gAlXR` @card `(73,51)`（本地唯一红色字段星）；文件行 `S3XZjK` @`(20,72)`344×34 已选 `Q5dFm` fixture `confscope-20261228-1205.csbackup`，内嵌选择按钮 `OqdyD`「选择本地备份」。`lnoHG`「恢复密码」无星；输入 `MvCeQ` @`(20,136)`166×34 placeholder `O6WQ9`「留空使用已保存密码」；ghost预览 `fWGI1` @`(198,136)`112×34。
+- **条件恢复确认**：源码仍在 local tabpanel 内内联 `renderRestorePreview("local")`；最终美化稿展示默认无活动预览的安静稳态，未把确认长块塞进首屏；第一版 `XlOEf` 已保留该内联确认的完整细稿可作为展开态参照。
+
+**四、云端最终稿 `WewQD` 内容（仅云端，无自动备份/本地导出/本地恢复）**
+
+- **Tabpanel `o2vXSG`** @surface `(0,58)` **840×560**，role=tabpanel cloud、aria-labelledby cloud tab、tabIndex=0；仅 active 云端内容。
+- **WebDAV 目标配置（开放横排，无厚卡套娃）**：标题 `rwxvr` @panel `(28,126)` 15px/600「WebDAV 备份」+说明 `GEApX` @`(28,154)`；右侧 ghost `J5MdS`「保存 WebDAV 地址」@`(564,122)`132×32、`k62Lg`「测试 WebDAV」@`(708,122)`104×32。四列同一基线：
+  - `MYZcm`「WebDAV 地址」@x28 y190 + 红 `*` `zFCdP` @panel `(125,189)` →输入 `VHgDK` @`(28,212)`264×34，required/aria-required=true，`g4g39` 值 `https://dav.example.com/confscope`（仅RFC保留示例域名，始终必填）；
+  - `ZT4mp`「WebDAV 用户名」→`VQSzK` @`(306,212)`154×34，fixture `ops` `ivO5j`；
+  - `y7xdt`「WebDAV 密码」→`O5eZck` @`(474,212)`154×34，可选无星、空、eye-off `VieLO`；
+  - `xDcbw`「远端目录」→`T1rxso` @`(642,212)`170×34，`c0KtvJ` `/confscope`。后三项始终可选无星/无aria-required。
+- **上传与恢复（行对齐清爽）**：标题 `fVXhM` @`(28,274)` 15px/600 + 同行弱说明 `B5NY8J` @`(134,278)`。「WebDAV 备份密码」`gyH3n`→`IKehL` @`(28,344)`250×34，占位 `rfLRz`；「远端恢复密码」`nPGy9`→`IS4v8` @`(292,344)`250×34，占位 `Af2LH`；两标签均无星、required=false、无aria-required，placeholder「留空使用已保存密码」。**云端唯一 accent 实心主按钮 `L6KXfT`「上传当前数据」** @`(568,344)`112×32（文字 `ex7zp`），右侧 ghost `LaWiV`「刷新远端列表」@`(692,344)`120×32（`ihdQd`）与输入同高对齐。未保存密码时两操作密码恢复红*/aria-required（本轮保存态未画派生）。
+- **远端备份列表（3条 fixture，低对比开列表）**：顶部细线 `ULFyp` @y396；`pmRdi` @`(28,408)`784×44：`prod-1209.csbackup` (`gIygS`) / `1.8 MB · 2026-12-28 12:05` (`StKpj`) / ghost `ZDyVE`「预览 prod-1209.csbackup」(`jCW8P`)；`e0HyM` @y454：`gray-1208.csbackup` (`RcTUC`) / `1.7 MB · 2026-12-27 18:22` (`YxuzT`) / `z09Jbw`「预览 gray-1208.csbackup」(`Y1dYv`)；`QTyWT` @y500：`local-dev.csbackup` (`DMC7v`) / `1.6 MB · 2026-12-26 09:41` (`V87Shd`) / `J1U1r`「预览 local-dev.csbackup」(`GxLpf`)；行间细线 `J17gJv`/`Zzos8`。
+- **条件恢复确认**：源码 `renderRestorePreview("webdav")` 只在云端 tabpanel 内且来源匹配显示；最终美化稿为默认无活动预览稳态，详细展开参照旧 `zKRSb`。
+
+**五、共享最近活动页脚（弱化）**：`b881m`（本地）/`zSPxe`（云端）@surface `(0,618)` **840×98**、透明、在 tabpanel 之外（对应真实源码 activities 在活动 panel 之后共享）。顶部细线 `Bp5YV`/`nShBY`；弱标题 `Vp4dG`/`uz1gM`「最近应用备份活动」12.5px textDimRaised/600；仅两条安静 fixture：`TzHje`/`BkSA2` 自动备份成功（小绿点6px、类型/消息/右对齐时间，今天14:32），`JbY9j`/`u5kE3w` 本地导出（昨天18:20）。无彩条堆叠，不抢顶部Tab。
+
+**与现有源码的差异 / 待前端同步清单（本轮不改代码）**
+
+1. **Tab 归属/位置**：源码最终 `AppDataBackupPanel.tsx`（12:32:43）/CSS（12:31:43）仍是「共享展开凭据卡在 tablist 之上」，第一版 `XlOEf`/`zKRSb` 对齐了该实现；最终稿要求把密码区移至 tabpanel 内部首位、tablist 置于面板最顶。需同步 JSX 结构（密码区移入每个活动 panel 的共同首块，状态/草稿仍由父组件持有，不能真的因切换丢掉已保存状态或重复保存两套）。
+2. **折叠已保存态**：源码当前 `hasSavedBackupPassword` 时仍显示空的两个 PasswordField 必填星号与保存/清除按钮；最终稿要求已保存默认折叠为紧凑管理行「备份加密密码 · 已安全保存」+ `更改/清除入口`，点击「更改密码」展开编辑并恢复两枚红星/aria-required。「更改密码」为设计目标新文案/交互，locale 也需后续同步。清除/保存语义与真实凭据库/自动备份停用逻辑保持。
+3. **顶部 Tab 外观**：源码是等宽两段 text tabs（flex1、active bg3+底部2px accent、min-height32、12px）；最终稿是276×36左对齐分段胶囊，active accentSoft+accentLine+24×2小下划线、13px、圆角7。键盘/roving tabIndex/aria-selected/controls/labelledby、190ms ease-out±8px、prefers-reduced-motion 语义保持源码对齐，需CSS按最终稿精修。
+4. **主操作层级**：源码本地「导出加密文件」为 accent primary，云端「上传当前数据」为 ghost；最终稿把两端各自最常用主操作定为一个实心 accent（本地导出、云端上传），其它按钮ghost/文字弱化；保存密码/已保存小点仅少量 accent。
+5. **文案精简**：最终稿页头副标题更短、密码紧凑说明/右上弱提示为设计精简文案；源码 locale 为较长原文。若采纳需同步 zh-CN/en-US，语义不降低（已保存可复用/必填规则保留）。
+6. **活动与恢复确认**：活动区源码共享且可包含空态/错误/Max6；最终稿只画两条默认安静 fixture作页脚。恢复确认仍由 preview.source 条件内联于各自 tabpanel，不改归属；本轮仅不在最终默认稳态画展开块，旧 `XlOEf`/`zKRSb` 保留完整参考。
+
+**导出预览文件（本轮已生成）**：以 Pencil 最终节点 `XLhER` / `WewQD` 原生1280×900 RGBA截图为基础，用 Pillow Lanczos 1.5× 导出并轻微锐化，最终为 **1920×1350 RGB PNG**（高清展示尺寸，实际画布仍1280×900）。路径相对仓库根：`build/preview/backup-tabs-redesign/backup-local-tab.png`（**560429 bytes**）、`build/preview/backup-tabs-redesign/backup-cloud-tab.png`（**529250 bytes**）。已逐张目视回读：无溢出、无遮挡/重叠、文字在卡内，底部页脚完整；只用 dav.example.com、ops、固定fixture时间/大小/文件名与 `<备份目录>`，不含真实IP/密钥/明文。未删除任何旧文件。
+
+**统计**：新增 `XLhER`162 + `WewQD`165 = +327；canonical `F4mDIa` **17 frames / 2366 nodes**。全库 **14 pages / 104 frames / 16462 nodes**（不含 document 根；含根16463），ids16463无重复。旧 `XlOEf`/`zKRSb` 保持177/181不变，其它页面未动。源码/locales/测试未改，未提交git。待办仅为上述设计→源码同步清单，设计稿交付完整。
+
+### 3.25.1 备份最终稿第二轮精修 · 比例 / 凭据条 / 信息节奏 / 对齐 / 微交互（2026-12-28）
+
+**原则**：保留已认可方向——Tab 顶部置顶、一体内容面板、已保存紧凑凭据条、本地/云端互斥、深色中性克制；不重建帧、不换最终 ID。直接精修 **`XLhER`**（本地）与 **`WewQD`**（云端），仍 1280×900 @`F4mDIa` `(0,4980)` / `(1344,4980)`。仅修改 `UI/UI.pen`、本文档并重新导出预览，未改源码/locales/测试/git。
+
+**0. 帧计数变化**：`XLhER` 162→**163 nodes**（新增细分隔线 `wW6p4`）；`WewQD` 仍 **165 nodes**（全部是既有节点 Update/重新定位）。两帧全命名、无匿名、最小字号 **11px**。旧 `XlOEf`177 / `zKRSb`181 等历史帧未动。
+
+**1. 顶部 Tab 与一体化 header：更有分量但克制**
+
+- 主面板 `dqEXU`/`wdAX2` 仍 @main `(40,104)` 840×716 radius14；投影从 blur40/y16/50% 减为 **offset y12、blur32、#00000040**，更轻；header底线 `G308pf`/`xsMqW` 从 y57 → **y63**，下方活动 panel `Hafdo`/`o2vXSG` 从 y58 h560 → **y64 h554**（底部仍到 surface y618，共享 footer不变）。
+- 顶部 segmented rail `O9iNK`/`Sw3ls` @surface `(24,10)`：从 276×36 → **420×44**，`$bg`+`$border` radius10→**12**，明显成为 header 的主体而非左上小胶囊，右侧保留安静留白。
+- 两段严格等权：本地 active `OqdYb` @rail `(4,4)` **204×36**（radius9，accentSoft+accentLine）、未选 `qPLqE` @`(212,4)` **204×36**；云端 active `NBRaQ` @`(212,4)` 204×36、未选 `YxE64` @`(4,4)` 204×36。标签均 **14px**，active textHi/600，未选 `$textDimRaised`/500，宽度固定不随字形晃动。active 小下划线 `RZT6P`/`KgI5K` 从24×2→**28×2** @active局部`(88,29)`，居中更稳。
+- 微交互标注更新 `O9iNK`/`Sw3ls`：未选 hover→`$bgHover`+textHi；pressed→`$bg3`；selected 保持 accentSoft+accentLine；focus-visible 2px focusOutline offset2（键盘清晰不靠颜色唯一）；roving tabIndex、方向键/Home/End、190ms ease-out±8px、reduced-motion 均沿用源码，设计稿仍为静态稳态。
+
+**2. 凭据条：由「大横卡」收成轻量管理行**
+
+- `Autkk`（本地）/`FUNEK`（云端）@panel `(28,20)`：**784×80 → 784×68**，留白更紧但不局促；仍 `$bg`+`$border` radius10。
+- 图标座 `x6PL6i`/`f81jVQ` @cred `(20,20)`：36×36→**28×28** radius9→**8**；shield-check `NOHR0`/`PWqw4` 16→**14px** @`(7,7)`，只作低对比 accent 识别，不喧宾。
+- 标题 `a4V77L`/`fGtdH` 从 x68 → **x60,y13**；状态小圆点 `b1wTOp`/`HgtHs` @cred `(155,22)` 5×5 accent；状态 `D0qky`/`Np1cH` @`(166,15)`「已安全保存」12px accentText/500，与标题基线舒适。副文案 `WfSmb`/`clBnG` @`(60,36)` 470×16、**11.5px、`$textDimRaised`**，比 meta 更可读但次于标题，单行不挤。
+- 右侧按钮中心对齐凭据行：`更改密码` `k8cb8`/`RD56O` @`(544,19)` **92×30** 透明+细边中性 ghost；`清除已保存密码` `EcVOI`/`QT0ZL` @`(648,19)` **116×30**，由普通灰文字改为**低对比 danger ghost**：fill `#F447470D`、细边 `#F4474750`、radius7、文字 `$redText`/500（`E6DKh`/`QYaMD` 同尺寸），清楚是操作而非说明，但远弱于主按钮。
+- 微交互标注：更改→hover bgHover/textHi，pressed bg3，focus-visible 2px focusOutline offset2，disabled弱化；清除→hover `#F4474718` 底+`#F4474780` 边+redText，pressed `#F4474724`，focus-visible 2px danger/焦点环 offset2，disabled 弱化；两按钮高30、垂直居中。仅已保存态折叠；编辑/必填语义同3.25，仍待源码同步。
+
+**3. 本地 Tab 信息节奏：开放轻列表 + 等高双卡**
+
+- **自动备份由「右卡」改开放节奏**：标题 `c1Zdo` y122；长说明 `jxddX` 从 w720→**434×54 @(28,154)**，三行清楚收在左控制列；已启用 checkbox `llPPj` y222、标签 `p99y3` y220；ghost `立即备份` `CdVDI` 从右上 `(716,122)` 移到控制行 **@`(356,214)` 96×32**，与 checkbox 中心对齐，不再与右侧列表抢右上角。状态 `hVnvp` @`(28,248)`。
+- 新增极细竖分隔 **`wW6p4`** @PL `(474,126)`、**1×140**、`$border`，轻柔分开左右两列。
+- **最近自动备份更轻**：同 node `b3GnWn` @PL `(496,126)` **316×140**，由带边框实底卡改为 **透明开放列表**（fill/stroke `#00000000`、无 radius、无重外卡）；标题 `TI810` @相对`(0,0)` 200×20、`$textDimRaised`（降一级但清晰），弱计数 `EHp0I` @`(246,1)`右对齐，同一基线；3条行框 `TKw9r`/`dviok`/`CoFDA` @`(0,32/68/104)`316×32，行距36更舒展；文件名 `ZZwK6`/`btGPd`/`D3Pvn` 12px/600/textHi，元信息 `VipfP`/`nPXFh`/`v9RHsv` 11.5px/textDim y16；细线 `cks4o`/`F0hLET` @`(0,65/101)`316×1，仅留极轻层次。
+- **本地导出/恢复等高同底**：`StbNN` 与 `K1eFOd` 从 y350 h188 → **y312、h198**，两栏 x28/428，宽384，gap16；离自动备份区/页脚更有呼吸且左右卡等高。
+- **导出卡**：标题 `Z6R9H` y18；标签 `G5wzP`/`AdtdE` y68；输入 `F1HTZ0`/`eFLvr` y90 h34；**唯一 accent 主按钮 `DDwjb`「导出加密文件」@card `(20,144)`112×34**（文字 `UccXs` h34），与右侧恢复的输入/预览底边齐平 **178**。
+- **恢复卡**：标题 `rY7ah` y18；「备份文件」`Ane3M` y57、红 `*` `gAlXR` y56、文件行 `S3XZjK` y78；「恢复密码」`lnoHG` y122、输入 `MvCeQ` y144 h34、ghost预览 `fWGI1` y144 h34，底部一致。占位文字 `u0fLhC`/`SMeZR`/`O6WQ9` 仍在166px输入内与16px右侧眼睛区留足间距，不挤压；本地仅 `gAlXR` 一枚字段红星，3个可复用密码无星。
+- 按钮状态标注：立即备份ghost hover bgHover/textHi、pressed bg3、focus-visible 2px accent/focusOutline、disabled弱灰、busy文案「备份中…」；导出accent hover提亮/pressed略深/focus-visible2px accentText offset2/disabled弱化、busy显示导出中…；预览ghost hover/pressed/focus/disabled（预览中…）；选择本地备份同ghost规范。输入 hover边微亮，focus-visible accent边+焦点环，disabled弱化。共享活动页脚 `b881m` 仍 @surface `(0,618)`840×98安静两行，底部无截断。
+
+**4. 云端 Tab 平衡与对齐**
+
+- WebDAV 标题 `rwxvr` y126→**122**，说明 `GEApX` y154→**150**，右侧 ghost `J5MdS`「保存 WebDAV 地址」132×32、`k62Lg`「测试 WebDAV」104×32 从 y122→**118**，标题/按钮中心线同在 y134；四列标签/输入保持基线，地址红星 `zFCdP` @PL`(125,189)`，URL/用户名/可选登录密码/远端目录仍 `$bg3`+`$border` radius6 h34，输入内边距12、eye距右边约12，无碰字。
+- 上传与恢复：两个复用密码输入保持 @y344 w250，右侧 **`L6KXfT` accent「上传当前数据」与 `LaWiV` ghost「刷新远端列表」改为 y344、h34**（文字 `ex7zp`/`ihdQd` h34），与输入等高同底；主按钮唯一实心accent，刷新ghost。标签 `gyH3n`/`nPGy9`、占位 `rfLRz`/`Af2LH` 无星、间距一致。
+- 远端列表整体上移4px留底部呼吸：顶部线 `ULFyp` y392；行 `pmRdi`/`e0HyM`/`QTyWT` 改 @PL`(28,404/450/496)`、784×44；行细线 `J17gJv`/`Zzos8` @y450/496；文件名12px/600 textHi，元信息11.5px/textDim y21；右侧预览按钮 `ZDyVE`/`z09Jbw`/`J1U1r` 统一164×30 @行内`(620,7)`右对齐、等宽文案居中，最后一行底540，panel底618前14px + 页脚分隔，完全可见。
+- 微交互：保存/测试ghost hover bgHover+textHi、pressed bg3、focus-visible2px focusOutline offset2、disabled弱化；测试busy→测试中…。上传accent同导出accent规范，busy=webdav-upload→disabled+上传中…；刷新ghost busy→刷新中…；三预览ghost busy=webdav-preview:path→disabled；输入focus/hover/disabled同本地；清除危险ghost规范两端一致。云端仅 `zFCdP` 一枚字段红星，2个可复用密码占位无星。
+
+**5. 统一细节规范（供后续前端精修）**
+
+- **字体层次**：一级页标题24/600 textHi；section主标题（自动备份/WebDAV备份/上传与恢复）15/600 textHi；子卡标题（本地导出/恢复）14/600 textHi；字段标签12.5/500 textDimRaised；正文/说明12 textDim；文件名/强调值12/600 textHi；元信息/占位11.5 textDim；弱提示11.5 textDim；已保存状态12 accentText/500。最小11px，英文/长 locale 允许说明换行 but 不缩到11以下。
+- **形状/边线**：主 surface radius14，外层轻影；凭据条 radius10；浅内嵌字段卡 radius10；输入/按钮/ghost radius6-7；选中段 radius9、轨道radius12；边框统一 `$border`，danger ghost 例外用低透明红；无渐变、无彩底大卡。accent 只用于 active段淡底/小下划线、凭据小点/图标、唯一主操作按钮；绿色只用于弱活动成功小点。
+- **状态矩阵**：普通ghost：default透明细边/text，hover bgHover+textHi，pressed bg3，focus-visible2px focus-outline offset2，disabled opacity/弱化；accent主按钮：default accent/onAccent，hover提亮，pressed略深，focus-visible2px accent环，disabled弱化，loading显示进行中…并disabled防重；danger ghost：default淡红透明+珊瑚边+redText，hover加强红底/边，pressed更深，focus-visible2px危险色焦点环，disabled弱化；输入：default bg3+border，hover边微亮，focus-visible accent边/焦点环，error用danger边+下方错误，disabled弱化；原生checkbox角色switch：checked accent，focus-visible外环，disabled弱化；所有busy/错误仍以真实源码语义为准。
+- **窄屏/长文（待代码响应式同步）**：1280参考宽主面板840；更宽时内容不应无限拉长（max-width约840-960，左对齐），更窄时 surface 宽度随剩余视口自适应。顶部rail `width:min(420px,100%)`，两段 `flex:1 1 0; min-width:0`，文字不换行居中，防英文locale撑歪。自动备份双区在可用内宽 <700px 时由左右两列改上下（说明/开关/按钮先，最近列表后，竖线隐藏）；本地导出/恢复两卡在 <820px 可改单列，等高自然取消但按钮仍底部对齐。WebDAV四列 <820px→两列、<520px→单列，保存/测试按钮可换行；上传/恢复输入与按钮 flex-wrap 下一行时按钮靠右或均匀间距，保持主按钮不缩小到34px以下。长文件名/远端名用 `min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap` 并保留 title工具提示；说明/locale长文允许换行、不截断必要信息；按钮文案英文变长时允许宽度增长或换行，不溢出卡。整页自然纵向滚动，底部留白/页脚不可被截断或盖住；不使用嵌套滚动劫持。实际实现若与理想响应式不同以后续CSS验收为准。
+
+**6. 导出文件（覆盖为第二轮精修）**：保留第一轮副本 `build/preview/backup-tabs-redesign/backup-local-tab-v1.png`（560429 bytes）与 `backup-cloud-tab-v1.png`（529250 bytes）。最终 `backup-local-tab.png` 与 `backup-cloud-tab.png` 已用 Pencil 精修后原生1280×900渲染经Lanczos1.5×+轻锐化覆盖，均 **1920×1350 RGB PNG**：本地 **566453 bytes**（sha256 c8ca84e3…df5e7），云端 **529556 bytes**（sha256 507b8f31…c603）。已分别目视回读高清最终图：tab/凭据/自动备份/等高双卡/云端列表/弱页脚全部完整，无截断、重叠、溢出或明显空洞；脱敏仅dav.example.com、ops、fixture时间/大小/文件名/路径，无真实IP/密钥。
+
+**统计**：canonical `F4mDIa` **17 frames / 2367 nodes**（本轮+1仅本地细分隔线；`XLhER`163、`WewQD`165；旧 `XlOEf`177、`zKRSb`181等保留）。全库 **14 pages / 104 frames / 16463 nodes**（不含document根；含根16464），ids16464无重复。待代码同步差异仍同3.25（顶部Tab实现位置/折叠凭据/精修样式与文案/云端主按钮），本轮只精修设计。
+
+### 3.18.2 AI 写操作确认卡最终稿 · 默认紧凑可滚动列表 + 按需展开脱敏参数 + 固定 footer（2026-12-28）
+
+**问题与目标**：旧 `bEadB`（112 nodes @`i3I9D` `(1344,2988)`）默认把整段多行 JSON 铺在每项里，长参数让卡片铺满页面、列表不能滚、取消/确认被挤出视口。旧帧原样保留为历史问题对照（仅作旧稿展示）；本轮新增两个最终稿，保留深色克制、非 modal 内联确认卡：**默认只显示紧凑标题/内部名/一行可读摘要/右侧查看参数**；卡片受控高度、中间列表滚动、footer 始终固定。只改 `UI/UI.pen`、本文档与预览PNG，不改源码/locales/测试，不提交git。
+
+**实现依据（最终回读 14:42）**：`src/components/AiAssistantView.tsx` mtime14:42:40、88081 bytes；`AiAssistantView.css` mtime14:37:24、51281 bytes；`zh-CN.json` mtime14:36:45、148151 bytes / `en-US.json` 153385 bytes；`src/lib/aiToolArgsSummary.ts` mtime14:37:33、6972 bytes；`ai/tools/*.json` 真实工具标题。核心滚动/折叠/摘要/固定footer已在源码落盘，视觉精修与小部分设计增强差异见下。
+
+**新增最终帧（页面 `i3I9D`「AI 助手与全局变量」，1280×900）**
+
+| Frame | node id | 坐标 | 节点数 | 说明 |
+| --- | --- | --- | ---: | --- |
+| `AI 助手 · 写操作确认 · 默认紧凑（可滚动列表 / 固定 footer）` | **`UVhYf`** | `(0,3984)` | **137** | 首屏3项全收起、第4项在外层滚动下方；列表滚动条+固定footer |
+| `AI 助手 · 写操作确认 · 展开脱敏参数（只读代码区内部可滚）` | **`RYug4`** | `(1344,3984)` | **141** | 第1项展开只读JSON，外层列表与内层pre两级滚动，footer仍固定 |
+
+两帧全部节点命名、无匿名、最小字号 **11px**、id唯一。保留侧栏/AI页头/用户气泡/只读trace/composer；`bEadB` 等所有旧帧保持历史。`i3I9D` 由11帧1741节点 → **13 frames / 2019 nodes**。
+
+**一、默认紧凑态 `UVhYf`**
+
+- 背景：用户气泡 `jlONy` @`(632,116)`560×48，正文 `VEG4s` 更新为 fixture 请求「把预发和生产连接的访问密钥字段绑定到对应全局变量，先给我看预览」；助手只读 trace `jV75K` @`(272,196)`760×132保持，明确「写操作尚未执行，请你确认后我再继续」。composer `ayvne` @`(312,738)`840×144 保持可见，等待确认时发送busy/disabled；**无任何遮罩、无 modal**。
+- **卡片 `LgHHY`** @根 `(272,340)`、**920×388**（43 nodes），`$bg2`+低透明amber细边 `#D8B36A99` radius12、轻投影、clip。388px ≤ 实际 `.ai-tool-confirm { max-height: min(46vh,430px) }`（900高时414px），距 trace/说明12px、距 composer10px；不挤没/遮住输入区。宽920与最终CSS `margin:0 max(22px,calc((100% - 920px)/2))` 对齐（旧稿760偏窄）。
+- **固定 header**（不滚）：amber `circle-alert` `TZd6W` @卡内 `(20,17)`16px（唯一明显暖色描边/图标，不铺告警大底）；标题 `kYOHw`「AI 请求执行写操作」14.5px/600 textHi @`(44,14)`；小amber圆点 `Z74Dm`+弱状态 `MwrDA`「尚未执行」@`(196,16)`（设计保留旧稿清楚等待状态）；右弱计数 `N5eDhU`「4 个待确认操作 · 可展开查看参数」11.5px textDim 右对齐。真实 `confirmMeta` 文案精确，动态count=items.length；最终TSX header本身只渲染icon+title+meta，「尚未执行」圆点/文字为设计保留的语义增强（见差异）。
+- **可滚动列表区 `y040H0`** @卡内 `(20,48)` **880×274**，透明、clip；`role=region aria-label="待确认操作列表（可滚动）" tabIndex=0`，实际CSS `overflow-y:auto; overscroll-behavior:contain; border-radius:4px; focus-visible outline2px offset -2`。内容4×84+3×8=360px，视口274 → 可滚86px；滚轮/触控/键盘（聚焦后方向/PageUp/PageDown/Home/End）由浏览器原生滚动，滚到边界不穿透到消息区；card外层overflow hidden，不让列表顶掉footer。
+- **右侧滚动条**：轨道 `hboE9` @卡内 `(882,50)`6×270 `#343C46` radius3；滑块 `a0YNb` @同顶、6×205 `#6B7886` radius3。仅示意原生纵向滚动条，实际平台会绘制系统/样式滚动条；低对比但可见，表示还有第4项待滚。
+- **待确认项（4个 fixture，全部默认收起）**：每个 `li.ai-tool-confirm-item` 856×84、@列表 y0/92/184/276，`$bg3`+`$border` radius8，内边距模拟6/8但行高更舒展；标题13/600 textHi @`(16,15)`，内部名等宽11.5 textDim 同行（标题后14px），一行摘要12 textDimRaised @`(16,42)`；右侧按钮统一 `(724,27)`116×30。`title` 与 `summary` 的 title属性/aria-label=参数摘要注意见context。
+
+| # | 可见性/节点 | 标题（真实工具title） | 内部名 | 默认摘要（来自已脱敏displayArgs） | 查看按钮 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 首屏可见 `lLMAO`；标题 `F5EJt` | 批量绑定全局变量到连接字段 | `g29V05` `bind_variable_to_connections` | `B5MtN7` `variableKey="access-id-prl" · 20 个连接 · 字段 accessKeyId` | `WGqQ8` aria-expanded=false |
+| 2 | 首屏可见 `nrKS1`；标题 `x7d3pt` | 批量绑定全局变量到连接字段 | `ZiuZr` 同上 | `vDFRn` `variableKey="access-secret-prl" · 8 个连接 · 字段 accessKeySecret` | `h60LWr` aria-expanded=false |
+| 3 | 首屏可见 `y1dnqN`；标题 `yHSNZ` | 新增或修改变量 | `aakcC` `upsert_connection_variable` | `FIkMc` `key="access-audit-token" · 敏感值已隐藏` | `qPAsw` aria-expanded=false |
+| 4 | 外层滚动下方 `E9lyk`；标题 `xm5EL` | 批量更新连接非敏感字段 | `k1xECo` `batch_update_connections` | `wm4gy` `4 项更新 · 字段 defaultNamespace, timeoutMs` | `CatEz` aria-expanded=false |
+
+  前两项是同一工具的不同 variableKey/目标字段；第3项带敏感标记的 upsert 摘要只显示“敏感值已隐藏”，绝不输出值。第4项在DOM和内容高度里真实存在但首屏视口外，避免整屏只放2行造成空洞，同时证明滚动条不是装饰。
+- **查看参数按钮（默认）**：中性透明细边ghost pill，`chevron-down`14px（`aria-hidden`）+文字「查看参数」12px/500 textDimRaised；`aria-expanded=false`、`aria-controls=ai-tool-confirm-args-{index}`。hover→bgHover/textHi；pressed→bg3；focus-visible→2px focusOutline offset2；键盘Enter/Space/点击均可切换，仅切换本项，不触发确认/执行/网络。
+- **固定 footer**：顶部分隔线 `RWRCg` @卡内 `(20,326)`880×1 `$border`；`Zbxnx` `.ai-tool-confirm-actions` @`(20,338)`880×36，透明、不随列表滚动。右下中性ghost `zktNS`「取消」80×36 @footer `(664,0)`（文字 `q7GHR4`），右侧accent实心 `SaVWP`「确认执行」124×36 @`(756,0)`（文字 `A0CEOc`）。取消不执行任何pendingWrites、不改数据；确认只执行本次展示的items对应写工具，结果回传模型继续汇总并记审计；绝不自动确认后续写操作。按钮hover/pressed/focus-visible/disabled/防重复提交写在context。
+
+**二、展开参数态 `RYug4`（同一信息架构、同一 geometry）**
+
+- 新帧背景与默认态对应：请求正文 `mBn1Q`，composer `VGgPw` @`(312,738)`仍可见；确认卡 **`jZwo3`** @`(272,340)`920×388（47 nodes），header/footer位置、宽度、圆角、阴影同默认，保持固定可点。header ids `MFBI5`/`L7pTKk`/`OJ0tK`/`Ugai0`/`ksCgh`。
+- 外层滚动区 `CDWu2` @卡内`(20,48)`880×274 role=region/tabIndex0同默认；第一项 **`uFYCU`** @列表`(0,0)`856×**270** 已展开（`aria-expanded=true`），标题 `HK0h4`、内部名 `bXtOH`、摘要 `CgZ2x` 位置不变。右侧按钮 `Q1DlN` @项内`(724,27)`116×30变为描边accentLine、文本textHi；`chevron-up` `i3SC6E` accentText +「收起参数」`Botij`，aria-expanded=true；再次点击立即折叠回84px行，不重置确认选择、不提交。
+- **只读代码区 `JGpLp`** @第一项内 `(16,70)`、**824×180**，`$bg`+`$border` radius6 clip；context/pre `id=ai-tool-confirm-args-0`、`role=region tabIndex=0 aria-label="批量绑定全局变量到连接字段 的参数"`、`max-height:180px; overflow:auto; overscroll-behavior:contain`；focus-visible 2px focusOutline offset-2。只读文本 `z0K5ry` @pre`(14,8)`782×2116：由 `formatToolArgsJson(item.displayArgs)`（即 `JSON.stringify(...,null,2)`）生成的125行/2136字符fixture，顶层 `variableKey:"access-id-prl"` + `bindings`20条（`conn-prd-nacos-01…14`、`conn-pre-nacos-01…06`，均为fixture ID；每条 `fields:["accessKeyId"]`）。首屏仅见约前1条多行的开头，滚轮/键盘可继续读余下绑定。无任何实际口令/令牌/密钥值；其他敏感字段按 `redactAIToolArgsForDisplay` 递归替换为`••••••`（第3项实现）。
+- **两级滚动独立**：内层pre轨道 `FjHOD` @pre`(812,8)`5×164 `#343C46` radius2.5；滑块 `zRkmU` @同顶5×28 `#6B7886`（原生OS绘制的thumb可更小，设计用最小可见高度28示意位于顶部；滚动只动代码区）。外层轨道 `j9JOS` @卡内`(882,50)`6×270、滑块 `QLRzm` 6×**138**（内容约546/视口274）始终显示外层位置，外层滚时不移动内层内容相对位置，footer `s75jQ`/分隔线 `eX4Fg` 不参与滚动。
+- 其余3项 `cE5Eq` y278、`riKKT` y370、`w69n9j` y462仍默认折叠在外层滚动下方；外层滚动后保持收起，只有用户点各自的查看参数才展开。footer ids `CrIL1`取消/`i5ky7`、`hJZvE`确认/`td9iw`。
+
+**三、实现对应（最终源码）**
+
+- **数据流**：模型返回 toolCalls 后，只读工具自动执行；写工具解析/权限检查后用 `redactAIToolArgsForDisplay(call.name,args)` 得 `displayArgs`，收集 `pendingWrites: PendingToolItem[]`，每个 item 新字段 `summary: summarizeAIToolArgs(call.name, displayArgs, t)`；`PendingToolConfirm {items}` 驱动整张卡。真实工具标题来自 `ai/tools/*.json`：batch bind「批量绑定全局变量到连接字段」、upsert「新增或修改变量」、batch update「批量更新连接非敏感字段」。
+- **摘要器** `aiToolArgsSummary.ts`：只从已脱敏displayArgs提取，safeScalar去控制符/折叠空白/单值≤48字符，uniqueFields≤6个（多出…），总摘要≤180字符，parts用` · `连接。bind_variable_to_connections=`variableKey="…" · N 个连接 · 字段 …`；upsert_connection_variable 在敏感标记为真时→`敏感值已隐藏`，敏感标记为假时→`变量值已省略`；batch_update_connections=`N 项更新 · 字段 …`；未知schema则顶层key名+字符数，无参数显示无参数，绝不默认输出完整JSON/敏感值。
+- **展开状态**：`expandedConfirmArgs: Record<string, boolean>`，key=`${call.id}-${item.index}`；按钮 `aria-expanded={expanded}`、`aria-controls=ai-tool-confirm-args-${item.index}`；chevron `.is-open`在 `transform:rotate(180deg)`、`transition: transform 150ms ease-out`。点击只 `setExpandedConfirmArgs(prev=>({...prev,[key]:!prev[key]}))`，同一时刻可多项独立；无高度/淡入动画，DOM即时增减，不做进度假动画。pre只有expanded才渲染：`id`同上、`tabIndex=0 role=region aria-label=t(ai.tools.argsAria,{title})`，只读展示`formatToolArgsJson(displayArgs)`。
+- **重置/确认/取消**：每次 `pendingToolConfirm` 变成新组，effect重置 `expandedConfirmArgs({})` 并把外层 `confirmScrollRef.current.scrollTop=0`，继承旧展开/滚动位置问题已解决；清空对话/关闭等也清展开。`resolveToolConfirmation(confirmed)` 清pending/expanded并resolve内存Promise：确认顺序执行当前items（confirmed:true），取消不执行任何写handler并回 `cancelledResult=用户取消执行`，trace标已取消；卡片不落盘、不自动确认后续新写请求。
+- **滚动/焦点**：`.ai-tool-confirm` flex none column gap8 max-height min(46vh,430px) overflow hidden，仅 `flex:none` header/footer与 `flex:1 1 auto; min-height:0` scroll组成；`.ai-tool-confirm-scroll` overflow-y:auto overscroll-behavior:contain border-radius4，focus-visible outline2 offset-2；pre max-height180 overflow:auto overscroll-behavior:contain white-space:pre-wrap overflow-wrap:anywhere，focus-visible outline2 offset-2；footer actions flex:none justify-end flex-wrap gap8 padding-top6 border-top。长参数只增长内部scroll content，不增加外层卡实际高度，不挤出按钮/composer。
+
+**四、设计稿与最终源码的已知差异（待代码同步，仅标注不改代码）**
+
+1. **参数查看按钮位置**：目标/设计稿把「查看参数/收起参数」放每行右侧，形成稳定扫描列；最终CSS当前 `.ai-tool-confirm-args-toggle { display:inline-flex; margin-top:4px }` 且DOM在summary之后普通流内，实际视觉可能位于摘要下方左对齐而非右侧。建议改成行内grid/绝对右侧或给行预留右栏，保留aria-expanded/chevron语义。
+2. **footer视觉顺序**：用户要求与设计稿为右下「取消(ghost)在左 → 确认执行(accent)在右」；最终TSX DOM当前先`.ai-tool-confirm-ok`再`.ai-tool-confirm-cancel`，CSS `justify-content:flex-end`且未见order规则，实际浏览器可能显示确认在左/取消在右。建议交换DOM或CSS order与设计一致；功能/ARIA/回调不变。
+3. **header状态**：最终TSX已删除旧`尚未执行`独立节点，仅warning icon+title+右meta（`confirmMeta`真实count文案）；设计稿保留小amber点+「尚未执行」作为等待状态提示，可选同步为locale/节点，不改变语义。旧副文「确认后才会执行…」不再在卡内，由trace中间说明承担。
+4. **样式精修**：源码卡radius8/padding10 12/边框var amber、item padding6 8 radius6、font11/12等较紧凑；设计稿卡radius12/轻影/低透明amber细边/920×388、item84px高/radius8/标题13/摘要12/ghost查看按钮统一右侧，均为更精致的视觉目标，保持结构/状态/滚动约束一致即可。
+5. **动效与减少动态**：源码仅chevron旋转150ms ease-out，无卡片展开高度动画；现有`@media(prefers-reduced-motion:reduce)`只覆盖`.ai-pending-dots i`，未覆盖本chevron。设计目标：尊重减少动态时应把chevron transition/transform降为即时无旋转动画；该增强待代码补齐。高亮/滚动为原生即时，无花哨入场。
+
+**五、窄/矮视口与溢出备注**：高度受 `min(46vh,430px)`约束；例如高度600px浏览器→276px卡上限，header/footer固定占用后中间scroll更短但仍可滚，footer按钮不消失；极窄桌面窗口宽<920时左右margin退到22px、卡宽100%-44，标题/内部名可换行，摘要overflow-wrap:anywhere，footer按钮可flex-wrap下一行但保持右对齐；pre长行pre-wrap+anywhere避免横向撑破，内部仍有overflow:auto/contain。composer始终在卡下方flex列流中，不叠盖；若总视口极矮由外层消息区消费/滚动，不能把footer推离卡底。整卡不嵌套在消息滚动区内部，避免被长消息卷走；重开新组回顶并全收起。源码当前媒体查询未涵盖chevron减少动态，已在差异列明。
+
+**六、脱敏与导出**：本稿仅 fixture：变量名access-id-prl/access-secret-prl/access-audit-token、连接ID conn-prd-nacos-01…14/conn-pre-nacos-01…06、字段accessKeyId/accessKeySecret/defaultNamespace/timeoutMs；没有真实IP、真实密码/Token/私钥或明文凭据。第3项仅显示“敏感值已隐藏”，JSON展开只展示第1个不含敏感值的bind参数。预览PNG已导出（原生1280×900 Pencil渲染→Lanczos1.5×轻锐化，1920×1350 RGB PNG）：`build/preview/ai-tool-confirm-redesign/ai-tool-confirm-compact.png` **471892 bytes**（UVhYf），`build/preview/ai-tool-confirm-redesign/ai-tool-confirm-expanded.png` **421387 bytes**（RYug4）。两张均已目视/回读确认header、列表、固定footer、composer完整无重叠截断。
+
+**统计**：新增 `UVhYf`137 + `RYug4`141 = +278 nodes、+2 frames；AI页 `i3I9D` **13 frames / 2019 nodes**。全库 **14 pages / 106 frames / 16741 nodes**（不含document根；含根16742），ids16742无重复。旧`bEadB`112及其它AI/设置/备份帧保持历史不动（旧问题默认整段JSON铺开/按钮出视口已由新最终两帧解决）。源码/locales/测试未改、未提交git；待代码同步仅为上述视觉/顺序/减少动态增强，核心修复已落盘。
+
+### 3.18.3 AI 会话标题 · 根据最近聊天生成短标题 + 重新生成 + 生成中态（2026-12-28）
+
+**目标**：历史会话标题改为由 AI 根据最近聊天内容总结的概括性短标题（不再把原始长问题截断当标题），内置首轮/周期/legacy升级/手动保护/force重新生成策略；侧栏每项新增「重新生成标题」小图标，展示生成中不跳布局的弱状态。只改 `UI/UI.pen`、本文档并导出预览，不改源码/locales/测试，未提交git。
+
+**实现依据（15:04最终回读）**：`AiAssistantView.tsx` mtime15:04:22、92643 bytes；`AiAssistantView.css`15:03:40、51810；`src/lib/aiConversationTitle.ts`15:04:22、33005；`src/store/aiConversations.ts`15:01:26、37730；`zh-CN.json`/`en-US.json`15:03:03新增 `ai.history.regenerateTitle/regenerateTitleAria/titleGenerating/titleRegenerateFailed`。核心策略、串行调度、UI按钮和spinner均已落盘。
+
+**新增最终设计帧**：`AI 助手 · AI 标题与标题重生成（历史会话侧栏）`，新 node id **`RS1lM`**，**1280×900 @AI页 `i3I9D` `(2688,3984)`，275 nodes**，全节点命名、无匿名、最小字号 **11px**。以旧侧栏帧 `wWY1H` 为壳副本：保留左侧主导航184、AI页头、用户气泡/配置差异摘要/折叠思考/Markdown/快捷提示/composer；只重建历史栏（旧 `wWY1H`246节点原样保留历史，不改）。AI页现 **14 frames / 2294 nodes**。
+
+**一、侧栏结构与节点**
+
+- 历史栏 `Aj0ep` @根 `(184,80)` **256×820**、`$bg2`、右边线 `Y27RZs`，共126节点。顶部唯一accent主按钮 `r19v46`「＋ 新对话」@栏内`(16,16)`224×38 radius8，plus `kFdyL`+文字 `TsTDg`。分区标题 `Uet3U`「最近会话」@`(20,69)`11px/600 textDim；弱计数 `a4RkBG`「12」右对齐。
+- 列表 `sqQAS` `role=list aria-label=历史会话列表 tabIndex=0` @栏内`(0,94)`**256×636** clip，context：`overflow-y:auto; overscroll-behavior:contain`、focus-visible outline2 offset-2。12项，每项 x16 w224 h56、间距2、内容高 **694px**，首屏完整显示前11项，第12项 y638在滚动下方；右侧低对比细轨 `VJ1ui` @`(248,96)`4×632 `#343C46`，滑块 `eFPny` 4×578 `#6B7886`（原生平台滚动条可淡入淡出）。
+- 列表为上下导航/选中区，不把原始用户长问题当标题；右侧主聊天保留旧帧深色摘要/思考/Markdown，用当前 active 会话「对比生产配置差异」对应。
+
+| # | 行 node id（@list y） | 标题 node id / 可见标题（AI总结fixture） | 弱meta | 状态 |
+| --- | --- | --- | --- | --- |
+| 1 | `o7HVfh` y0 | `PlZju` 对比生产配置差异 | `S8Ciso` 今天14:32 · 8条消息 | **active** `$bg3`+左2×56 accent条 `p9jkc`；标题textHi/600 |
+| 2 | `YG6BP` y58 | `OGErb` 排查预发 Nacos 鉴权 | `rpKyD` role=status：spinner `xH1uv` + `dtltt`「正在生成标题…」 | **生成中 fixture**（行可hover）；标题位置不变，只换meta弱状态；仅重新生成禁用 |
+| 3 | `fdrQY` y116 | `nyUFX` 全局变量批量绑定连接 | `AmzyQ` 昨天18:45 · 12条消息 | normal |
+| 4 | `b3xeMM` y174 | `K1Jmu` 检查发布前配置风险 | `FNz50` 昨天16:20 · 6条消息 | normal |
+| 5 | `noVxK` y232 | `GdpKV` Apollo 限流配置对比 | `R6zam` 12月23日 · 10条消息 | normal |
+| 6 | `YffXs` y290 | `KgZme` 测试环境变更预览 | `i5dKUF` 12月22日 · 7条消息 | normal |
+| 7 | `a1yXi` y348 | `nv1p0` 排查 Consul 健康检查 | `k7Pqc` 12月21日 · 10条消息 | normal |
+| 8 | `zrGHY` y406 | `i14GT` 解释发布被阻止原因 | `m0ZZd` 12月20日 · 4条消息 | normal |
+| 9 | `e3jF5j` y464 | `R9hiJ` SSH 隧道主机密钥确认 | `snhAJ` 12月19日 · 6条消息 | normal |
+| 10 | `tH1iR` y522 | `FOfrj` 优化对比忽略规则 | `XKwVm` 12月18日 · 11条消息 | normal |
+| 11 | `K6n2Y` y580 | `cw1Ae` 分析操作历史失败记录 | `IWqlN` 12月17日 · 5条消息 | normal，首屏最后完整行 |
+| 12 | `vgxwl` y638 | `v7ABd` 整理本周配置巡检摘要 | `QM7W3` 12月16日 · 7条消息 | normal，外层滚动后可见 |
+
+  标题均12.5px单行 w132、text/textHi（active600）；context标注 `title=完整标题`、CSS实际 `overflow:hidden;text-overflow:ellipsis;white-space:nowrap`；截图逐行确认无换行重叠。所有时间/消息数为fixture。
+- **每项右侧三操作**（同组对齐，行内 y16、24×24、radius4、透明底；位置固定）：
+  1. **重新生成标题** @x148：lucide `refresh-cw`13px，对应TSX真实双环箭头；`ai-history-retitle-btn`，`aria-label="重新生成标题：{完整标题}"`、`aria-controls`不涉、`disabled={sending || titleStatusBusy}`。首行 `yFHp9`，第2生成中行 `RU5Vi` 的图标 `l7CyK` 以暗灰 `#57616C` disabled；其余行同结构各一枚（共12）。点击 `stopPropagation` → `handleRegenerateTitle(id)` → `refreshAIConversationTitle(id,{force:true,reason:"manual"})`；即使 titleSource=manual也显式覆盖，成功后store转回auto并记录新计数/时间。
+  2. **重命名** @x172：lucide `pencil`13px，`aria-label="重命名会话：{标题}"`；首行 `Ipu5f`，生成中行 `Grlg0`仍可用（只有sending禁用）。点击本行切输入框（旧输入态保留）；手动保存 `renameAIConversation` 把 titleSource置manual、清除生成计数/时间，自动刷新此后永不覆盖。
+  3. **删除** @x196：lucide `trash-2`13px，`aria-label="删除会话：{标题}"`；首行 `UUeSs`，生成中行 `xzrbn`仍可用；点击就地确认，不直接删。
+  图标默认 `$textDim`低对比，生成/hover行略提亮；实际CSS操作组默认opacity0.6，item hover/focus-within升1；icon hover:not(:disabled)→bgHover+textHi，focus-visible→2px focusOutline offset-2，disabled→opacity0.35/cursor:not-allowed。节点context均标hover/pressed/focus/disabled。
+- **生成中态（第2行 `YG6BP`）**：背景 `$bgHover` 表示可hover/聚焦的活动行，标题 `OGErb`「排查预发 Nacos 鉴权」保持 x12 y8 w132 h18；原消息数位置 x12 y30 h16 改由 `rpKyD` 同高同宽弱状态占用，`role=status aria-label="正在生成标题…"`：小 `loader` spinner `xH1uv` 约10-11px accentText @状态内`(0,3)` +文字 `dtltt`「正在生成标题…」11px textDimRaised。标题不移动、行高不增长、操作组位置不变；只禁 `RU5Vi`重新生成防重入，重命名/删除可用，点击标题仍可切换会话，不阻塞 composer/发送。实际CSS spinner 10×10、1.5px环、0.9s linear infinite；`prefers-reduced-motion:reduce`设animation:none，停转但保留静态环/文案。
+- **底部注释**：分隔线 `LDvLW` y746；sparkles `pP4Du` accentText + `ZfPnF`「标题由 AI 根据最近聊天内容生成」11.5px textDimRaised；lock-keyhole `DlOIZ` + `WryyL`「历史记录仅保存在本机」11px textDim。弱化一行说明，不加彩条/大徽标。
+
+**二、标题生成与更新生命周期（`aiConversationTitle.ts` / `aiConversations.ts` / TSX最终源码）**
+
+- **存储**：`AIConversation.titleSource: "default" | "auto" | "manual"`；`titleGeneratedMessageCount?: number` 为上次AI生成时消息数；`titleGeneratedAt?: string`。新建会话 title「新对话」、source default。旧数据非法/缺失 source：标题仍默认→default；其它历史标题→legacy auto（无生成计数/时间）。清空对话重置 default并删元数据；普通消息更新不改来源，只有 `renameAIConversation` 置 manual。AI标题存储上限28 code points（远低于手动100上限）。
+- **就绪条件**：至少一条有效用户消息和至少一条带非空正文的助手最终回复；空消息/仅用户/占位空助手不触发。首轮发送成功并将最终会话落盘后，TSX调用 `notifyAIConversationCompleted(conversationId)`（fire-and-forget，异常/失败不影响聊天发送与保存）。
+- **首次生成**：source default且就绪 →自动生成；成功后写 title、source auto、titleGeneratedMessageCount=当时最新消息总数、titleGeneratedAt=ISO。
+- **周期刷新**：source auto且生成计数为有限数时，`messages.length - titleGeneratedMessageCount >= AI_TITLE_REFRESH_MESSAGE_DELTA(6)` 才再次自动刷新，约新增3轮问答；送入模型始终只截最近 `AI_TITLE_MAX_IMPORTED_MESSAGES=10` 条，不改变阈值。不是按时间轮询，也不是每条消息都请求AI。
+- **legacy自动标题升级**：source auto但缺生成计数/非有限（旧启发式按首问截断自动命名）→下次就绪通知视为待升级，自动AI生成一次并写上计数/时间；此后按每+6条刷新。旧 `autoTitleAIConversation` 兼容保留（仅 default→本地启发式 auto，不覆盖 manual/auto），UI正常发送路径使用新AI总结。
+- **手动保护/force**：source manual自动路径永不覆盖（`shouldRefreshConversationTitle`返回false、refresh即时skip manual-protected、写入前再检查）。只有用户点击「重新生成标题」以 `force:true, reason:"manual"` 才可覆盖 manual，成功后store转回 auto。写入前重新读取store：会话被删、清空、不再就绪、或生成期间被手动重命名且本次非force →放弃写入保留现状，避免旧请求覆盖新命名。
+- **失败**：AI请求失败/无有效新标题/未能写入 →不写store，旧标题、旧source、旧计数/时间保持；自动失败静默等待后续通知，可手动重新生成重试；手动失败 TSX `setError(ai.history.titleRegenerateFailed,{error})` 提示「生成标题失败：{error}」并清manualRegenerating id，不假装成功。
+- **并发/串行/切会话安全**：模块级队列不依赖React；每会话 `titleTasks` single-flight，重复通知只置 `pendingAuto` 或 `pendingForce`；全进程全局串行 `withTitleSlot`，同一时刻最多一个标题请求，避免同时打多个模型。当前任务结束重读store：pendingForce优先；pendingAuto仅在仍满足策略或有新消息增长时补跑；不凭空循环。所有写入按conversationId，生成前拍消息快照、写入前再验证同一会话仍存在/就绪/来源允许，较旧快照不会串写到用户切换到的另一会话；删除/清空使旧任务放弃。订阅 `subscribeAIConversationTitleGeneration` 让UI重新读取 `isAIConversationTitleGenerating(id)` 更新行状态；手动请求期间另以 `manualTitleRegeneratingId` 标记，结束时只清同一id。
+- **模型输入/隐私**：只取最近最多10条有效 user/assistant 最终content（忽略 apiContent/attachments/reasoning/trace），每条折叠空白截断≤800字符，以「用户：」「助手：」标注，并附只输出最新标题指令。专用系统提示：沿用对话语言，中文约6–16字/英文最多8 words，总长≤28字符，只输出一行正文无引号Markdown前缀/解释/结尾标点，不编造，不含密码/令牌/密钥；`temperature=0.2`、`max_tokens=96`。只调 `chatWithAI`，请求 `purpose:"title"`、readonly、不带tools、不读用户配置的助手systemPrompt；API Key仅provider.apiKeyRef存在时经resolveSecret临时解析放本次请求，不保存/输出/进错误文本；不写会话消息、不改updatedAt/排序、不写localStorage/审计、不console输出对话或密钥。`sanitizeGeneratedTitle` 去包装引号/标题前缀/Markdown、折空白、去首尾标点、拒绝空/泛化值并截≤28。
+
+**三、设计稿与源码对照/差异**
+
+- 已对齐：256侧栏、列表可滚、每项三按钮顺序 **重新生成→重命名→删除**、低对比0.6→hover/focus1、disabled0.35；生成中 spinner+「正在生成标题…」原位替换消息数、仅重新生成禁用；active标题高亮加左侧accent；aria-label精确 `重新生成标题：{title}`等；底部本机保存弱提示；无真实用户名/IP/密钥。
+- 设计精修差异（不改变功能语义，后续CSS可同步）：①源码标题/元信息12/11px，设计稿为更舒展的12.5/11px、行56px/radius6；active底色源码`bg3`（已对齐），旧wWY1H的accentSoft不用于新稿；②设计稿meta保留时间·消息数便于历史感，最终TSX实际只渲染「N 条消息」，时间fixture为设计补充；③设计稿增加底部「标题由AI根据最近聊天内容生成」弱说明与操作按钮的轻边框/状态级色彩，源码是纯图标；④源码 `regenerateTitleAria`已含标题，`title`按钮attribute未设，设计上下文标注title=重新生成标题作为tooltip建议；⑤源码spinner是CSS圆环，设计用loader icon静态占位并标注旋转，语义一致；reduced-motion源码已停转。
+- 旧 `wWY1H` 保留为历史长原始问句标题/仅两操作版本，不删除；新 `RS1lM` 是AI总结标题+重新生成+生成中态的最终设计参考。
+
+**四、脱敏与预览**：仅栏目fixture标题/相对日期/消息数；无真实用户名、IP、密码、Token、API Key或真实会话内容。预览PNG：`build/preview/ai-title-redesign/ai-history-ai-titles.png`，由 `RS1lM` 原生1280×900渲染经Lanczos1.5×轻锐化，**1920×1350 RGB PNG、681533 bytes**；已回读标题单行无换行溢出、三操作对齐、生成行无跳动、滚动条/底注完整。
+
+**统计**：新增 `RS1lM`275 nodes，AI页 `i3I9D` **14 frames / 2294 nodes**；全库 **14 pages / 107 frames / 17016 nodes**（不含document根；含根17017），ids17017无重复。旧 `wWY1H`246、`UVhYf`137、`RYug4`141、`bEadB`112等历史保留。源码/locales/测试未改、未提交git；核心功能已落盘，待办仅为可选CSS精修同步与最终真实界面验收。
+
+### 3.26 凭据库缺失/不可用不再阻塞 · 自包含可移植备份 + 旧指针清洗 + AI 清理弱警告（2026-12-28）
+
+> **架构更新说明**：本节记录当时「系统凭据库」阶段的数据韧性语义，历史技术细节保留。随后已切换为程序自管的本地加密应用凭据库 **app-vault**；当前文案/架构以 **3.27** 为准。自包含便携备份、旧指针清洗、AI best-effort清理、非阻断warning语义继续有效，只是来源改为应用凭据库。
+
+**背景与目标**：系统凭据库（Windows Credential Manager / macOS Keychain / libsecret 等）可能缺失、锁定或不可用。修复后：AI 变量绑定/清空连接字段仍完成；便携备份自包含可读取的凭据，读不到的只留空并给非致命 warning，不再让备份/恢复失败；旧凭据指针从备份/恢复数据中剥离；恢复不依赖原机器系统凭据库。系统凭据库仍是可选安全存储，不是备份或恢复的运行时依赖。只改 `UI/UI.pen`、本文档并导出预览；未改源码/locales/测试、未提交git。
+
+**实现依据（最终回读15:22）**：`src/lib/appDataBackup.ts`15:22:18、22787 bytes；`src/lib/appDataAutoBackup.ts`15:22:21、10107；`src/components/AppDataBackupPanel.tsx`15:22:27、48692；`src/lib/aiToolExecutor.ts`15:22:24、67211；`zh-CN.json`15:22:29、148645 / `en-US.json`153940；locale新增 `appDataBackup.unresolvedSecretsWarning` 与 per-ref `unresolvedSecretWarning`。
+
+#### 1. 备份页设计更新（保留所有最终 node id）
+
+**1.1 两个最终帧增加持久弱说明（正常成功态）**
+
+| Frame（既有最终ID不变） | 位置 | 节点数 | 新增节点 |
+| --- | --- | ---: | --- |
+| `XLhER` 本地备份（最终稿·顶部Tab） | `F4mDIa` `(0,4980)` | 163→**165** | 图标 `aXva4`、文案 `wPWCx` |
+| `WewQD` 云端备份（最终稿·顶部Tab） | `(1344,4980)` | 165→**167** | 图标 `U0JBph`、文案 `W7WhU` |
+
+- 两帧均只在页头副标题下、主面板上新增一行安静说明：`info` 12×12 `$textDim` @main `(40,84)`；文本 x59 y82 w800 h16、11.5px `$textDimRaised` @各自右内容区 `tjT7K`/`Azxbf`，内容：**「备份包自包含可读取的凭据，恢复不依赖系统凭据库；未能读取的会留空并提示，恢复后重新填写即可。」** 不改标题/顶部Tab/凭据条/自动备份/等高双卡/云端四列/footer 的既有位置，正常态不显示警告amber。
+- 说明对应实际产品语义：备份包把连接/SSH/WebDAV的可读凭据解析为包内便携内容，整包仍由备份密码加密；不含属于原机器的系统凭据指针或自动备份加密密码指针。恢复时无需原机器凭据库；缺失项恢复后手动补填即可；系统凭据库仍可选保存备份操作密码或连接凭据，但不是备份/恢复依赖。
+
+**1.2 新增弱警告状态帧 `YjY0Q`**
+
+- Frame：**`设置 · 备份 · 成功但有未读取凭据（弱警告）`**，新 node id **`YjY0Q`**，1280×900 @canonical `F4mDIa` **`(2688,4980)`**，**169 nodes**；全节点命名、无匿名、最小字号 **11px**。由精修后的 `XLhER` 完整复制后只替换页头短期反馈并让活动行容纳警告，整页其余Tab/凭据/自动备份/两卡/按钮不变、均可用；右内容 `e3oQG7` 92 nodes。
+- **成功 + 弱警告状态带 `k7upL`** @main `(40,77)` **840×24**：fill `#D8B36A12`、细边 `#D8B36A55`、radius7，取代正常态那行 info 的临时反馈位置，不覆盖标题/Tab/主任务。表现的是「手动立即备份成功但包内有2项系统凭据未读取」fixture：
+  - `xhhk5` green `circle-check` 13px @`(14,6)` + `j8wq9x`「自动备份已创建。」12px/600 `$green` @`(33,0)` w104 —— 明确操作成功。
+  - `T5eZFr` 中点分隔 `·` @`(143,0)` 12px `$textDim`；`LSaNl` amber `circle-alert` 13px @`(162,6)`；`RXwta` 12px/500 `$amber` @`(181,0)` w640：**「备份已创建，但有 2 项系统凭据未能读取，已留空；恢复后请重新填写」**（实际 `appDataBackup.unresolvedSecretsWarning`，count=2 fixture）。
+  - 不整屏红错、不把成功状态降级为failure、不阻挡或禁用导出/上传/自动备份/取消；无 modal，无阻断确认，允许继续工作，下一次动作/关闭提示恢复后即可消失。颜色只做绿色成功+amber弱警告的小面积状态带。
+- **自动备份活动记录也带 warning**：底部共享 footer `r2MAwO` 内 `QfJUR` 行改 y32 h36、仍保留绿色成功小点；活动类型 `WmIz7` y2；`e7Qcop` @行内 `(116,0)` w540 h36、11px/1.42 top：**「自动备份已创建：auto-backup-20261228T063200.000Z.csbackup 备份已创建，但有 2 项系统凭据未能读取，已留空；恢复后请重新填写」**，两行完整显示；时间 `gdnsY` y2。标题 `F3zlK5` y10 h18；第二行普通本地导出 `soPdb` 下移到 y72 h22，完整在footer内（不截底）。实际 auto lib 的成功活动 `status:"success"` + `autoBackupSuccess` + 空格 + 警告文案；警告数量随 `result.warningCount` 返回，活动状态仍成功。
+- 其它 UI 位置沿用3.25.1；未改旧 `TqPjb`/`Tdivu`/`R4pm0`/`XlOEf`/`zKRSb` 等历史帧。
+
+#### 2. 备份/恢复数据合同与源码对应
+
+- **警告模型**：`UnresolvedSecretWarningKind = "connection" | "ssh-profile" | "ssh-inline" | "webdav" | "snapshot-webdav"`；`UnresolvedSecretWarning {ref,kind?,field?,message}`。`ref`只指针标识/回退字段路径，`message`为本地化可读句（如「系统凭据 {ref} 当前无法从系统凭据库读取，备份中已留空；恢复后请重新填写」）；**不包含凭据值或底层异常详情**，回调抛错也不阻断备份。
+- **收集 API**：`collectPortableAppDataBackupPayloadWithWarnings(meta,deps)` 返回 `{payload,warnings}`；原 `collectPortableAppDataBackupPayload` 为兼容入口。正常解析失败/缺失/unsupported/不可用只追加warning并在便携副本留空，不让采集抛错；真正的加密/写盘失败才走原有failure红错路径。局部既有 inline 明文凭据会保留；不会把旧指针或密文写进包。
+- **连接小凭据**：`portableConnectionRecord` 克隆后先移除 `secretRefs`；对 `CONNECTION_SECRET_FIELDS` 中仍靠指针且无 inline 值的字段，仅接受可读的 stored pointer（namespace `connection`、owner匹配），small secret 解析成功→把明文值写到便携对象的对应字段（随后整包加密）；缺失/不可用/解析异常→该字段留空并 `kind:"connection"` warning。
+- **连接内联 SSH 大凭据**：移除 `sshSecretRefs`；`sshConfig` 内 password/privateKey/passphrase等大凭据仅接受 namespace `connection-ssh` 的可用 stored pointer，`resolveLargeSecret` 成功则解析进便携 `sshConfig`；无 `sshConfig` 可承载或指针不可用/读取失败→留空/剥离指针并 `kind:"ssh-inline"` warning。
+- **SSH 档案大凭据**：`portableSSHProfileRecord` 移除 `sshSecretRefs`，仅接受 namespace `ssh-profile` 的 stored pointer，解析进便携 `profile.config`；缺失/不可用/读取失败→留空/剥离并 `kind:"ssh-profile"` warning。
+- **WebDAV**：应用备份 `appDataBackup.webdav.password` 接受 namespace `app-data-webdav`、快照远端 `snapshotWebDAV.webdav` 接受 `snapshot-webdav`；移除各自 `passwordSecretRef`，可读则解析为便携password，否则留空并 `kind:"webdav"`/`"snapshot-webdav"` warning。用户名/URL/目录等普通配置照常保存。
+- **剥离自动备份/密码指针**：`portableAppDataBackupState` 移除 `backupPasswordSecretRef` 并强制 `autoBackupEnabled=false`——便携包不携带原机器备份加密密码指针，也不能把「自动备份已开启」带给没有该密码的目标环境。实际备份加密操作密码仍用于整包加密，不写进明文payload/日志；系统凭据库只是可选的密码安全存储和自动复用来源。
+- **恢复清洗旧指针**：`restoreAppDataBackupPayload` 先深拷贝 `validateAppDataBackupPayload` 结果，再对 connections、sshProfiles、appDataBackup、snapshotWebDAV 逐项调用剥离函数才写store/localStorage：移除 `secretRefs`、`sshSecretRefs`、`passwordSecretRef`、`backupPasswordSecretRef`；旧备份若带源机器指针且对应字段无 inline 明文，则字段清为空串，有 inline 明文则保留；恢复后的 `autoBackupEnabled` 一律 false，snapshotWebDAV同样清洗。于是即使导入旧/异常备份，也不会留下指向源机器凭据库的悬挂指针或误启用自动备份；用户需在目标机器重新填写空凭据，若要自动备份须先重新保存备份加密密码再开启。
+- **各触发路径的 warning 呈现（最终代码）**：
+  1. 本地导出：`collectCurrentBackupPayload`→`collectPortableAppDataBackupPayloadWithWarnings`；`backupSuccessMessage` 若 warnings>0 将 `${localExported} · ${unresolvedSecretsWarning(count)}` 作为成功消息，`recordActivity("local_export","success",path,message)`、`setStatus({ok:true,text:message})`、success toast；文件已写出，不抛错误。
+  2. WebDAV 上传：同样在加密上传成功后按 warnings 数量生成成功+warning消息，活动 success、status ok、success toast。
+  3. 自动备份：`runAutoBackupNow` 使用 WithWarnings 收集payload并传加密后端；返回 `{ok:true,result,path,name,retention,summary,warningCount}`。自动备份活动 type `auto_backup`、status `"success"`，message=`autoBackupSuccess` + 空格 + 警告；TSX立即备份/启用首次备份成功后 status `${successText} · ${warning}`（如「自动备份已创建。 · 备份已创建，但有…」）并 success toast；备份文件仍生成、不阻断。
+  4. 当前视觉差异：最终 TSX 仍使用既有 `.test-msg.ok` 成功文本拼接（整行success色）+ success toast，没有独立amber warning组件/按warning改色；活动行也是success绿点。设计稿 `YjY0Q` 把同一成功文本拆为「绿色成功 + 小面积 amber弱警告」，活动行仍保留成功绿点但完整附上警告。建议前端后续只加轻量 warning class/markup与 locale 原句，**不得改成阻断/失败状态**；不改数据行为。
+
+#### 3. AI 工具绑定/清空字段：凭据清理 best-effort（非致命 warning）
+
+- **清空连接凭据字段**（`update_connection` patch 中敏感字段为空串）：先从 `refs` 移除该字段指针、把连接内联值清空；旧 `deleteStoredSecret(pointer)` 失败只在 `warnings` 追加「字段 {field} 的旧系统凭据清理失败（已脱敏错误）；已移除凭据引用并清空该字段」，仍继续 `updateConnection` 落盘，返回 `clearedSecretFields`、`warnings`，审计只附 `cleanupWarningCount/cleanupWarningFields`（不含密文）。新凭据写入仍保持先写后验证，写失败回滚本次新写并报错，不因此放宽新写入的一致性。
+- **绑定全局变量到连接字段**（`bind_variable_to_connections`）：目标字段将改为 `${variableKey}` 时，旧指针**无条件从 `secretRefs` 摘除**并清除对应旧凭据引用；尝试删除旧密文只是尽力清理，缺失/不可用/失败仅在结果/顶层 `warnings` 记录「…已移除凭据引用并改为变量引用」，该连接仍 `updateConnection` 成功；每连接结果带 `clearedSecretRefs` 与可选 `cleanupWarnings`，顶层带 `warnings`。不会把旧 inline 明文或系统凭据库值自动迁移/复制为变量；只完成变量引用替换与旧指针清理。更新连接本身失败仍按既有 errors/partialFailure 处理。
+- **其它写工具一致性**：`delete_connection`/`delete_ssh_profile` 清理旧小/大凭据失败只记 warning，元数据仍删除；`update_ssh_profile` 清空旧大凭据同理摘引用、清空、落盘并返回 warnings；`bind_ssh_profile_to_connection` 旧内联SSH指针移除/清理失败不阻断绑定并返回 `cleanupWarnings`。所有警告错误文本经 `redactErrorMessage`+敏感样例替换（如 `••••••`、URL userinfo掩码），只暴露字段/脱敏原因，不泄露口令/私钥/变量值；审计仅记数量/字段。最终工具执行结果 `ok` 保持，warning 是信息性输出，由AI/用户知悉残留旧密文可能待人工清理；不把清理失败误报成主操作失败。
+
+#### 4. 预览更新与脱敏
+
+- 既有本地/云端最终预览已重导（含新的持久便携说明），旧版副本保留：`build/preview/backup-tabs-redesign/backup-local-tab.png` **595849 bytes**（sha256 a69932cd…e80d30）、`backup-cloud-tab.png` **558876 bytes**（sha256 0c45ac1d…b891f），均1920×1350 RGB PNG；`*-v2.png`为上一轮精修副本（566453/529556），`*-v1.png`更早保留。
+- 新增警告态预览：`build/preview/backup-portable-credentials/backup-partial-credential-warning.png`，**1920×1350 RGB PNG、624654 bytes**（sha256 c4db6991…1937c）；已目视确认成功绿+amber弱警告带清晰、底部两行自动备份活动完整、无截断遮挡、按钮均仍可用。
+- 仅示例变量/工具字段名、fixture时间/大小/自动备份文件名、通用占位符；无真实IP、真实口令、私钥、Token、凭据 ref 真值或明文密文。
+
+**统计**：canonical `F4mDIa` **18 frames / 2540 nodes**（既有 `XLhER`165、`WewQD`167，新 `YjY0Q`169；其余历史不变）。全库 **14 pages / 108 frames / 17189 nodes**（不含document根；含根17190），ids17190无重复。源码/locales/测试未改、未提交git。功能修复由并行代码完成；待前端同步仅为备份 warning 的独立amber视觉拆分（可选但建议），核心成功+警告语义及活动记录已落盘；无未完成设计必需项。
+
+### 3.27 凭据架构切换 · 程序自管本地加密应用凭据库 app-vault（取代系统凭据库文案）
+
+**变更摘要**：凭据从依赖操作系统凭据服务改为 **ConfScope 自管的本地加密凭据库（应用凭据库 / App Vault，storage=`app-vault`）**。本轮只同步设计稿与文档并重导预览，不改源码/locales/测试，不提交git。旧章节3.18/3.23/3.25/3.26中的「系统凭据库」是历史口径，当前以本节及最终 locale/后端实现为准。
+
+**实现依据（最终回读）**：`internal/securestore/vault.go` mtime15:38:11、21513 bytes；`internal/app/app_securestore.go`15:38:25、10328；`src/lib/credentialSecrets.ts`15:41:34、32807；`src/locales/zh-CN.json`15:41:26、148831 / `en-US.json`15:42:24、153870。最终 locale 的 `settings.credentials*`、`appDataBackup.savedPasswordHint/autoBackupDescription/unresolvedSecret*`、`credentials.*`、`ai.*`、`connection.vars*`、`about.feature5Desc` 已切到应用凭据库语义；`SettingsView.tsx` 仍消费这些既有 keys（其物理布局未变，新值自动生效）；若并行前端继续拆新面板以最终组件为准。
+
+#### 1. 自管 App Vault 架构（文档对应）
+
+- **文件**：`<DataRoot>/app-data/credentials.vault` 为 version 1 JSON，每个条目 `{nonce,ciphertext}`；`<DataRoot>/app-data/credentials.key` 为本机自动生成的32字节随机主密钥（base64保存）。小凭据与大凭据共用同一 vault；目录0o700、文件0o600，vault写入临时文件+fsync+rename原子替换。
+- **加密**：Go标准 `crypto/aes` + `cipher.NewGCM`，即 **AES-256-GCM**；每次写入随机 nonce，AAD 前缀 `confscope-vault-v1` 并绑定逻辑 namespace/ownerId/field，条目不能张冠李戴。密钥只在本机数据目录自动解锁，不要求用户另记主密钥，不调用OS钥匙串。进程内互斥串行读改写；损坏/缺密钥/密钥无效显式报错且不覆盖原文件（跨进程文件锁不在当前范围，同一数据目录只应由一个ConfScope写入）。
+- **安全边界如实告知**：key与密文在同一数据目录，属于「本机随机密钥自动解锁」；防的是明文意外泄漏、云同步/导出备份泄露，不是抵抗能读取同一数据目录/账户的本机攻击者的硬件级隔离。`credentials.key` **不随主数据备份payload外发**；整目录手动迁移时key与vault两文件须一起带走。
+- **统一入口**：`WriteSecureSecret` 始终写自管vault并读回校验；`ReadSecureSecret` 先读vault，只有当vault查无该条目时才best-effort尝试旧OS存储一次并回填vault；`DeleteSecureSecret` 删除vault条目并尽力清理旧OS条目。旧平台凭据库仅作legacy兼容读取/删除，不参与正常读写、不再是事实源；新写入不依赖系统凭据管理器。前端 `storage="app-vault"`、连接/SSH/WebDAV/AI API Key/连接变量敏感值都只保存加密凭据引用（secretRef）在主数据，不写凭据明文。大凭据与普通小凭据使用同一自管机制，AI变量绑定/清空旧密文删除失败只非致命warning（3.26逻辑保留，底层清理目标改为应用凭据库）。
+- **备份/恢复**：便携备份从应用凭据库解析可读取的凭据写入包内便携字段（包整体仍由备份密码加密），不含vault密钥文件、系统凭据指针或备份密码指针；读取失败仍只留空并warning（非阻断），恢复清洗旧指针且autoBackupEnabled恢复为false。恢复不依赖原机器系统凭据库或原vault key；系统凭据服务不再参与正常备份/恢复。设计3.26的「不依赖原机器的系统凭据库」为准确负向表述，保留于最终备份帧。
+
+#### 2. UI.pen 更新（全部为既有节点 Update，无新增/删除节点；最终 id/布局/节点数不变）
+
+**2.1 设置 → 凭据页 `lhpIm`**（@`F4mDIa` `(0,1992)`、1280×900、**93 nodes**不变，全部命名、最小字号11px）
+
+| node id | 修改前 | 修改后（最终locale为主） |
+| --- | --- | --- |
+| `S21sw5` 页说明 | 将本机小凭据迁移到系统凭据库。 | **使用本机加密凭据库保存连接口令、SSH 私钥与通行短语；不依赖操作系统的凭据服务，凭据可随应用数据备份恢复，主数据仅保存加密凭据引用。** 宽700→840、高18→36、行高1.5顶部对齐；截图回读整段一行舒展不截断 |
+| `s4PVed` 主面板 name | 主面板 · 系统凭据库 | **主面板 · 应用凭据库（本机加密）** |
+| `sbZak` 小标题 | 系统凭据库 | **应用凭据库（本机加密）**（name同步；仍14px/600 textHi） |
+| `Wmi7A` 状态 | 1 个凭据待迁移 | **1 个凭据待加密保存**（实际 `credentialMigrationPending`) |
+| `BNp28` / `FJEZf` 主按钮 | 迁移凭据 | **加密保存凭据**（accent实心按钮/ID/位置不变，name同步；busy「保存中…」为源码注记） |
+| `MlbFG` 说明一 | …保存到操作系统的系统凭据库。 | **连接口令、SSH 私钥与通行短语保存在本机加密的应用凭据库中。**（实际 `credentialsVaultNoteOs`） |
+| `TrFtc` 说明二 | 主数据文件只保存 secretRef 引用，不保存明文凭据。 | **主数据文件只保存加密凭据引用（secretRef），不保存凭据明文。** |
+| `dbdoW` 说明三 | 迁移可重复执行；已迁移的条目会跳过，失败项可重试。 | **保存可以重复执行：已保存的会自动跳过，失败的可以重试。** |
+| `lhpIm` context | 旧系统库迁移态 | 更新为app-vault自管/AES-256-GCM/待保存态/主按钮/重复保存幂等语义；中性单面板、无新增彩卡。 |
+
+其它文案键：无待保存时实际 `credentialMigrationNone`「没有待加密保存的明文凭据」；保存中 `migratingCredentials`「保存中...」；结果 `credentialMigrationSummary`「已保存 {migrated} · 不支持 {unsupported} · 失败 {failed}」、错误 `credentialMigrationFailed`「凭据保存失败」；`credentials.vaultNote`「{fields} 保存在应用凭据库中，本地数据文件里不写明文」等，设计稿仅展示待保存态1项，不另画派生帧。
+
+**2.2 备份/警告/凭据复用相关帧（保留最终及历史IDs）**
+
+| Frame | node id | 本轮更新节点/可见文案 |
+| --- | --- | --- |
+| `Tdivu` 必填项标识 | `V2IP3O` | savedPasswordHint→**「将一套备份密码加密保存到应用凭据库，用于本地和 WebDAV 备份；操作时仍可临时输入其他密码覆盖。」** name改加密到应用凭据库 |
+| `TqPjb` 自动备份/复用 | `TqPjb` context、`XS63H` context、`DvZGs`、`RGDgl`、`FKf6p`/`QyM3M`/`C93VTE`/`B5zBP0`/`Ud6n7` context | DvZGs同新savedPasswordHint；RGDgl新autoBackupDescription「…使用应用凭据库中保存的备份加密密码，无需重复输入。」；上下文系统→应用凭据库；结构/节点178不变 |
+| `R4pm0` 总览 | `ei2X4` | 「…备份加密密码可加密保存在应用凭据库。」 |
+| `XlOEf` 首版本地Tab | `Hthpm`、`CmqGy`、`h4wEO` context、`S3P6eM`/`QCj1P`/`s0TRl` context | 新savedPasswordHint/autoBackupDescription；密码不回显/回退解析均改应用凭据库；177节点不变 |
+| `zKRSb` 首版云端Tab | `y3Is5`、`Shn9d`/`v6mMZ` context | 新savedPasswordHint；留空从应用凭据库解析；181节点不变 |
+| **`XLhER`** 最终本地（165） | context、`WfSmb`、`jxddX`、`wPWCx`、`F1HTZ0`/`eFLvr`/`MvCeQ` context | WfSmb新紧凑副文案**「已加密保存到应用凭据库，本地与云端操作密码可留空自动复用，无需重复输入。」**；jxddX新auto摘要；wPWCx可见「备份包自包含可读取的凭据，恢复不依赖原机器的系统凭据库；未能读取的会留空并提示，恢复后重新填写即可。」；密码输入上下文→应用凭据库 |
+| **`WewQD`** 最终云端（167） | context、`clBnG`、`W7WhU` | clBnG同新紧凑副文案；W7WhU同准确负向说明；云端操作密码回退上下文同应用凭据库（由最终凭据API生效） |
+| **`YjY0Q`** 弱警告（169） | context、`uxJo4`、`tgpBd`、`OuxUl`/`XdzGv`/`VIR6p` context、`RXwta`、`e7Qcop`、`k7upL` context/name | uxJo4新紧凑副文案、tgpBd新auto摘要；**RXwta：「备份已创建，但有 2 项应用凭据库中的凭据未能读取，已留空；恢复后请重新填写」**；e7Qcop：「自动备份已创建：… 备份已创建，但有 2 项应用凭据库中的凭据未能读取，已留空；恢复后请重新填写」；frame/name/context同步，仍是绿success+amber弱警告、非阻断 |
+
+ 注：`TqPjb`/`XlOEf`/`zKRSb`/`Tdivu` 等是保留历史稿，但可见旧机构术语也已更新为新应用凭据库语义，不删除旧帧；最终ID和计数不变。实际 `unresolvedSecretWarning` per-ref 新值「凭据 {ref} 当前无法从应用凭据库读取，备份中已留空；恢复后请重新填写」。
+
+**2.3 关联安全说明同步（不大改布局，仅文案/name/context）**
+
+- **AI API Key**：空态 `SOVkO`→`Q3jvE`两行新 `ai.emptyDesc`「…API Key 只保存在应用凭据库中。」；历史导入对照 `n1nV6`→`Yr97k`改「API Key 仅写入 ConfScope 的应用凭据库」；最终AI设置 `h0STA`→`zJ4i2`「API Key 会写入应用凭据库，不会保存在设置文件里。」、`gD5Gr`新 `apiKeyKeep`「已回显应用凭据库中保存的 Key；点击右侧眼睛可查看、可直接复制或修改；留空保存仍沿用原 Key。」、`WDkCl` context自动回显得自应用凭据库。locale的apiKeyNew/Keep/deleteSecretFailed/ccSwitch.desc同步。
+- **连接全局变量敏感值**：`b5RS1`→`oksDn`/`DQthA`状态name；`ts52Y`/`BoCRZ`「已加密保存在应用凭据库」；`b6fPPZ`「敏感值（保存到应用凭据库）」。实际locale另有 varsStoredInKeychain「已保存在应用凭据库」、varsSecretPlaceholder/Hint/UnsecretHint/Label/varsSecretKeepPlaceholder等新值。
+- **WebDAV远端备份快照抽屉**：`E3deR`→`ds8kR`「地址与账号保存后，远端列表与上传都使用这套连接；密码加密保存在本机应用凭据库。」
+- **审计日志 `xSUXB`**：`HJ1T0`改「仅记录操作元数据：不包含连接密码、SSH 私钥或应用凭据库中的凭据值；规则删除后该键恢复为正常差异显示。」；`Hkgqv`「写入应用凭据库」（content/name同步）。
+- **关于 `SXAoc`**：`t6oFoT`「凭据存入应用凭据库」（实际about.feature5Desc）。
+- **SSH/连接帮助**：设计稿JSX中无独立“系统凭据库”标签的其它连接/SSH输入处沿用通用密码字段，不需重画；最终locale `ssh.deleteConfirm`、`connection.vars*`、`credentials.*` 全部改应用凭据库。最终全局扫描：除下述准确负向/架构边界说明外，UI.pen content/context/name 不再有「系统凭据/系统凭据库/凭据管理器/迁移凭据/Windows凭据」旧正向用法：`lhpIm.context`的「不依赖操作系统凭据管理器」、`wPWCx`/`W7WhU`的「恢复不依赖原机器的系统凭据库」为有意保留的准确否定句。
+
+#### 3. 预览重导（旧版本均保留）
+
+- 新增凭据页预览：`build/preview/app-vault-redesign/credentials-app-vault.png`，Pencil `lhpIm`原生1280×900→Lanczos1.5×，**1920×1350 RGB PNG、297932 bytes**，sha256 `4f3d05d2…74df781`。目视：说明一行完整、中性单面板、主标题/状态/按钮/三条要点无溢出。
+- 更新备份最终稿：`build/preview/backup-tabs-redesign/backup-local-tab.png` **597907 bytes**（sha256 8d108473…8d3fea1）、`backup-cloud-tab.png` **561397 bytes**（sha256 4a18b771…5c9f979），均1920×1350 RGB PNG；上一代系统库措辞副本保留为 `*-v3.png`（另-v1/-v2仍在）。
+- 更新弱警告预览：`build/preview/backup-portable-credentials/backup-partial-credential-warning.png` **630653 bytes**（sha256 7e2d8d24…87e77），1920×1350 RGB PNG；旧系统库措辞保留 `backup-partial-credential-warning-v1.png`。已目视新警告完整、活动两行含“应用凭据库中的凭据未能读取”不溢出。
+- 脱敏：设计稿仅 fixture凭据/占位/中性示例域名与目录说明，无真实IP、真实口令/私钥/Token/API Key，也不展示 `credentials.key` 或任何密文。
+
+**统计**：本轮仅文案/上下文/宽度修改，**不增删节点**：canonical `F4mDIa` 仍 **18 frames / 2540 nodes**（`lhpIm`93、`XLhER`165、`WewQD`167、`YjY0Q`169等）；全库 **14 pages / 108 frames / 17189 nodes**（不含document根；含根17190），ids17190无重复。全部节点命名、最小字号≥11px、id唯一。源码/locales/测试未改、未提交git；后端自管vault与最终locale已落盘，设计稿/预览/文档同步完成；若前端组件随后继续调整面板形态，以最终实际组件视觉验收为准。
+
 ## 4. 必须在设计稿里补出来的「触发态」帧
 
 | 触发 | 帧名建议 |
@@ -402,3 +1138,26 @@
 2 . 用组件实例化重画 3.1 / 3.4 / 3.5 三屏（最高频）。
 3. 再补第 4 节触发态帧，每帧只画该状态差异，不重复整屏。
 4. 最后统一校对：对比度、12.5px 以下文字承托面、按钮文字色只由 tone 决定。
+
+
+### 3.19.1 代码落地记录（2026-12-25）
+
+- `src/components/SettingsView.tsx`、`src/components/AppDataBackupPanel.tsx`、`src/styles.css` 已按 `F4mDIa` 的 8 个克制版设置帧实现；AI 设置三帧 `h0STA`/`oqy6a`/`Zaxto` 对应既有 `AiSettingsPanel` 实现保留。
+- 已落地：`.settings-panels` 左右留白与 840px 内容宽、单面板低对比、网络单列三行表单、对比范围说明、凭据三条弱说明、备份仅一个 accent 主按钮（恢复=ghost danger）、数据位置平铺信息+两列落点清单+弱说明、MCP 中性平铺样式（结构在原组件保留）、开发者独立危险区低对比红字。
+- 信息架构对齐：版本历史保留策略（每配置保留版数/钉住说明）、按新上限清理、版本历史体量/路径注记、清除本机版本历史确认均已从 `settings-data-locations` 移到 `settings-developer`；数据位置仅保留运行形态/数据根/更改位置/回退/落点清单/迁移清理提示。
+- 与设计稿保留的差异：备份页现有真实源码没有独立的“配置快照搜索/上传/刷新”列表，当前真实能力是应用数据本地/WebDAV 备份、恢复点与活动列表，实现保留并美化了全部现有能力，不虚构功能；MCP 令牌/客户端配置仍只在服务运行且状态可用时渲染；备份/MCP 的复杂子结构主要用作用域 CSS 做中性化，未逐像素重排。
+- 真机预览（local.18）已实查：基础信息极简单面板、MCP 服务中性平铺（状态/权限/连接列表无彩卡）、开发者页版本历史与危险区、备份页细分隔线布局均正常显示。
+
+
+### 3.19.2 宽度自适应修正（用户真机反馈，2026-12-25）
+
+- 用户在 local.18 真机反馈：设置页（尤其 AI 设置两栏配置）内容卡片被固定 840px 上限居中，左右大量空白，未占满可用宽度、不随视窗大小动态调整。
+- 代码修正（`src/styles.css`）：`.settings-page .settings-panels` 改为 `align-items: stretch; width: 100%; box-sizing: border-box; padding: clamp(16px, 2vw, 28px) clamp(16px, 2.4vw, 32px) 32px;`；`.settings-page .settings-panel` 改为 `max-width: none; width: 100%; min-width: 0; margin: 0; box-sizing: border-box; padding: clamp(18px, 2vw, 26px) clamp(20px, 2.4vw, 32px) 28px;`。窄屏媒体查询保持；8 个非 AI 设置页与 AI 设置三帧对应实现均随右栏宽度自适应，不再固定 840px。
+- canonical 设计帧（`F4mDIa`）中 840px 演示内容宽仅为 1280 设计基准下的静态示意；实现以本条 fluid 规则为准（后续若重绘设计稿，应将内容面板宽度标为 100% / max-width none、内边距响应式）。
+
+
+### 3.18.1 历史会话实现记录（2026-12-25）
+
+- 存储：`src/store/aiConversations.ts` 实现会话 CRUD/active/重命名/自动标题/清空/订阅；localStorage `cs.aiConversations` 镜像 + `src/lib/appDataDoc.ts` 注册 `data.aiConversations` 随主数据文件持久化；白名单只保存消息 content/apiContent/reasoning/attachments(id,name,size)/trace(title,status,note)/model/durationMs/totalTokens，不保存附件原正文、pending 工具确认、原始工具参数/结果或 Key。
+- UI：`AiAssistantView` 左侧 `.ai-history` 252px 侧栏（≤1000px 折叠为非 modal 抽屉），含「新对话」、历史列表/active 指示/消息数、行内重命名（Enter/失焦保存、Esc 取消、空名不保存）、删除二次确认（取消/确认删除）、清空仅当前会话；加载/切换恢复 Markdown、思考折叠（默认收起）、工具 trace 与模型元信息；发送中/等待写工具确认时禁用切换/新建/重命名/删除且 pending 不落盘；失败回滚持久化。实际无设计中的「历史记录仅保存在本机」底部提示文字与锁图标（侧栏底部保持简洁），其余交互语义与 `wWY1H` 对齐。
+- 测试：store 18 + 组件历史 9 + 原有 AiAssistantView 33 + API 14 + 数据迁移护栏 14 全过；全量 UX 守卫 128 文件/1057 用例通过。

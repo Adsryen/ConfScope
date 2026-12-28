@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  APP_VAULT_STORAGE,
   CONNECTION_SECRET_FIELDS,
+  deleteLargeStoredSecret,
   deleteStoredSecret,
   formatStoredSecretRef,
   connectionSecretPatch,
@@ -66,7 +68,7 @@ function makeClient(): SecureStoreClient {
     delete: vi.fn(async () => undefined),
     writeLarge: vi.fn(async (ref, value) => ({
       ref,
-      storage: "dpapi-file",
+      storage: "app-vault",
       valueSize: value.length,
       verified: true,
     })),
@@ -107,7 +109,7 @@ describe("credential secrets", () => {
 
     await expect(
       writeAndVerifySecret({ namespace: "connection", ownerId: "conn-1", field: "password", value: "nacos-secret" }, { client })
-    ).rejects.toThrow("系统凭据库写入后未通过读回校验");
+    ).rejects.toThrow("应用凭据库写入后未通过读回校验");
   });
 
   it("resolves and deletes stored pointers through structured refs", async () => {
@@ -155,8 +157,12 @@ describe("credential secrets", () => {
     };
 
     await expect(resolveSecret(pointer, { client })).rejects.toThrow(
-      "凭据已迁移到系统凭据库，但当前系统中找不到 snapshot-webdav.default.password，请重新输入密码或从应用数据备份恢复"
+      "应用凭据库中找不到 snapshot-webdav.default.password，请重新输入该凭据，或从应用数据备份恢复：secret not found"
     );
+  });
+
+  it("pins the app-vault storage marker used by newly written large secrets", () => {
+    expect(APP_VAULT_STORAGE).toBe("app-vault");
   });
 
   it("formats stable non-sensitive refs for supported credential namespaces", () => {
@@ -171,7 +177,7 @@ describe("credential secrets", () => {
     );
   });
 
-  it("migrates provider, WebDAV and SSH credentials into the system secure store", async () => {
+  it("migrates provider, WebDAV and SSH credentials into the app vault", async () => {
     vi.stubGlobal("localStorage", new MemoryStorage());
     localStorage.setItem(
       "cs.connections",
@@ -254,7 +260,7 @@ describe("credential secrets", () => {
     expect(conn.sshSecretRefs?.privateKey).toMatchObject({
       ref: "connection-ssh.conn-1.privateKey",
       status: "stored",
-      storage: "dpapi-file",
+      storage: "app-vault",
     });
     expect(conn.sshSecretRefs?.passphrase).toMatchObject({ ref: "connection-ssh.conn-1.passphrase", status: "stored" });
     expect(loadAppDataBackupState().webdav).toMatchObject({
@@ -270,7 +276,7 @@ describe("credential secrets", () => {
     expect(profile.sshSecretRefs?.password).toMatchObject({
       ref: "ssh-profile.ssh-p1.password",
       status: "stored",
-      storage: "dpapi-file",
+      storage: "app-vault",
     });
 
     const serialized = JSON.stringify({
@@ -390,7 +396,7 @@ describe("credential secrets", () => {
       field: "privateKey",
       migratedAt: "2026-07-08T00:00:00.000Z",
       status: "stored",
-      storage: "dpapi-file",
+      storage: "app-vault",
     });
     expect(JSON.stringify(pointer)).not.toContain("ssh-private-key-material");
   });
@@ -418,7 +424,7 @@ describe("credential secrets", () => {
       ])
     );
     const client = makeClient();
-    vi.mocked(client.writeLarge).mockRejectedValueOnce(new Error("系统凭据库（secret service）不可用，当前环境不支持"));
+    vi.mocked(client.writeLarge).mockRejectedValueOnce(new Error("应用凭据库暂不可用，当前环境不支持"));
 
     const summary = await migrateStoredCredentials({ client, now: () => "2026-07-08T00:00:00.000Z" });
 
@@ -438,11 +444,11 @@ describe("credential secrets", () => {
       field: "privateKey",
       migratedAt: "2026-07-08T00:00:00.000Z",
       status: "stored",
-      storage: "dpapi-file",
+      storage: "app-vault",
     };
 
     await expect(resolveLargeSecret(pointer, { client })).rejects.toThrow(
-      "凭据已迁移到系统凭据库，但当前系统中找不到 connection-ssh.conn-1.privateKey，请重新输入密码或从应用数据备份恢复"
+      "应用凭据库中找不到 connection-ssh.conn-1.privateKey，请重新输入该凭据，或从应用数据备份恢复：secret not found"
     );
   });
 
@@ -473,7 +479,7 @@ describe("credential secrets", () => {
               field: "privateKey",
               migratedAt: "2026-07-08T00:00:00.000Z",
               status: "stored",
-              storage: "dpapi-file",
+              storage: "app-vault",
             },
           },
         },
@@ -491,6 +497,122 @@ describe("credential secrets", () => {
       ownerId: "conn-1",
       field: "privateKey",
     });
+  });
+
+  it("reads, writes and deletes app-vault large secrets through structured refs", async () => {
+    const client = makeClient();
+    const pointer = await writeAndVerifyLargeSecret(
+      { namespace: "ssh-profile", ownerId: "ssh-1", field: "privateKey", value: "pem-material" },
+      { client, now: () => "2026-12-28T00:00:00.000Z" }
+    );
+
+    expect(pointer).toMatchObject({ ref: "ssh-profile.ssh-1.privateKey", status: "stored", storage: "app-vault" });
+    expect(JSON.stringify(pointer)).not.toContain("pem-material");
+    await expect(resolveLargeSecret(pointer, { client })).resolves.toBe("secret-value");
+    await expect(deleteLargeStoredSecret(pointer, { client })).resolves.toBeUndefined();
+    expect(client.readLarge).toHaveBeenCalledWith({ namespace: "ssh-profile", ownerId: "ssh-1", field: "privateKey" });
+    expect(client.deleteLarge).toHaveBeenCalledWith({ namespace: "ssh-profile", ownerId: "ssh-1", field: "privateKey" });
+  });
+
+  it("treats legacy OS storage markers as readable and only writes app-vault when the user edits", async () => {
+    for (const legacyStorage of ["dpapi-file", "windows-dpapi", "keychain", "secret-service"]) {
+      const client = makeClient();
+      const legacy: LargeSecretPointer = {
+        ...largePointer("ssh-profile", "ssh-1", "privateKey"),
+        storage: legacyStorage,
+      };
+      const config = {
+        host: "jump",
+        port: 22,
+        username: "ops",
+        authType: "key" as const,
+        password: "",
+        privateKey: "",
+        passphrase: "",
+      };
+
+      const snapshot = await loadSSHSecretsForEdit(config, { privateKey: legacy }, { client });
+      expect(snapshot.values.privateKey, legacyStorage).toBe("secret-value");
+      expect(snapshot.unavailable, legacyStorage).toEqual([]);
+      expect(client.readLarge).toHaveBeenCalledWith({ namespace: "ssh-profile", ownerId: "ssh-1", field: "privateKey" });
+
+      const untouched = await settleSSHSecrets({
+        namespace: "ssh-profile",
+        ownerId: "ssh-1",
+        draft: { ...config, privateKey: "secret-value" },
+        baseline: snapshot.baseline,
+        refs: { privateKey: legacy },
+        deps: { client },
+      });
+      expect(client.writeLarge, legacyStorage).not.toHaveBeenCalled();
+      expect(untouched.pointers.privateKey, legacyStorage).toEqual(legacy);
+
+      const changed = await settleSSHSecrets({
+        namespace: "ssh-profile",
+        ownerId: "ssh-1",
+        draft: { ...config, privateKey: "new-key-material" },
+        baseline: snapshot.baseline,
+        refs: { privateKey: legacy },
+        deps: { client, now: () => "2026-12-28T00:00:00.000Z" },
+      });
+      expect(client.writeLarge, legacyStorage).toHaveBeenCalledWith(
+        { namespace: "ssh-profile", ownerId: "ssh-1", field: "privateKey" },
+        "new-key-material"
+      );
+      expect(changed.inline.privateKey, legacyStorage).toBe("");
+      expect(changed.pointers.privateKey, legacyStorage).toMatchObject({
+        ref: "ssh-profile.ssh-1.privateKey",
+        status: "stored",
+        storage: "app-vault",
+      });
+    }
+  });
+
+  it("keeps a readable legacy large-secret pointer untouched when migration has no plaintext to save", async () => {
+    vi.stubGlobal("localStorage", new MemoryStorage());
+    localStorage.setItem(
+      "cs.connections",
+      JSON.stringify([
+        {
+          id: "conn-legacy",
+          name: "legacy",
+          baseUrl: "http://nacos.example.com",
+          username: "nacos",
+          password: "",
+          defaultNamespace: "",
+          sshConfig: {
+            host: "jump.example.com",
+            port: 22,
+            username: "ops",
+            authType: "key",
+            privateKey: "",
+          },
+          sshSecretRefs: {
+            privateKey: {
+              ref: "connection-ssh.conn-legacy.privateKey",
+              namespace: "connection-ssh",
+              ownerId: "conn-legacy",
+              field: "privateKey",
+              migratedAt: "2026-07-08T00:00:00.000Z",
+              status: "stored",
+              storage: "windows-dpapi",
+            },
+          },
+        },
+      ])
+    );
+    const client = makeClient();
+
+    const summary = await migrateStoredCredentials({ client, now: () => "2026-12-28T00:00:00.000Z" });
+
+    expect(summary).toMatchObject({ migrated: 0, skipped: 11, unsupported: 0, failed: 0 });
+    expect(summary.items).toContainEqual(
+      expect.objectContaining({ ref: "connection-ssh.conn-legacy.privateKey", status: "skipped" })
+    );
+    expect(client.writeLarge).not.toHaveBeenCalled();
+    const [conn] = loadConnections();
+    expect(conn.sshSecretRefs?.privateKey?.storage).toBe("windows-dpapi");
+    await expect(resolveConnectionSSHConfig(conn, { client })).resolves.toMatchObject({ privateKey: "secret-value" });
   });
 });
 
@@ -510,7 +632,7 @@ const largePointer = (namespace: "connection-ssh" | "ssh-profile", ownerId: stri
   field: field as LargeSecretPointer["field"],
   migratedAt: "2026-07-08T00:00:00.000Z",
   status: "stored",
-  storage: "dpapi-file",
+  storage: "app-vault",
 });
 
 describe("编辑回显与保存三路结算（轮142 C）", () => {

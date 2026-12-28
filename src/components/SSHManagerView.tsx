@@ -22,10 +22,15 @@ import NumberField from "./NumberField";
 import PasswordField from "./PasswordField";
 import ConfirmModal from "./ConfirmModal";
 import AlertModal from "./AlertModal";
+import SSHProfileReferenceDialog from "./SSHProfileReferenceDialog";
 import { reportError } from "../lib/errorCenter";
 import { PORT_MAX, PORT_MIN, SSH_DEFAULT_PORT, portIssue, sshPortIssues } from "../lib/ports";
 import { errorText } from "../lib/errorText";
 import { statusMessageProps } from "../lib/statusSemantics";
+import {
+  resolveSSHProfileReferences,
+  type SSHProfileReferenceAction,
+} from "../lib/sshProfileReferences";
 
 type Draft = {
   id?: string;
@@ -78,11 +83,14 @@ interface Props {
   // 原来这里渲染期 loadConnections()，读到的值与 props 是同一份真值，却依赖
   // 「全站无 memo + App 每次动作全量重渲染」这个隐含前提——一旦给页面加 memo 当场变陈旧。
   connections: Connection[];
+  /** 引用处理会改写连接：把新快照同步给 App，避免其它页面继续拿旧的隧道字段。 */
+  onConnectionsChange?: (connections: Connection[]) => void;
 }
 
-export default function SSHManagerView({ connections }: Props) {
+export default function SSHManagerView({ connections, onConnectionsChange }: Props) {
   const { t } = useTranslation();
   const [profiles, setProfiles] = useState<SSHProfile[]>(() => loadSSHProfiles());
+  const [liveConnections, setLiveConnections] = useState<Connection[]>(() => connections);
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [blockedRefs, setBlockedRefs] = useState<string[]>([]);
@@ -92,13 +100,22 @@ export default function SSHManagerView({ connections }: Props) {
   // 确认并连接时再走完整流程，不会读到用户在弹层里改动的草稿（弹层有焦点陷阱，实际上改不到）。
   const [hostKeyPrompt, setHostKeyPrompt] = useState<{ status: HostKeyStatus; config: SSHConfig } | null>(null);
   const [pendingDeleteProfile, setPendingDeleteProfile] = useState<SSHProfile | null>(null);
+  const [referenceDialog, setReferenceDialog] = useState<{
+    profile: SSHProfile;
+    references: Connection[];
+    initialAction: SSHProfileReferenceAction;
+  } | null>(null);
   const [profileQuery, setProfileQuery] = useState("");
   const [pendingDiscard, setPendingDiscard] = useState<{ kind: "new" } | { kind: "profile"; profile: SSHProfile } | null>(null);
   const baselineRef = useRef<string>(draftFingerprint(emptyDraft()));
 
-  const referencedProfileIds = new Set(connections.map((conn) => conn.sshProfileId).filter(Boolean));
+  useEffect(() => {
+    setLiveConnections(connections);
+  }, [connections]);
+
+  const referencedProfileIds = new Set(liveConnections.map((conn) => conn.sshProfileId).filter(Boolean));
   const referencedProfiles = profiles.filter((profile) => referencedProfileIds.has(profile.id)).length;
-  const inlineSSHCount = connections.filter((conn) => conn.sshConfig && !conn.sshProfileId).length;
+  const inlineSSHCount = liveConnections.filter((conn) => conn.sshConfig && !conn.sshProfileId).length;
   const selectedRefs = draft.id ? listSSHProfileReferences(draft.id, t) : [];
   const activeRefs = blockedRefs.length > 0 ? blockedRefs : selectedRefs;
   const currentProfile = draft.id ? profiles.find((profile) => profile.id === draft.id) : undefined;
@@ -280,13 +297,23 @@ export default function SSHManagerView({ connections }: Props) {
     setPendingSaveImpact(false);
   };
 
-  const remove = async (profile: SSHProfile) => {
-    const refs = listSSHProfileReferences(profile.id, t);
-    if (refs.length > 0) {
-      // 拦下来 = 把这条档案摊开给用户看（轮142 C：以前直接铺内联值，迁过凭据的档案一片空白）
-      await openProfile(profile);
-      setBlockedRefs(refs);
-      setMessage({ ok: false, text: t('settings.sshProfileDeleteBlocked').replace("{count}", String(refs.length)) });
+  const openReferenceDialog = (profile: SSHProfile, initialAction: SSHProfileReferenceAction) => {
+    const references = liveConnections.filter((conn) => conn.sshProfileId === profile.id);
+    if (references.length === 0) {
+      setPendingDeleteProfile(profile);
+      return;
+    }
+    const latestProfiles = loadSSHProfiles();
+    const latestProfile = latestProfiles.find((item) => item.id === profile.id) ?? profile;
+    setProfiles(latestProfiles);
+    setReferenceDialog({ profile: latestProfile, references, initialAction });
+  };
+
+  const remove = (profile: SSHProfile) => {
+    const references = liveConnections.filter((conn) => conn.sshProfileId === profile.id);
+    if (references.length > 0) {
+      // 删除遇到引用时直接进入处理流程；不改当前正在编辑的其它档案草稿。
+      openReferenceDialog(profile, "switch");
       return;
     }
     setPendingDeleteProfile(profile);
@@ -302,6 +329,43 @@ export default function SSHManagerView({ connections }: Props) {
     setBlockedRefs([]);
     setPendingSaveImpact(false);
     setPendingDeleteProfile(null);
+  };
+
+  const resolveReferences = async (action: SSHProfileReferenceAction, targetProfileId?: string) => {
+    const pending = referenceDialog;
+    if (!pending) return;
+    const result = await resolveSSHProfileReferences({
+      profileId: pending.profile.id,
+      action,
+      targetProfileId,
+    });
+    const latestConnections = result.connections;
+    setLiveConnections(latestConnections);
+    onConnectionsChange?.(latestConnections);
+    refresh();
+    if (draft.id === pending.profile.id) {
+      resetToNewProfile();
+    } else {
+      setBlockedRefs([]);
+      setPendingSaveImpact(false);
+    }
+    setReferenceDialog(null);
+    if (result.action === "deleted") {
+      setMessage({ ok: true, text: t("settings.sshProfileDeleted") });
+    } else if (result.action === "cancel") {
+      setMessage({
+        ok: true,
+        text: t("ssh.referenceSuccessCancel", { count: result.affectedCount }),
+      });
+    } else {
+      setMessage({
+        ok: true,
+        text: t("ssh.referenceSuccessSwitch", {
+          count: result.affectedCount,
+          target: result.targetName,
+        }),
+      });
+    }
   };
 
   // 探测先行（r104）：先问主机密钥裁决，trusted 才真正拨号；
@@ -694,6 +758,29 @@ export default function SSHManagerView({ connections }: Props) {
                   <h5>{t('ssh.references')}</h5>
                   <p>{t('ssh.referencesHint')}</p>
                 </div>
+                {activeRefs.length > 0 && (
+                  <div className="ssh-reference-notice">
+                    <p>{t("settings.sshProfileDeleteBlocked", { count: activeRefs.length })}</p>
+                    <div className="ssh-reference-notice-actions">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => currentProfile && openReferenceDialog(currentProfile, "cancel")}
+                        disabled={!currentProfile}
+                      >
+                        {t("ssh.referenceCancelTunnel")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => currentProfile && openReferenceDialog(currentProfile, "switch")}
+                        disabled={!currentProfile}
+                      >
+                        {t("ssh.referenceSwitchTunnel")}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {activeRefs.length > 0 ? (
                   <div className="settings-ref-list ssh-ref-list">
                     {activeRefs.map((ref) => (
@@ -728,6 +815,17 @@ export default function SSHManagerView({ connections }: Props) {
             danger
             onConfirm={confirmRemoveProfile}
             onCancel={() => setPendingDeleteProfile(null)}
+          />
+        )}
+        {referenceDialog && (
+          <SSHProfileReferenceDialog
+            profile={referenceDialog.profile}
+            references={referenceDialog.references}
+            profiles={profiles}
+            initialAction={referenceDialog.initialAction}
+            onClose={() => setReferenceDialog(null)}
+            onResolveCancel={() => resolveReferences("cancel")}
+            onResolveSwitch={(targetId) => resolveReferences("switch", targetId)}
           />
         )}
         {/* 首次未知主机：四条事实进 details（主机:端口 / 算法 / SHA256 指纹 / 记录文件），

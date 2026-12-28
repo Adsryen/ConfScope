@@ -11,7 +11,6 @@ import {
   setActiveIgnorePreset,
   setIgnoreKeyPresetRules,
   updateDuplicateCheckSettings,
-  updateIgnoreKeySettings,
   type IgnoreKeyRule,
 } from "../store/settings";
 import { ruleMatchesKey } from "../lib/ignoreKeyRules";
@@ -535,7 +534,6 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
     () => (ignoreRulesEnabled ? presetResolution.rules : []),
     [ignoreRulesEnabled, presetResolution.rules]
   );
-  const showIgnoredRows = ignoreKeySettings.showIgnored;
   const [ignorePanelOpen, setIgnorePanelOpen] = useState(false);
   const [dupIgnoreInput, setDupIgnoreInput] = useState("");
   // 每组的勾选顺序 = 出口顺序：第 1 个勾选是来源（对比左/回退保留），第 2 个是目标（对比右/回退覆盖）。
@@ -760,10 +758,10 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
       setIgnoreRulesEnabled(true);
       setQuickIgnoreNotice({
         ruleId: result.rule.id,
-        text: t(showIgnoredRows ? "audit.ignoredAdded" : "audit.ignoredAddedHidden", { dataId: row.dataId, key: row.key }),
+      text: t("audit.ignoredAdded", { dataId: row.dataId, key: row.key }),
       });
     },
-    [presetResolution, showIgnoredRows, t]
+    [presetResolution, t]
   );
 
   const undoQuickIgnore = useCallback(() => {
@@ -1077,10 +1075,6 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
     if (statusFilter.size > 0) {
       result = result.filter((row) => statusFilter.has(row.status));
     }
-    // 隐藏已忽略（由忽略键规则面板的「显示已忽略的行」实时驱动）
-    if (!showIgnoredRows) {
-      result = result.filter((row) => row.status !== "ignored");
-    }
     // 排序
     return [...result].sort((a, b) => {
       let cmp = 0;
@@ -1089,7 +1083,7 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
       else if (sortKey === "status") cmp = a.status.localeCompare(b.status);
       return sortDir === "asc" ? cmp : -cmp;
     });
-  }, [rows, statusFilter, showIgnoredRows, sortKey, sortDir]);
+  }, [rows, statusFilter, sortKey, sortDir]);
 
   // ---- r139 项目级跨环境内容搜索：状态与派生 ----
   // 顺序口径（design §6）：rows → 状态筛选/隐藏忽略 → 排序（= filteredRows）→ 搜索 → 「只看命中行」折叠。
@@ -1634,8 +1628,6 @@ export default function AuditView({ connections, onNavigateToDiff, onStartApply 
             variant="matrix"
             rules={sharedIgnoreRules}
             onRulesChange={(rules) => setIgnoreKeyPresetRules(activePreset.id, rules)}
-            showIgnored={showIgnoredRows}
-            onShowIgnoredChange={(checked) => updateIgnoreKeySettings({ showIgnored: checked })}
             hitCounts={ignoreRuleHitCounts}
           />
         </div>

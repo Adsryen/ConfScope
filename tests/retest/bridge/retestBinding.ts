@@ -1900,6 +1900,11 @@ export function createRetestInvoke(): RetestInvoke {
         bridgeLog("ssh-probe", host || "(empty)", "unreachable");
         throw new Error(`ssh: 无法连接 ${host || "(空)"}:${port}`);
       }
+      case "SSHGetLastHostKeyChallenge":
+      case "SSHGetHostKeyChallenge":
+        // 通用信任确认链路的后端挑战入口。复测桥没有真实 SSH 握手，恒回 null：
+        // 产品侧据此回退原错误；SSH 管理页的 probe 流程照旧走自己的结构化裁决与确认弹窗。
+        return null;
       case "TrustSSHHostKey": {
         const [host, port, keyType, keyBase64] = args as unknown[];
         if (!String(keyBase64 ?? "")) throw new Error("retest bridge: 主机密钥不能为空");
@@ -1991,6 +1996,26 @@ export function createRetestInvoke(): RetestInvoke {
           throw new Error(`WebDAV 连接失败: ${url}（连接超时）`);
         }
         return null;
+      }
+      case "ListAppDataAutoBackups":
+        return [];
+      case "CreateAppDataAutoBackup": {
+        const meta = (args[2] ?? {}) as Record<string, unknown>;
+        const createdAt = typeof meta.createdAt === "string" ? meta.createdAt : new Date().toISOString();
+        const name = "retest-auto.csbackup";
+        return {
+          summary: {
+            format: "confscope.app-data-backup",
+            schemaVersion: 1,
+            appVersion: typeof meta.appVersion === "string" ? meta.appVersion : "",
+            sourcePlatform: typeof meta.sourcePlatform === "string" ? meta.sourcePlatform : "",
+            createdAt,
+            size: 0,
+          },
+          path: `/retest/auto-backups/${name}`,
+          name,
+          retention: 10,
+        };
       }
       case "ListSnapshotWebDAVPackages": {
         // S7：返回一个 mock 远端快照包，供「刷新远端快照」列表渲染断言。
@@ -2293,6 +2318,24 @@ export function createRetestInvoke(): RetestInvoke {
       }
       case "ListMcpDiagnosticsLogs": {
         return [];
+      }
+      case "AIChat": {
+        return { content: "retest AI reply", model: "retest-model", durationMs: 1, promptTokens: 1, completionTokens: 2, totalTokens: 3 };
+      }
+      case "AITestConnection": {
+        return { content: "pong", model: "retest-model", durationMs: 1, promptTokens: 1, completionTokens: 1, totalTokens: 2 };
+      }
+      case "CCSwitchScanProviders": {
+        return { found: false, sourcePath: "", format: "", providers: [] };
+      }
+      case "CCSwitchImportProviders": {
+        return [];
+      }
+      case "AIListModels": {
+        return { models: [{ id: "retest-model-a", name: "Retest Model A" }, { id: "retest-model-b" }], count: 2 };
+      }
+      case "AIGetBuiltinCatalog": {
+        return { permission: String(args[0] ?? "readonly"), systemPrompt: "", prompts: [], skills: [], tools: [] };
       }
       case "DiagnoseServiceRegistry": {
         return {

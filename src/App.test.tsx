@@ -15,6 +15,14 @@ import { toast } from "./lib/toast";
 import { loadSettings } from "./store/settings";
 import { loadOperationHistory } from "./store/operationHistory";
 
+const autoBackupMock = vi.hoisted(() => ({
+  startAppDataAutoBackupWatcher: vi.fn(),
+}));
+vi.mock("./lib/appDataAutoBackup", async () => {
+  const actual = await vi.importActual<typeof import("./lib/appDataAutoBackup")>("./lib/appDataAutoBackup");
+  return { ...actual, startAppDataAutoBackupWatcher: autoBackupMock.startAppDataAutoBackupWatcher };
+});
+
 const apiMocks = vi.hoisted(() => ({
   listNamespaces: vi.fn(),
   checkForUpdates: vi.fn(),
@@ -355,6 +363,7 @@ describe("App", () => {
     vi.mocked(reportError).mockClear();
     vi.mocked(reportMessage).mockClear();
     vi.mocked(toast).mockClear();
+    autoBackupMock.startAppDataAutoBackupWatcher.mockReset();
   });
 
   it("shows the fresh-install welcome dialog once and records dismissal", async () => {
@@ -1192,7 +1201,6 @@ describe("App", () => {
     expect(localStorage.getItem("cs.diffViewPreferences")).toBe(prefsBefore);
   });
 
-
   // 轮66 WP-3：内置默认名（默认项目 / 未分组 / 默认来源）既是存档值又是分组匹配键，
   // 不能改常量，只能在展示层判哨兵再翻译。这条是端到端的兜底：
   // 上面的静态守卫只看同行写法，变量传递（projectNames → Select 的 label）它看不见。
@@ -1229,4 +1237,12 @@ describe("App", () => {
     }
   });
 
+  it("starts the global auto backup watcher once on mount", async () => {
+    render(
+      <I18nProvider>
+        <App />
+      </I18nProvider>
+    );
+    await waitFor(() => expect(autoBackupMock.startAppDataAutoBackupWatcher).toHaveBeenCalledTimes(1));
+  });
 });

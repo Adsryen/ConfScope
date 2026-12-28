@@ -857,7 +857,27 @@ func (a *App) ProbeSSHHostKey(config ssh.Config) (ssh.HostKeyStatus, error) {
 	return a.sshMgr.ProbeHostKey(config)
 }
 
+// SSHGetLastHostKeyChallenge 返回最近一次真实拨号握手被主机密钥校验拦下时
+// 记录的结构化挑战（含展示指纹与公钥 base64，可直接交给 TrustSSHHostKey）。
+// 没有挑战时返回 nil, nil；只读内存，不触网、不写盘、不记审计。
+func (a *App) SSHGetLastHostKeyChallenge() (*ssh.HostKeyChallenge, error) {
+	if a == nil || a.sshMgr == nil {
+		return nil, nil
+	}
+	return a.sshMgr.LastHostKeyChallenge(), nil
+}
+
+// SSHGetHostKeyChallenge 按 known_hosts 记录标识（recordId，如 host 或 [host]:port）
+// 查询对应的待确认挑战；没有则返回 nil, nil。只读内存，不触网、不写盘、不记审计。
+func (a *App) SSHGetHostKeyChallenge(recordID string) (*ssh.HostKeyChallenge, error) {
+	if a == nil || a.sshMgr == nil {
+		return nil, nil
+	}
+	return a.sshMgr.HostKeyChallenge(recordID), nil
+}
+
 // TrustSSHHostKey 把用户确认过的主机密钥写进 known_hosts。
+// 成功后 KnownHosts 会清理该记录上出示同一把钥匙的待确认挑战；失败则保留。
 func (a *App) TrustSSHHostKey(host string, port int, keyType, keyBase64 string) (err error) {
 	err = a.sshMgr.TrustHostKey(host, port, keyType, keyBase64)
 	if err != nil {

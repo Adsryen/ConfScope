@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, render, screen, waitFor } from "../test/react";
+import { act, fireEvent, render, screen, waitFor } from "../test/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import SettingsView from "./SettingsView";
@@ -62,6 +62,7 @@ describe("SettingsView 的最后备份", () => {
         <SettingsView />
       </I18nProvider>
     );
+    fireEvent.click(screen.getByRole("tab", { name: "Backup" }));
     await screen.findByTestId("app-data-backup-panel");
     expect(screen.queryByText(/Last backup/)).not.toBeInTheDocument();
   });
@@ -72,6 +73,7 @@ describe("SettingsView 的最后备份", () => {
         <SettingsView />
       </I18nProvider>
     );
+    fireEvent.click(screen.getByRole("tab", { name: "Backup" }));
     await screen.findByTestId("app-data-backup-panel");
     const report = panelMocks.report;
     if (!report) throw new Error("AppDataBackupPanel 的 onActivitiesChange 没接上");

@@ -2,7 +2,8 @@
 
 import type { StoredSecretPointer } from "../lib/credentialSecrets";
 
-export type AppDataBackupActivityType = "local_export" | "local_restore" | "webdav_upload" | "webdav_restore" | "recovery_point";
+export type AppDataBackupActivityType =
+  "local_export" | "local_restore" | "webdav_upload" | "webdav_restore" | "recovery_point" | "auto_backup";
 export type AppDataBackupActivityStatus = "success" | "failure";
 
 export interface AppDataWebDAVSettings {
@@ -26,6 +27,8 @@ export interface AppDataBackupActivity {
 export interface AppDataBackupState {
   webdav: AppDataWebDAVSettings;
   backupPasswordSecretRef?: StoredSecretPointer;
+  /** 配置变更后自动创建本地加密备份；没有已保存密码时强制为 false。 */
+  autoBackupEnabled: boolean;
   activities: AppDataBackupActivity[];
 }
 
@@ -103,7 +106,8 @@ function normalizeActivityType(value: unknown): AppDataBackupActivityType | null
     value === "local_restore" ||
     value === "webdav_upload" ||
     value === "webdav_restore" ||
-    value === "recovery_point"
+    value === "recovery_point" ||
+    value === "auto_backup"
     ? value
     : null;
 }
@@ -141,15 +145,17 @@ function normalizeActivity(value: unknown): AppDataBackupActivity | null {
 
 function normalizeState(value: unknown): AppDataBackupState {
   if (!value || typeof value !== "object") {
-    return { webdav: { ...DEFAULT_WEBDAV }, activities: [] };
+    return { webdav: { ...DEFAULT_WEBDAV }, autoBackupEnabled: false, activities: [] };
   }
   const raw = value as Partial<AppDataBackupState>;
   const activities = Array.isArray(raw.activities)
     ? raw.activities.map(normalizeActivity).filter((item): item is AppDataBackupActivity => item !== null)
     : [];
+  const backupPasswordSecretRef = normalizeSecretPointer(raw.backupPasswordSecretRef, "app-data-backup");
   return {
     webdav: normalizeWebDAV(raw.webdav),
-    backupPasswordSecretRef: normalizeSecretPointer(raw.backupPasswordSecretRef, "app-data-backup"),
+    backupPasswordSecretRef,
+    autoBackupEnabled: raw.autoBackupEnabled === true && backupPasswordSecretRef?.status === "stored",
     activities: sortActivities(activities).slice(0, MAX_ACTIVITIES),
   };
 }
@@ -157,10 +163,10 @@ function normalizeState(value: unknown): AppDataBackupState {
 export function loadAppDataBackupState(): AppDataBackupState {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return { webdav: { ...DEFAULT_WEBDAV }, activities: [] };
+    if (!raw) return { webdav: { ...DEFAULT_WEBDAV }, autoBackupEnabled: false, activities: [] };
     return normalizeState(JSON.parse(raw));
   } catch {
-    return { webdav: { ...DEFAULT_WEBDAV }, activities: [] };
+    return { webdav: { ...DEFAULT_WEBDAV }, autoBackupEnabled: false, activities: [] };
   }
 }
 
@@ -185,6 +191,13 @@ export function updateAppDataBackupPasswordSecretRef(pointer?: StoredSecretPoint
   const current = loadAppDataBackupState();
   const { backupPasswordSecretRef: _previous, ...withoutPrevious } = current;
   return saveAppDataBackupState(pointer ? { ...withoutPrevious, backupPasswordSecretRef: pointer } : withoutPrevious);
+}
+
+/** 开启自动备份前必须已有可用的备份加密密码；无密码时保持/降级为关闭并返回规范化后的 state。 */
+export function updateAppDataAutoBackupEnabled(enabled: boolean): AppDataBackupState {
+  const current = loadAppDataBackupState();
+  const canEnable = enabled === true && current.backupPasswordSecretRef?.status === "stored";
+  return saveAppDataBackupState({ ...current, autoBackupEnabled: canEnable });
 }
 
 export function recordAppDataBackupActivity(input: AppDataBackupActivityInput): AppDataBackupActivity {

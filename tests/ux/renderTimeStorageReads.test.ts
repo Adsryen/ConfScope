@@ -183,7 +183,8 @@ describe("渲染期不摸磁盘（轮47 R47-05）", () => {
     const ssh = read(SSH_MANAGER);
     expect(ssh, "SSH 页不许绕过 App 读盘拿连接").not.toMatch(/loadConnections\(\)/);
     expect(ssh).toMatch(/connections: Connection\[\];/);
-    expect(read(APP)).toMatch(/<SSHManagerView connections=\{connections\} \/>/);
+    // 引用处理会改写连接：SSH 页把新快照回传给 App，避免其它页面继续持有旧的隧道字段。
+    expect(read(APP)).toMatch(/<SSHManagerView connections=\{connections\} onConnectionsChange=\{setConnections\} \/>/);
   });
 
   it("「最后备份」由面板上报驱动，不在设置页的渲染体里读备份活动", () => {

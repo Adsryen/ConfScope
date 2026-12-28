@@ -5,6 +5,7 @@ import { act, render } from "../test/react";
 import { useCallback, useRef, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  chainWheelToScrollableAncestor,
   DEFAULT_WHEEL_ROW_H,
   consumeWheel,
   hasScrollableAncestor,
@@ -135,6 +136,115 @@ describe("wheelPixelDelta / consumeWheel：换算与夹界（全站唯一一份�
     const inf = new WheelEvent("wheel", { cancelable: true, deltaY: 3, deltaMode: 1 });
     expect(consumeWheel(inf, el, { rowHeight: Number.POSITIVE_INFINITY })).toBe(false);
     expect(Number.isFinite(offsets.top), "Infinity 偏移被写进去了").toBe(true);
+  });
+});
+
+describe("chainWheelToScrollableAncestor：内层滚到边界/短内容才接力给外层", () => {
+  /** 带可写 scrollTop 的滚动面：夹在 [0, scrollHeight - clientHeight]。 */
+  function chainScroller(opts: { overflow?: string; scrollHeight: number; clientHeight: number; top?: number }) {
+    const el = document.createElement("div");
+    let top = opts.top ?? 0;
+    const max = Math.max(0, opts.scrollHeight - opts.clientHeight);
+    Object.defineProperty(el, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.min(max, Math.max(0, value));
+      },
+    });
+    installScrollable(el, {
+      overflow: opts.overflow ?? "auto",
+      scrollHeight: opts.scrollHeight,
+      clientHeight: opts.clientHeight,
+    });
+    return el;
+  }
+
+  function stacked(innerOpts: Parameters<typeof chainScroller>[0], outerOpts: Parameters<typeof chainScroller>[0]) {
+    const outer = chainScroller(outerOpts);
+    const middle = document.createElement("div");
+    middle.style.overflowY = "hidden";
+    installScrollable(middle, { overflow: "hidden", scrollHeight: 2000, clientHeight: 100 });
+    const inner = chainScroller(innerOpts);
+    outer.appendChild(middle);
+    middle.appendChild(inner);
+    return { outer, middle, inner };
+  }
+
+  it("内层在当前方向还有余量：放手给原生，不写祖先、不取消默认动作", () => {
+    const { outer, inner } = stacked({ scrollHeight: 600, clientHeight: 100, top: 10 }, { scrollHeight: 600, clientHeight: 100 });
+    const down = new WheelEvent("wheel", { cancelable: true, deltaY: 40, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(down, inner)).toBeNull();
+    expect(down.defaultPrevented, "内层还能滚，接力器不许抢原生").toBe(false);
+    expect(outer.scrollTop).toBe(0);
+
+    const upAtBottom = stacked({ scrollHeight: 600, clientHeight: 100, top: 500 }, { scrollHeight: 600, clientHeight: 100 });
+    const up = new WheelEvent("wheel", { cancelable: true, deltaY: -40, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(up, upAtBottom.inner)).toBeNull();
+    expect(up.defaultPrevented).toBe(false);
+    expect(upAtBottom.outer.scrollTop).toBe(0);
+  });
+
+  it("内层滚到底继续向下：接力给最近可滚祖先并夹界，跳过 overflow:hidden 的中间层", () => {
+    const { outer, inner } = stacked({ scrollHeight: 600, clientHeight: 100, top: 500 }, { scrollHeight: 600, clientHeight: 100 });
+    const event = new WheelEvent("wheel", { cancelable: true, deltaY: 240, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(event, inner)).toBe(outer);
+    expect(event.defaultPrevented).toBe(true);
+    expect(outer.scrollTop, "接力要真的写外层偏移，不是只 preventDefault").toBe(240);
+    expect(inner.scrollTop, "走到边界不许把内层拽回 0").toBe(500);
+
+    // 外层也到边界时不吞事件（交给浏览器继续找更外层）
+    outer.scrollTop = 500;
+    const pastBottom = new WheelEvent("wheel", { cancelable: true, deltaY: 240, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(pastBottom, inner)).toBeNull();
+    expect(pastBottom.defaultPrevented).toBe(false);
+    expect(outer.scrollTop).toBe(500);
+  });
+
+  it("内层在顶部继续向上：接力给外层；外层到顶不写负偏移", () => {
+    const { outer, inner } = stacked({ scrollHeight: 600, clientHeight: 100 }, { scrollHeight: 600, clientHeight: 100 });
+    outer.scrollTop = 200;
+    const up = new WheelEvent("wheel", { cancelable: true, deltaY: -120, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(up, inner)).toBe(outer);
+    expect(up.defaultPrevented).toBe(true);
+    expect(outer.scrollTop).toBe(80);
+
+    // 外层只剩一点余量：接力把它滚到 0；外层已在 0 时不再吞事件
+    outer.scrollTop = 50;
+    const lastRoom = new WheelEvent("wheel", { cancelable: true, deltaY: -120, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(lastRoom, inner)).toBe(outer);
+    expect(lastRoom.defaultPrevented).toBe(true);
+    expect(outer.scrollTop).toBe(0);
+    const pastTop = new WheelEvent("wheel", { cancelable: true, deltaY: -120, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(pastTop, inner)).toBeNull();
+    expect(pastTop.defaultPrevented).toBe(false);
+    expect(outer.scrollTop).toBe(0);
+  });
+
+  it("短内容（内层根本没有溢出）也不许变成滚轮死区：直接接力给外层", () => {
+    const { outer, inner } = stacked({ scrollHeight: 100, clientHeight: 100 }, { scrollHeight: 600, clientHeight: 100 });
+    expect(isVerticallyScrollable(inner)).toBe(false);
+    const down = new WheelEvent("wheel", { cancelable: true, deltaY: 120, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(down, inner)).toBe(outer);
+    expect(down.defaultPrevented).toBe(true);
+    expect(outer.scrollTop).toBe(120);
+
+    outer.scrollTop = 200;
+    const up = new WheelEvent("wheel", { cancelable: true, deltaY: -120, deltaMode: 0 });
+    expect(chainWheelToScrollableAncestor(up, inner)).toBe(outer);
+    expect(up.defaultPrevented).toBe(true);
+    expect(outer.scrollTop).toBe(80);
+  });
+
+  it("纯横向、捏合缩放、非法 delta 一律放手", () => {
+    const { outer, inner } = stacked({ scrollHeight: 600, clientHeight: 100, top: 500 }, { scrollHeight: 600, clientHeight: 100 });
+    const horizontal = new WheelEvent("wheel", { cancelable: true, deltaY: 0, deltaX: 120 });
+    expect(chainWheelToScrollableAncestor(horizontal, inner)).toBeNull();
+    expect(horizontal.defaultPrevented).toBe(false);
+    const pinch = new WheelEvent("wheel", { cancelable: true, deltaY: 100, ctrlKey: true });
+    expect(chainWheelToScrollableAncestor(pinch, inner)).toBeNull();
+    expect(pinch.defaultPrevented).toBe(false);
+    expect(outer.scrollTop).toBe(0);
   });
 });
 

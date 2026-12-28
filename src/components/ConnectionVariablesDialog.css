@@ -1,0 +1,284 @@
+/* 连接管理 · 全局变量（1.15.0）
+ * 全部颜色走 styles.css 的深色主题令牌；字号下限 11px；不新增滚动容器
+ * （弹层正文沿用既有 .modal-body 的滚动，列表不单独 overflow）。 */
+
+/* 弹层宽度覆盖：复合选择器 (0,2,0) 压过 .modal 的 720px，不靠样式表先后顺序。 */
+.modal.conn-vars-modal {
+  width: min(640px, calc(100vw - 32px));
+}
+
+/* 左侧栏入口按钮：与「添加来源」同宽居中。规则挂在组件 CSS 上，仅在该模块被加载时生效。 */
+.conn-variables-btn {
+  width: 100%;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+/* 连接编辑表单顶部的全局变量提示行。 */
+.conn-vars-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg3);
+}
+
+.conn-vars-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.conn-vars-desc {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.conn-vars-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.conn-vars-section-title,
+.conn-vars-form-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-hi);
+}
+
+.conn-vars-empty {
+  padding: 14px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.conn-vars-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.conn-vars-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg3);
+}
+
+.conn-vars-row.editing {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.conn-vars-row.confirming {
+  flex-wrap: wrap;
+  border-color: var(--red);
+}
+
+.conn-vars-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.conn-vars-row-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.conn-vars-key {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-hi);
+  overflow-wrap: anywhere;
+}
+
+.conn-vars-badge {
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border: 1px solid var(--amber);
+  border-radius: 3px;
+  color: var(--amber);
+  white-space: nowrap;
+}
+
+.conn-vars-row-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.conn-vars-row-value {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.conn-vars-plain {
+  color: var(--text);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.conn-vars-status {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.conn-vars-status.set {
+  color: var(--green);
+}
+
+.conn-vars-row-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.conn-vars-row.confirming .conn-vars-row-actions {
+  flex: 1 0 100%;
+}
+
+.conn-vars-confirm-text {
+  margin-right: auto;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--red-text);
+  overflow-wrap: anywhere;
+}
+
+/* 弹层内的按钮统一 ≥28px 高（命中区 > 24px），覆盖 .btn 的默认内边距。 */
+.conn-vars-modal .conn-vars-action {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.conn-vars-notice {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--green);
+}
+
+.conn-vars-error {
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.conn-vars-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.conn-vars-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.conn-vars-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.conn-vars-field .field-input {
+  width: 100%;
+}
+
+/* 密钥输入复用 PasswordField（.field + .pwd-field + .pwd-toggle）：标题字号对齐本表单其余标签。 */
+.conn-vars-modal .conn-vars-pwd {
+  gap: 4px;
+}
+
+.conn-vars-modal .conn-vars-pwd > span:first-child {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.conn-vars-modal .conn-vars-pwd .pwd-field {
+  align-items: center;
+}
+
+.conn-vars-modal .conn-vars-pwd .pwd-field input {
+  flex: 1;
+  min-width: 0;
+}
+
+.conn-vars-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 2px 2px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.conn-vars-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.conn-vars-hint-block {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.conn-vars-hint-block.warn {
+  color: var(--amber);
+}
+
+.conn-vars-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 1px;
+}
+
+.conn-vars-submit {
+  margin-left: auto;
+}

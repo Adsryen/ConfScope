@@ -1332,8 +1332,8 @@ describe("ConnectionManager", () => {
 
       expect(vaultMocks.ReadSecureSecret).toHaveBeenCalledWith({ namespace: "connection", ownerId: "seed-conn", field: "accessKeySecret" });
       expect(fieldByLabel("AccessKey Secret")).toHaveValue("vault-secret-key");
-      expect(screen.getByText(/已从系统凭据库读回/)).toBeInTheDocument();
-      expect(screen.getByText(/保存在系统凭据库中，本地数据文件里不写明文/)).toBeInTheDocument();
+      expect(screen.getByText(/已从应用凭据库读回/)).toBeInTheDocument();
+      expect(screen.getByText(/保存在应用凭据库中，本地数据文件里不写明文/)).toBeInTheDocument();
     });
 
     it("只改备注保存：本地数据里不出现明文，指针原样留着", async () => {
@@ -1382,7 +1382,7 @@ describe("ConnectionManager", () => {
       await openSeedConnection();
 
       expect(fieldByLabel("AccessKey Secret")).toHaveValue("");
-      expect(screen.getByRole("alert")).toHaveTextContent("在系统凭据库里读不到，请重新填写后保存");
+      expect(screen.getByRole("alert")).toHaveTextContent("在应用凭据库中读不到，请重新填写后保存");
       expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
     });
 

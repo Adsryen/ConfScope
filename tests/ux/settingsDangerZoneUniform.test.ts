@@ -139,7 +139,9 @@ describe("代理框只有一个提交出口（R-B2）", () => {
     const values = Object.values(placeholders);
     expect(new Set(values).size, "三个框又共用同一条 placeholder（示例本身就是 Go 认不得的值）").toBe(values.length);
     expect(settings).toMatch(/onBlur=\{\(?e\)? => commitProxyField\(field, e\.target\.value\)\}/);
-    expect(settings, "输入法组词期间的 Enter 是「选这个词」，不能当提交").toMatch(/if \(e\.key !== "Enter" \|\| e\.nativeEvent\.isComposing\) return;/);
+    expect(settings, "输入法组词期间的 Enter 是「选这个词」，不能当提交").toMatch(
+      /if \(e\.key !== "Enter" \|\| e\.nativeEvent\.isComposing\) return;/
+    );
     const labels = objectLiteralValues(settings, "PROXY_LABEL_KEYS");
     for (const [field, key] of Object.entries(labels)) {
       expect(zh[key], `zh 缺 ${key}（${field} 框没有可访问名）`).toBeTruthy();
@@ -149,9 +151,7 @@ describe("代理框只有一个提交出口（R-B2）", () => {
   });
 
   it("字段级报错有容器、有文案、带得上出错的哪一项", () => {
-    expect(settings, "报错没有落在同一个 label 里（字段级错误必须贴着字段）").toMatch(
-      /<span className="field-error" role="alert">/
-    );
+    expect(settings, "报错没有落在同一个 label 里（字段级错误必须贴着字段）").toMatch(/<span className="field-error" role="alert">/);
     expect(settings).toMatch(/t\(PROXY_ISSUE_KEYS\[issue\.issue\], \{ item: issue\.detail \}\)/);
     expect(zh["settings.proxyErrorNoProxyItem"], "noProxy 的报错少了 {item}，用户不知道哪一项写错").toContain("{item}");
     expect(en["settings.proxyErrorNoProxyItem"], "noProxy 的报错少了 {item}").toContain("{item}");
@@ -170,9 +170,7 @@ describe("代理框只有一个提交出口（R-B2）", () => {
 describe("提示落点与复制能力不许倒退（R-B1 / R-B5 / R-B6）", () => {
   it("清理缓存失败走 InlineError：异常原文在、能复制、会滚进视野", () => {
     expect(settings, "catch 又把异常丢了：屏幕上只剩一句「清理缓存失败」").toMatch(/setCacheError\(errorText\(e\)\)/);
-    expect(settings, "失败态不再渲染异常原文（少了 cacheError 判空或退回短提示）").toMatch(
-      /\{cacheResult === "fail" && cacheError && \(/
-    );
+    expect(settings, "失败态不再渲染异常原文（少了 cacheError 判空或退回短提示）").toMatch(/\{cacheResult === "fail" && cacheError && \(/);
     expect(settings, "清理缓存失败没把引用交给 InlineError").toMatch(
       /<InlineError title=\{t\("settings\.clearCacheFailed"\)\} message=\{cacheError\} containerRef=\{cacheErrorRef\} \/>/
     );
@@ -209,7 +207,6 @@ describe("提示落点与复制能力不许倒退（R-B1 / R-B5 / R-B6）", () =
     );
     expect(app, "新版本提醒另开了一条进关于页的路，标记会漏给关于页").toMatch(/onAction: openAboutAtUpdate,/);
   });
-
 });
 
 describe("可点整行与两条对比说明（R-B4）", () => {
@@ -252,7 +249,9 @@ describe("可点整行与两条对比说明（R-B4）", () => {
 describe("连接排序开关是真的（R-B9）", () => {
   it("来源选择器读这个开关，且只在勾选时排", () => {
     expect(diffView, "SourcePicker 没有声明 sortConnections prop").toMatch(/sortConnections: boolean;/);
-    expect(diffView, "开关又被写死（既不排也不分派）").toMatch(/const orderedSourceConnections = sortConnections\s*\?\s*\[\.\.\.sourceConnections\]\.sort\(/);
+    expect(diffView, "开关又被写死（既不排也不分派）").toMatch(
+      /const orderedSourceConnections = sortConnections\s*\?\s*\[\.\.\.sourceConnections\]\.sort\(/
+    );
     expect(diffView, "选项列表又用回未排序的 sourceConnections").toMatch(/const sourceOptions = orderedSourceConnections\.map\(/);
   });
 
@@ -260,21 +259,19 @@ describe("连接排序开关是真的（R-B9）", () => {
     const passes = diffView.match(/sortConnections=\{settings\.compare\.sortConnections\}/g) ?? [];
     expect(passes, "只有一侧传了开关：另一侧的比较页又回到不排序").toHaveLength(2);
   });
-
 });
 
-describe("备份节的按钮权重只有一个提交焦点（轮74 C2）", () => {
-  it("备份节只给提交动作用主色：预览降次要档，覆盖本机数据走实心危险档（轮74 C2）", () => {
+describe("备份节的按钮权重只有一个提交焦点（克制减法版）", () => {
+  it("备份节只保留导出加密文件一颗主色：保存密码/上传/预览降 ghost，覆盖本机数据走低对比危险文字档", () => {
     const tones = toneByHandler(readScannedSource(BACKUP_PANEL));
     expect(Object.keys(tones).length, "一颗按钮都没解析到，锚点写法变了").toBeGreaterThan(6);
-    ["saveBackupPassword", "exportLocalBackup", "uploadWebDAVBackup"].forEach((fn) => {
-      expect(tones[fn], `${fn} 是本节的提交动作，主色不能丢`).toContain("btn-primary");
-    });
-    ["previewLocalBackup", "previewRemoteBackup"].forEach((fn) => {
+    expect(tones.exportLocalBackup, "exportLocalBackup 是整页唯一 accent 实心主按钮").toContain("btn-primary");
+    ["saveBackupPassword", "uploadWebDAVBackup", "previewLocalBackup", "previewRemoteBackup"].forEach((fn) => {
       expect(tones[fn], `${fn} 只是「看一眼再决定」，不该和提交动作抢主色`).toContain("btn-ghost");
     });
-    expect(tones.restorePreview, "这颗会用备份件覆盖本机数据，必须是最重的一档").toContain("btn-danger-fill");
+    expect(tones.restorePreview, "覆盖本机数据仍保留危险语义，但改为低对比红字 ghost，不再铺实心红底").toContain("btn-danger");
+    expect(tones.restorePreview).toContain("btn-ghost");
     const primaryCount = Object.values(tones).filter((cls) => cls.includes("btn-primary")).length;
-    expect(primaryCount, `主色按钮共 ${primaryCount} 颗：一个面板里这么多蓝，等于没有蓝`).toBe(3);
+    expect(primaryCount, `主色按钮共 ${primaryCount} 颗：整页只能有一颗 accent 主按钮`).toBe(1);
   });
 });

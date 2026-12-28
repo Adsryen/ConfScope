@@ -1,6 +1,8 @@
 import {
   DownloadAppDataWebDAVBackup,
+  CreateAppDataAutoBackup,
   CreateAppDataRecoveryPoint,
+  ListAppDataAutoBackups,
   ListAppDataSnapshotFiles,
   ListAppDataWebDAVBackups,
   ReadAppDataBackupFile,
@@ -47,6 +49,20 @@ export interface AppDataSnapshotFile {
   mode?: number;
 }
 
+export interface AppDataAutoBackupEntry {
+  name: string;
+  path: string;
+  size: number;
+  createdAt: string;
+}
+
+export interface AppDataAutoBackupResult {
+  summary: AppDataBackupPackageSummary;
+  path: string;
+  name: string;
+  retention: number;
+}
+
 export function selectAppDataBackupSaveFile(defaultName: string): Promise<string> {
   return SelectAppDataBackupSaveFile(defaultName);
 }
@@ -76,6 +92,38 @@ export function createAppDataRecoveryPoint(
   return CreateAppDataRecoveryPoint(plaintextJson, password, meta) as Promise<AppDataBackupPackageSummary>;
 }
 
+export async function createAppDataAutoBackup(
+  plaintextJson: string,
+  password: string,
+  meta: AppDataBackupPackageMeta
+): Promise<AppDataAutoBackupResult> {
+  const result = (await CreateAppDataAutoBackup(plaintextJson, password, meta)) as Partial<AppDataAutoBackupResult> | null;
+  return {
+    summary: (result?.summary ?? {}) as AppDataBackupPackageSummary,
+    path: typeof result?.path === "string" ? result.path : "",
+    name: typeof result?.name === "string" ? result.name : "",
+    retention: typeof result?.retention === "number" && Number.isFinite(result.retention) ? result.retention : 10,
+  };
+}
+
+export async function listAppDataAutoBackups(): Promise<AppDataAutoBackupEntry[]> {
+  const result: unknown = await ListAppDataAutoBackups();
+  if (!Array.isArray(result)) return [];
+  const entries: AppDataAutoBackupEntry[] = [];
+  for (const item of result) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Record<string, unknown>;
+    if (typeof raw.name !== "string" || typeof raw.path !== "string") continue;
+    entries.push({
+      name: raw.name,
+      path: raw.path,
+      size: typeof raw.size === "number" && Number.isFinite(raw.size) ? raw.size : 0,
+      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+    });
+  }
+  return entries;
+}
+
 export async function listAppDataSnapshotFiles(): Promise<AppDataSnapshotFile[]> {
   const result: unknown = await ListAppDataSnapshotFiles();
   return Array.isArray(result) ? (result as AppDataSnapshotFile[]) : [];
@@ -100,7 +148,12 @@ export async function uploadAppDataWebDAVBackup(
   password: string,
   meta: AppDataBackupPackageMeta
 ): Promise<RemoteAppDataBackup> {
-  return UploadAppDataWebDAVBackup(await hydrateAppDataWebDAVSettings(target), plaintextJson, password, meta) as Promise<RemoteAppDataBackup>;
+  return UploadAppDataWebDAVBackup(
+    await hydrateAppDataWebDAVSettings(target),
+    plaintextJson,
+    password,
+    meta
+  ) as Promise<RemoteAppDataBackup>;
 }
 
 export async function downloadAppDataWebDAVBackup(
@@ -108,5 +161,9 @@ export async function downloadAppDataWebDAVBackup(
   remotePath: string,
   password: string
 ): Promise<DecryptedAppDataBackupPackage> {
-  return DownloadAppDataWebDAVBackup(await hydrateAppDataWebDAVSettings(target), remotePath, password) as Promise<DecryptedAppDataBackupPackage>;
+  return DownloadAppDataWebDAVBackup(
+    await hydrateAppDataWebDAVSettings(target),
+    remotePath,
+    password
+  ) as Promise<DecryptedAppDataBackupPackage>;
 }
