@@ -20,45 +20,37 @@ GitHub Release 正文原样渲染，用户能顺着说明点到代码；应用�
 漏接线时看得见，而不是静默丢信息。贡献者致谢放在该段的「### 致谢」小节。
 -->
 
-## [Unreleased]
+## [1.15.0] - 2026-12-28
 
 ### Added
-- **内置 AI 助手**：支持用户配置 OpenAI 兼容服务与 AI 中转站（自定义 Base URL、模型、API Key），多服务管理与切换、测试连接、全局对话参数、多轮对话与快捷提示；API Key 仅存系统凭据库，调用记录脱敏审计
-- **AI 后端调用**：Go 侧统一 Chat Completions 客户端，兼容官方接口与自定义中转路径，限制超时/消息大小/输出 Token，错误脱敏，支持连接测试与取消上下文
-- **从本机 CC Switch 快速导入**：AI 服务配置新增「从 CC Switch 导入」，只读扫描本机 CC Switch SQLite（兼容 WAL，不修改其数据库）及旧版 config.json；支持 Claude / Codex / DSH 的 Base URL、模型、Key 与协议映射，列表区分可导入、已导入与不可导入原因，多选导入后 API Key 只写入 ConfScope 系统凭据库
-- **AI 多协议调用**：后端与配置界面支持 OpenAI Chat Completions（/chat/completions）、OpenAI Responses（/responses）与 Anthropic Messages（/v1/messages），自动适配官方地址、中转站与带路径前缀的 Base URL；导入服务与手工服务均可编辑协议、测试连接并对话
-- **AI 助手权限模式**：支持「只读」（默认，仅问答与解读）与「完全权限」两档；切换完全权限必须通过危险二次确认框（默认焦点在取消，取消/遮罩/Esc 保持只读），切回只读立即生效；权限随每次 AI 调用传给后端校验并写入操作审计，非法值拒绝且不触网
-- **AI 设置迁入设置页**：移除 AI 助手页头右上角的「AI 设置」按钮与设置/导入弹窗；设置页左侧 rail 新增「AI 设置」章节（9 节），页面内嵌「AI 配置」「AI 参数」两个页签（键盘左右/Home/End 切换、保留未保存草稿）：配置页管理服务/协议/API Key/中转站、CC Switch 页内导入（非弹窗）与模型能力/推理档位，参数页管理全局系统提示词/温度/最大输出 Token；AI 助手空态「配置 AI 服务」跳转到该章节；模型选择菜单不显示 CC Switch 来源与底部设置入口，只显示 服务·模型、协议与输入类型
-- **AI 助手 DSH 风格输入区**：参考 DSH 将权限、思考方式、模型选择、附件与发送全部收进底部 composer；页头右上角与 provider 顶栏不再放这些操作，模型菜单不再保留设置入口（统一由页头「AI 设置」进入）；支持文本附件 chips（最多 5 个、单文件 256KB、合计 512KB，可仅附件发送、失败保留重试）
-- **模型级推理档位与能力配置**：推理不再使用内置 auto/fast/deep；每个模型独立配置上下文窗口、最大输出 Token、输入类型（文本/图片）、是否启用推理等级，以及档位名→API 参数值映射（默认 off→不发送、low/medium/high；可添加 xhigh 等自定义档位，最多 24 个）；composer 推理菜单只展示当前模型自己的档位，选择持久化到该模型；请求发送 `reasoningEffort`（OpenAI Chat→`reasoning_effort`、OpenAI Responses→`reasoning.effort`、Anthropic→thinking budget/安全降级），空值不发送推理参数，非法值拒绝且不触网，审计记录 `reasoningEffort`；AI 配置可维护多模型并切换当前模型，模型菜单列出每个服务的全部模型与输入类型
-- **设置页一个 tab 一页**：左侧设置索引改为纵向 `role=tablist`（9 个 tab，支持点击与上下/Home/End 键盘切换），右侧只渲染当前章节的 `role=tabpanel`，不再把所有设置节纵向堆在同一滚动页；右栏 `.settings-panels` 独立滚动，保存提示按节显示；AI 设置作为其中一个页面，内部横向「AI 配置 / AI 参数」二级 tabs 保持，空态 CTA 跳转仍定位到 AI 设置页
-- **模型配置折叠与获取上游模型列表**：AI 设置页模型配置改为每个模型可展开/收起编辑，移除页面内「当前模型/设为当前」控件（模型切换由输入区模型选择器负责）；「添加模型」改为「获取上游模型列表」：后端 `AIListModels` 只读请求上游 `/models`（OpenAI Chat/Responses）或 `/v1/models`（Anthropic），30s 超时、4MB 限制、支持 data/models/根数组兼容并按 id 去重；前端「选择模型」弹窗支持搜索、全选仅作用可见项、已添加模型默认勾选并标记、上游未返回的已添加自定义模型追加保留；确认时保留已有模型完整配置、新模型用默认配置、取消勾选移除，且只改表单草稿，需再点保存服务落盘；获取失败脱敏显示，API Key 不落日志
-- **AI 服务 API Key 回显**：进入 AI 设置的已有服务时自动从系统凭据库读取并回显已保存 Key 到密码框（默认圆点掩码，可切换显示/隐藏；提供「复制 API Key」按钮便于检查与复用）；提示明确已回显/可修改/留空保存沿用原 Key；未改动或留空保存不重写密文，读取失败显示脱敏错误并允许重新填写覆盖；Key 仍只存凭据库，不写设置/日志
-- **AI 对话思考过程与 Markdown 渲染**：后端三协议解析思考内容并返回 `reasoningContent`（OpenAI Chat `reasoning_content`/`reasoning`、OpenAI Responses 的 `reasoning` 输出与 `summary:"auto"` 请求、Anthropic `thinking` 块；仅思考无正文仍报错），审计不记录思考/正文；前端助手消息显示可折叠「思考过程」（默认收起、可独立展开/收起、`N 字` 摘要、`aria-expanded`/`aria-controls`），并兼容 `<think>...</think>` 提取去重；最终回答用安全纯 React MarkdownView 渲染标题、粗斜体/删除线、行内代码、围栏代码块（语言+复制）、有序/无序/嵌套列表、引用、水平线、管道表格、链接（仅允许 http/https/mailto，复用 ExternalLink；原始 HTML 转义），用户消息保持纯文本，思考/回答仅内存不写 localStorage/审计
-- **内置 AI 资产目录 `ai/`**：新增 Top-level `ai/` Go `embed` 包（package `aibuiltin`）集中维护内置提示词（系统、只读/完全权限政策、工具使用总则）、5 个 Skill（连接管理、全局变量、配置对比、对比矩阵审计、安全变更与回退）与 9 个工具 Schema（4 个只读查询 + 5 个需确认写入：连接 CRUD、全局变量 upsert/delete）；提供 `ValidateAssets` 资产自检、`SystemPrompt(permission)` 组合、`ToolPermissions` 权限过滤与 `App.AIGetBuiltinCatalog(permission)` Wails 只读接口；初版仅定义；本轮已补齐至 19 工具/8 Skill 并接通执行器与模型工具循环（见下条）
-- **内置 AI 工具执行与 Function Calling 闭环**：`ai/tools/` 扩至 19 个（7 只读+12 写入，含 SSH 档案 CRUD/绑定、批量 `bind_variable_to_connections`、`batch_update_connections`、应用设置白名单读写），`ai/skills/` 扩至 8 个（新增 ssh-tunnels、bulk-variable-application、app-settings）；Go 三协议工具调用（OpenAI Chat tools/tool_calls/tool、Responses function_call/function_call_output、Anthropic tool_use/tool_result）、`AIChatRequest.tools`/`AIChatResult.toolCalls`；前端 `aiToolExecutor.ts` 真实执行 19 个 handler（权限闸门：readonly 拒写、full 写工具必须 confirmed；连接/变量/SSH/设置敏感值只走凭据库，批量绑定变量会清理旧 secretRef）；`AiAssistantView` 最多 8 轮工具循环，只读工具自动执行，写工具在消息区显示脱敏参数确认卡，用户点「确认执行」才执行、取消不执行，结果回传模型继续总结；工具 trace 与确认卡非 modal，不落盘；新增 `AIGetBuiltinCatalog` 前端包装
-- **设置页克制减法设计落地**：8 个非 AI 设置页按已认可设计重构样式与部分结构：右侧内容区随视窗自适应、填满可用宽度（移除固定 max-width 上限，内边距 clamp 随视窗缩放）、单面板中性深色、细分隔线替代彩色卡片/渐变/装饰性 badge，每页最多一个实心主按钮，危险操作置底且仅用低对比 danger 文字；网络三列表单改单列三行、凭据/对比/数据位置补弱说明并去彩卡、备份按钮权重收紧（仅导出加密文件为实心主按钮，恢复降为低对比 ghost danger，管理守卫同步）、MCP 状态/权限/连接/客户端配置中性平铺、开发者页承接版本历史保留策略/按新上限清理/清除本机版本历史（从数据位置迁入，更新测试）；新增 `settings.compareScopeNote`/`credentialsVaultNote*`/`dataLocationsFlowHint`/`dataLocationsCleanupHint` locale；UI.pen 新增 canonical 页面 `F4mDIa`（11 帧 1334 节点，合并 AI 设置三帧并归档旧设置稿 `qz9ai` 为历史对照）
-- **AI 助手历史会话聊天记录**：新增 `src/store/aiConversations.ts` 持久化存储（`cs.aiConversations`，最多100会话/每会话500条，损坏/配额容错，active 回退，订阅同步）并注册进主数据文件 `appDataDoc`（`data.aiConversations`，旧文档缺失不清空本地历史）；AI 页新增 252px 历史会话侧栏（窄屏可折叠非 modal 抽屉）：新对话（空会话复用）、倒序列表/active 指示、单击切换恢复消息/Markdown/思考折叠/工具 trace/元信息、行内重命名（Enter/失焦保存、Esc 取消、空名拒绝）、删除行内二次确认（删除 active 自动切相邻或回空态）、清空仅清当前会话；首个问题自动标题不覆盖手动重命名；发送时先持久化用户消息、完成后追加 assistant 消息及 reasoning/trace 摘要，失败回滚（新建会话失败则删除临时会话）；附件仅存展示字段与 apiContent 上下文，不存原正文/敏感工具参数/Key/pending；等待工具确认期间禁止会话切换/修改；设计稿新增 `wWY1H` AI 助手·历史会话侧栏
-- **SSH 主机密钥信任确认通用化**：后端 `KnownHosts.HostKeyCallback` 对 unknown/changed/mismatch 记录结构化挑战（verdict/host/port/recordId/hostname/keyType/fingerprint/keyBase64/recordFingerprint/knownHostsPath，按 recordID pending），新增 `SSHGetLastHostKeyChallenge`/`SSHGetHostKeyChallenge` 只读绑定、Trust 成功后清理挑战；前端中央 `wailsjs/go/app/App.ts` 的 `call` 统一拦截 `hostKeyUnknown` 错误，取挑战后经全局 `SSHHostKeyTrustHost`（复用 ConfirmModal，挂载 App 顶层）展示主机/算法/SHA256 指纹/known_hosts 路径，确认后写 `TrustSSHHostKey` 并自动重试原 Wails 调用一次；取消不写盘不重试，Trust 失败不重试，重试仍 unknown 不二次弹窗；并发同密钥共享确认、不同主机排队；changed/mismatch 硬阻断不提供信任；SSHManagerView 的 probe 确认保留；新增/更新测试 45 用例与全量 UX 守卫；设计稿新增 `tc7fG` 通用确认窗
-- **凭据存储改为程序自管加密凭据库（app-vault）**：新增 `internal/securestore/vault.go`（跨平台 AES-256-GCM，`<数据根>/app-data/credentials.vault` + `credentials.key`，随机 nonce、AAD 绑定 ref/kind、原子写、并发互斥、损坏/缺 key 明确报错不静默重建）；小/大凭据与备份密码统一走自管 vault，OS 凭据管理器不再参与正常读写，仅旧条目读取时 best-effort 惰性回填；Wails API/结果签名保持，`storage=app-vault`；前端凭据/设置/备份/SSH/AI 等用户文案改「应用凭据库（本机加密）」，旧 storage 指针可读/迁移；更新凭据交互与备份恢复链路（便携备份自包含、缺失凭据留空+warning、恢复清洗旧指针）及设计稿 3.27
-- **连接管理全局变量**：可在连接管理中维护全局变量，连接字段以 `${KEY}` 引用共享账号、密码、AccessKey、地址等；修改变量后所有引用连接统一生效，运行时解析不修改持久化连接，敏感变量存入系统凭据库并支持统一轮换
-- **自动备份与备份密码一次保存自动复用**：设置→备份新增「配置变更后自动备份」开关（须先保存备份加密密码；清空密码自动停用并提示）；真实配置键变更经 1500ms 防抖、单飞队列与完成后补跑一次触发，自动从系统凭据库读取已保存密码，用与手动导出相同的 payload 调用后端自动备份（保留最近 10 份），不落盘密码；成功/失败记录 `auto_backup` 活动并更新最后备份时间，失败 toast/reportError 且不阻断后续恢复；面板展示最近自动备份列表并可「立即备份」；已保存密码时本地导出/恢复/WebDAV 密码字段取消必填 `*`/`aria-required`，placeholder 提示「留空使用已保存密码」且留空直接复用；新增 appDataDoc 本地写入事件总线、App watcher 挂载（水合/启动/恢复/更新检查等内部写入不误触发）、Wails 绑定/API/retest bridge 与测试（`src/lib/appDataAutoBackup.ts` · `src/lib/appDataDoc.ts` · `src/store/appDataBackup.ts` · `src/api/appDataBackup.ts` · `src/components/AppDataBackupPanel.tsx` · `src/App.tsx` · `internal/app/app_auto_backup.go`）
-- **AI 会话标题改为基于最近聊天内容的 AI 摘要**：会话 store 新增 `titleSource`（default/auto/manual）、`titleGeneratedMessageCount/At` 与 `setAIConversationGeneratedTitle`（manual 保护、force 可覆盖且不改 `updatedAt`，旧标题按 legacy auto 兼容）；新增 `aiConversationTitle` 调度器：首轮最终回复持久化后首次生成，之后新增消息达到 6 条（约 3 轮）自动刷新，legacy auto 下次完成后升级，manual 自动不覆盖；调用当前 active provider/model 时带 `purpose:"title"`（后端跳过标题请求的对话审计），标题 sanitize 后最长 28 字符，失败保留旧标题可重试、同会话不并发；AI 历史侧栏每项新增「重新生成标题」图标按钮（force 转 auto）与「正在生成标题…」spinner 弱状态，手动重命名仍优先；移除旧的首条用户消息截断启发式标题调用，生成过程不阻塞发送/composer（`src/lib/aiConversationTitle.ts` · `src/lib/aiConversationTitle.test.ts` · `src/store/aiConversations.ts` · `src/api/ai.ts` · `src/components/AiAssistantView.tsx` · `src/components/AiAssistantView.css` · `internal/app/ai.go`）
+- 内置 AI 助手：支持多服务、OpenAI Chat、Responses 与 Anthropic 对话、连接测试、模型与推理档位配置、文本附件、权限模式及快捷提示。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638) · [931cde4](https://github.com/Adsryen/ConfScope/commit/931cde4)）
+- 从本机 CC Switch 只读扫描并多选导入 Claude、Codex、DSH 服务，保留来源与模型信息；API Key 写入本机加密应用凭据库。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- AI 思考过程：解析各协议返回的推理内容，可折叠查看与展开，不混入最终回答、历史请求或审计日志。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- AI Markdown 回答：支持标题、列表、表格、引用、链接与代码块，代码可复制；原始 HTML 与危险链接安全处理。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 获取上游模型列表：支持搜索、全选与已添加标记，可与本地模型配置交叉更新，并保留已有模型上下文、输入类型和推理档位。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- AI 服务 API Key 回显：已有服务默认以掩码显示已保存 Key，可切换查看、复制或修改；留空保存继续沿用原 Key。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 内置工具调用：提供 19 个连接、变量、SSH 与设置工具及 8 个场景技能；只读查询自动执行，写操作必须确认后才执行。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- AI 历史会话：支持新建、切换、重命名、删除与清空会话，重启后仍保留消息、思考过程、工具摘要和模型信息。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- AI 摘要标题：首轮回复后自动生成简短标题，约每 3 轮对话刷新一次，支持手动重新生成；手动重命名优先不被覆盖。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- SSH 主机密钥信任统一确认：任意 SSH 连接遇到未知主机时展示指纹与记录路径，确认后保存并自动重试；密钥变更或身份不符直接阻断。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 程序自管的应用加密凭据库：连接口令、SSH 私钥与备份密码由本机加密凭据库保存，不依赖系统凭据服务，可随应用数据备份恢复。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 连接全局变量：连接字段可引用共享账号、密码、地址等变量，修改一处即可生效；敏感变量加密保存并支持统一轮换。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 自动备份：应用配置发生变更后自动创建本地加密备份，保留最近 10 份；使用已保存备份密码，无需每次重新输入。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 备份页面支持本地备份与云端备份双标签，保留输入草稿、远端列表与恢复预览，支持键盘切换和轻量过渡动画。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
 
 ### Changed
-- **设置→备份重做为「本地备份 / 云端备份」两个 Tab**：顶部保留标题/说明/必填提示与共享「备份加密密码」凭据卡（两端均可保存/清除，并解锁自动备份与密码复用）；下方 segmented Tab 默认选中本地且不持久化，本地 Tab 含自动备份、本地导出、本地恢复与本地恢复确认，云端 Tab 仅含 WebDAV 配置、上传/恢复、远端列表/预览与云端恢复确认（恢复确认只在来源 Tab 显示）；活动区保留共享显示全部备份活动。Tab 支持 roving tabIndex、点击、ArrowLeft/ArrowRight 循环、Home/End、焦点跟随及完整 tablist/tab/tabpanel ARIA 关联；输入草稿、已选本地文件、远端列表、自动备份状态和进行中操作跨 Tab 保留，切换不触发保存/上传/备份/网络请求；内容切换使用 190ms 淡入 + 8px 水平位移进入动画，`prefers-reduced-motion: reduce` 显式禁用动画/transform/transition（`src/components/AppDataBackupPanel.tsx` · `src/styles.css` · `src/locales/zh-CN.json` · `src/locales/en-US.json`）
+- 设置页改为一栏一页：左侧索引切换独立页面，内容自适应窗口宽度，收敛配色、卡片与按钮层级，危险操作统一置底。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 模型配置改为可折叠卡片，每个模型可独立展开编辑所需字段；模型切换统一在 AI 输入框的模型菜单完成。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 备份表单仅对真实必填项显示红色星号；保存备份密码后，本地导出、WebDAV 上传与远端恢复的密码可留空自动复用。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 被引用的 SSH 档案可快捷取消相关连接隧道或切换到另一个档案后删除，支持影响预览与失败回滚。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
 
 ### Fixed
-- **应用数据备份不再依赖源机器系统凭据库**：便携导出将连接小凭据、连接内联 SSH、SSH 档案与应用/快照 WebDAV 密码解析为自包含明文并剥离全部系统凭据指针；单项凭据缺失、状态不可用或系统凭据库读取失败时仅将对应字段留空并回调可读警告，不阻塞整个导出、不改动源数据且警告不含凭据值；恢复时剥离旧备份残留的 `secretRefs`/`sshSecretRefs`/`passwordSecretRef`/`backupPasswordSecretRef` 并强制关闭自动备份；本地导出、WebDAV 上传与自动备份均提示未解析凭据数量，自动备份活动消息附带警告但仍记录成功（`src/lib/appDataBackup.ts` · `src/lib/appDataAutoBackup.ts` · `src/components/AppDataBackupPanel.tsx` · `src/locales/zh-CN.json` · `src/locales/en-US.json`）
-- **AI 写操作确认卡长参数不可操作修复**：确认卡改为受控高度（`min(46vh, 430px)`）flex 列布局，头部与底部确认/取消固定（`flex:none`），中间 `.ai-tool-confirm-scroll` 成为键盘可聚焦、`overscroll-behavior:contain` 的统一滚动区；每条待确认工具默认只显示标题/内部名/单行安全摘要（`variableKey`/连接数/字段等），参数 JSON 默认收起，逐项「查看参数/收起参数」独立展开并在最高 180px 的脱敏 `pre` 内滚动；未知工具只显示顶层 key/字符数，摘要不泄露密码/敏感变量值；展开状态随 pending 清理、新一组自动复位滚动到顶部，确认/取消原始参数与执行逻辑不变（`src/components/AiAssistantView.tsx` · `src/components/AiAssistantView.css` · `src/lib/aiToolArgsSummary.ts` · `src/locales/zh-CN.json` · `src/locales/en-US.json`）
-- **备份表单必填项标记补齐**：设置→备份（保存备份加密密码、本地导出/恢复、WebDAV 设置/上传、远端恢复）与备份页 WebDAV/快照包密码表单按实际 validator 为必填项显示红色 `*` 并加 `aria-required`，可选 WebDAV 用户名/密码/远端目录不误标；备份页顶部/分组增加「带 * 为必填项」弱提示并说明已保存密码时可留空复用；原有空值/不一致校验错误、按钮与布局保持不变（`src/components/AppDataBackupPanel.tsx` · `src/components/BackupView.tsx` · `src/components/PasswordField.tsx` · `src/styles.css` · `src/locales/zh-CN.json` · `src/locales/en-US.json`）
-- **被引用的 SSH 档案可快捷处理引用后删除**：引用提示区新增「取消隧道」与「切换到其他隧道」快捷操作，删除遇到引用时直接打开处理弹窗；可预览受影响连接、取消这些连接的隧道或切换到其他 SSH 档案后再删除当前档案，保留连接其它字段并清理旧内联隧道与凭据指针，更新异常时回滚并保留档案（`src/components/SSHManagerView.tsx` · `src/components/SSHProfileReferenceDialog.tsx` · `src/lib/sshProfileReferences.ts`）
-- **已忽略行不再被隐藏**：配置对比与配置矩阵中被忽略规则命中的行始终保留原文，以灰显 +「已忽略」徽标展示并继续按无差异计入统计；移除会隐藏行的「显示已忽略的行」开关，历史 `showIgnored=false` 偏好不再生效；仅主动勾选「仅显示变更」时才隐藏无差异行
-- **合并预览工具区空白带修复**：批量对比的合并预览头部与底部操作栏改为不换行紧凑排布，消除右侧控件与摘要因 `flex-wrap` 产生的多余换行高度，垂直空白由 108px 收回 60px，配置差异区多出 48px 可视空间；窄屏（≤1100px）才允许换行
-- **操作历史「本次改动」长 diff 滚轮修复**：为操作历史「本次改动」中的 diff 设置视口内高度上限，长文件在正文内容区内直接滚轮即可滚动文件（行号与代码同步、保留横向滚动/仅显示变更/查找定位）；内层滚到边界或短内容没有溢出时把滚轮接力给外层详情列，不再被 `overscroll-behavior: contain` 吞掉而必须移出容器才能滚
-- **备份快照列表按最新在前排序并可切换顺序**：进入页面默认按快照 `createdAt` 真实时间戳降序展示（缺失/非法时间沉底且保持稳定顺序），不再依赖后端目录枚举顺序；搜索框旁新增带方向图标的排序切换按钮，反复点击在「最新在前↔最早在前」间切换，搜索结果、刷新与删除后保持当前选定顺序，仅改展示不改快照数据
-  (`src/components/BackupView.tsx` · `src/lib/snapshotSort.ts`)
-
+- 操作历史的长文件差异：鼠标在内容区直接滚轮即可滚动，行号与正文保持同步，到边界后继续滚动外层详情。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 备份快照默认按时间最新在前显示，搜索框旁可切换最早在前；搜索、刷新与删除后保持所选顺序。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 被忽略的配置始终保留原文并显示已忽略标记，仅「仅显示变更」会隐藏无差异项；合并预览操作栏不再出现大块空白。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 应用凭据缺失不再阻塞 AI 变量绑定、连接更新或删除；旧引用自动清理并只给出非致命提示，不影响其它配置。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- 应用数据备份不再依赖原机器凭据库：可读凭据随加密备份恢复，读不到的留空提示；恢复时清理旧引用并保留可用明文。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
+- AI 写操作确认卡参数过长时默认显示摘要，可按项展开脱敏参数；待确认列表可滚动，确认与取消按钮始终固定可见。（[698e638](https://github.com/Adsryen/ConfScope/commit/698e638)）
 ## [1.14.0] - 2026-12-21
 
 ### Added
