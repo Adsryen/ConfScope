@@ -1,0 +1,26 @@
+{
+  "name": "create_ssh_profile",
+  "title": "新增 SSH 档案",
+  "description": "新增 SSH 隧道档案。必须先展示变更预览并取得用户确认。密码、私钥、私钥口令只写入系统凭据库，不落主数据明文、不入审计；主机密钥信任必须由用户单独确认，本工具不做任何自动信任或绕过。",
+  "permission": "full",
+  "category": "ssh",
+  "handler": "ssh_profiles.create",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_create_ssh_profile",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": { "type": "string", "description": "档案名称" },
+      "host": { "type": "string", "description": "SSH 服务器地址" },
+      "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "SSH 端口，默认 22" },
+      "username": { "type": "string", "description": "SSH 用户名" },
+      "authType": { "type": "string", "enum": ["password", "key"], "description": "认证方式" },
+      "password": { "type": "string", "description": "敏感值：SSH 密码，只写系统凭据库" },
+      "privateKey": { "type": "string", "description": "敏感值：SSH 私钥内容，只写系统凭据库" },
+      "passphrase": { "type": "string", "description": "敏感值：私钥口令，只写系统凭据库" },
+      "localPort": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "本地端口（可选，留空由系统分配）" }
+    },
+    "required": ["name", "host", "username", "authType"],
+    "additionalProperties": false
+  }
+}

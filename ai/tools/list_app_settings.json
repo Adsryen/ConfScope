@@ -1,0 +1,15 @@
+{
+  "name": "list_app_settings",
+  "title": "查看应用设置摘要",
+  "description": "只读查看可经 AI 管理的应用设置摘要：compare 排序开关、ignoreKeyRules 预设（id/名称/是否默认/是否当前/规则数）、duplicateCheck 设置，以及 AI 服务摘要（不含 Key 或凭据指针）。不返回代理、MCP 令牌、原始设置对象或其它敏感数据。",
+  "permission": "readonly",
+  "category": "settings",
+  "handler": "app_settings.list",
+  "requiresConfirmation": false,
+  "auditKind": "ai_tool_list_app_settings",
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "upsert_connection_variable",
+  "title": "新增或修改变量",
+  "description": "新增或更新一个连接全局变量。必须先展示变量名、类型（普通/敏感）、说明与影响范围（引用连接），等待用户确认。敏感变量只把值写入系统凭据库，预览和审计不显示明文；普通变量可显示值。",
+  "permission": "full",
+  "category": "variables",
+  "handler": "connection_variables.upsert",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_upsert_connection_variable",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "description": "可选：编辑已有变量时的 ID（按 key 更新时可省略）" },
+      "key": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$" },
+      "value": { "type": "string", "description": "变量值；secret=true 时只写系统凭据库" },
+      "secret": { "type": "boolean", "description": "是否敏感值" },
+      "description": { "type": "string" }
+    },
+    "required": ["key", "value", "secret"],
+    "additionalProperties": false
+  }
+}

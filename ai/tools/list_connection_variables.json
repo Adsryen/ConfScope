@@ -1,0 +1,15 @@
+{
+  "name": "list_connection_variables",
+  "title": "列出连接全局变量",
+  "description": "只读列出连接全局变量的元数据：变量名、说明、是否敏感、是否已保存到系统凭据库、非敏感变量值。绝不返回敏感变量的明文值。",
+  "permission": "readonly",
+  "category": "variables",
+  "handler": "connection_variables.list",
+  "requiresConfirmation": false,
+  "auditKind": "ai_tool_list_connection_variables",
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "get_connection",
+  "title": "查看连接详情",
+  "description": "只读查看单条连接的非敏感配置：名称、项目/环境、provider、Base URL（脱敏）、默认命名空间/分组、默认忽略预设、只读标识、是否已配置凭据。敏感字段只返回是否已设置。",
+  "permission": "readonly",
+  "category": "connections",
+  "handler": "connections.get",
+  "requiresConfirmation": false,
+  "auditKind": "ai_tool_get_connection",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "description": "连接 ID" }
+    },
+    "required": ["id"],
+    "additionalProperties": false
+  }
+}

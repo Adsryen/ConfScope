@@ -1,0 +1,37 @@
+{
+  "name": "bind_variable_to_connections",
+  "title": "批量绑定全局变量到连接字段",
+  "description": "把已有全局变量批量绑定到多条连接的字段：把每个目标字段设为 ${KEY}，并清理这些字段原有的系统凭据指针与旧密文。仅允许连接普通/凭据字段（username、password、baseUrl、serviceBaseUrl、accessKeyId、accessKeySecret、securityToken、apolloToken、consulToken、apolloEnv、apolloAppId、apolloCluster、apolloNamespaceName、consulDatacenter、consulKeyPrefix）。执行前必须展示逐连接逐字段预览并取得用户确认；未知连接/字段/变量会汇总报错且不修改任何连接。",
+  "permission": "full",
+  "category": "variables",
+  "handler": "connection_variables.bind_to_connections",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_bind_variable_to_connections",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "variableKey": { "type": "string", "description": "已存在的全局变量 key" },
+      "bindings": {
+        "type": "array",
+        "minItems": 1,
+        "description": "逐连接绑定清单",
+        "items": {
+          "type": "object",
+          "properties": {
+            "connectionId": { "type": "string", "description": "目标连接 ID" },
+            "fields": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string" },
+              "description": "要绑定为 ${KEY} 的连接字段白名单"
+            }
+          },
+          "required": ["connectionId", "fields"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["variableKey", "bindings"],
+    "additionalProperties": false
+  }
+}

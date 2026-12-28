@@ -1,0 +1,18 @@
+{
+  "name": "get_ssh_profile",
+  "title": "查看 SSH 档案详情",
+  "description": "只读查看单个 SSH 隧道档案的脱敏详情（主机、端口、用户名、认证方式、是否已配置各类凭据）以及被哪些连接引用（id/name）。不返回密码、私钥、口令明文或凭据指针。",
+  "permission": "readonly",
+  "category": "ssh",
+  "handler": "ssh_profiles.get",
+  "requiresConfirmation": false,
+  "auditKind": "ai_tool_get_ssh_profile",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "description": "SSH 档案 ID" }
+    },
+    "required": ["id"],
+    "additionalProperties": false
+  }
+}

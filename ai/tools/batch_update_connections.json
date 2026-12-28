@@ -1,0 +1,46 @@
+{
+  "name": "batch_update_connections",
+  "title": "批量更新连接非敏感字段",
+  "description": "批量修改多条连接的非敏感白名单字段（name、projectName、environmentName、baseUrl、username、defaultNamespace、defaultGroup、serviceBaseUrl、defaultIgnorePresetId、sshProfileId）。禁止通过本工具修改密码、AccessKey、Token、凭据指针、readonly 等字段；先逐条校验，任何非法字段或目标不存在都会在写入前报错。执行前展示逐连接字段级预览并取得用户确认。连接模型当前不持久化 description 字段，传入会返回明确错误。",
+  "permission": "full",
+  "category": "connections",
+  "handler": "connections.batch_update",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_batch_update_connections",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "updates": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "properties": {
+            "connectionId": { "type": "string", "description": "要更新的连接 ID" },
+            "patch": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "projectName": { "type": "string" },
+                "environmentName": { "type": "string" },
+                "baseUrl": { "type": "string" },
+                "username": { "type": "string" },
+                "defaultNamespace": { "type": "string" },
+                "defaultGroup": { "type": "string" },
+                "serviceBaseUrl": { "type": "string" },
+                "defaultIgnorePresetId": { "type": "string" },
+                "description": { "type": "string", "description": "当前连接模型未持久化该字段；传入会返回明确的 unsupported 错误" },
+                "sshProfileId": { "type": "string", "description": "可选 SSH 档案 ID；空字符串清除引用" }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["connectionId", "patch"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["updates"],
+    "additionalProperties": false
+  }
+}

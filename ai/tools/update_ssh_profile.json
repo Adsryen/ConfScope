@@ -1,0 +1,34 @@
+{
+  "name": "update_ssh_profile",
+  "title": "修改 SSH 档案",
+  "description": "修改既有 SSH 档案的白名单字段或更新敏感值。必须先读取引用影响并展示字段级变更预览，等待用户确认；密码/私钥/口令非空时只写入系统凭据库，传空字符串表示清除旧凭据。禁止修改 sshSecretRefs、id、时间戳等内部字段；主机密钥信任仍须用户单独确认。",
+  "permission": "full",
+  "category": "ssh",
+  "handler": "ssh_profiles.update",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_update_ssh_profile",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "description": "要修改的 SSH 档案 ID" },
+      "patch": {
+        "type": "object",
+        "description": "仅允许要修改的白名单字段；禁止内部凭据指针字段",
+        "properties": {
+          "name": { "type": "string" },
+          "host": { "type": "string" },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "username": { "type": "string" },
+          "authType": { "type": "string", "enum": ["password", "key"] },
+          "password": { "type": "string", "description": "新敏感值：只写系统凭据库；空字符串表示清除" },
+          "privateKey": { "type": "string", "description": "新敏感值：只写系统凭据库；空字符串表示清除" },
+          "passphrase": { "type": "string", "description": "新敏感值：只写系统凭据库；空字符串表示清除" },
+          "localPort": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required": ["id", "patch"],
+    "additionalProperties": false
+  }
+}

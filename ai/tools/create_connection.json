@@ -1,0 +1,42 @@
+{
+  "name": "create_connection",
+  "title": "新增连接",
+  "description": "新增一条配置中心连接。必须先展示变更预览并取得用户确认。敏感字段（password、accessKeyId、accessKeySecret、securityToken、apolloToken、consulToken）只写入系统凭据库，不落主数据明文、不入审计；不得用此工具修改只读来源。",
+  "permission": "full",
+  "category": "connections",
+  "handler": "connections.create",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_create_connection",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": { "type": "string", "description": "连接名称" },
+      "projectName": { "type": "string" },
+      "environmentName": { "type": "string" },
+      "envRole": { "type": "string", "enum": ["development", "testing", "staging", "production"] },
+      "provider": { "type": "string", "enum": ["nacos", "apollo", "consul"] },
+      "distribution": { "type": "string", "enum": ["opensource", "aliyun-mse"] },
+      "baseUrl": { "type": "string", "description": "配置中心地址（可包含全局变量占位符）" },
+      "username": { "type": "string" },
+      "password": { "type": "string", "description": "敏感值：只写系统凭据库" },
+      "authType": { "type": "string", "enum": ["none", "nacos-password", "aliyun-aksk"] },
+      "accessKeyId": { "type": "string", "description": "敏感值：只写系统凭据库" },
+      "accessKeySecret": { "type": "string", "description": "敏感值：只写系统凭据库" },
+      "securityToken": { "type": "string", "description": "敏感值：只写系统凭据库" },
+      "defaultNamespace": { "type": "string" },
+      "defaultGroup": { "type": "string" },
+      "serviceBaseUrl": { "type": "string" },
+      "apolloEnv": { "type": "string" },
+      "apolloAppId": { "type": "string" },
+      "apolloCluster": { "type": "string" },
+      "apolloNamespaceName": { "type": "string" },
+      "apolloToken": { "type": "string", "description": "敏感值：只写系统凭据库" },
+      "consulToken": { "type": "string", "description": "敏感值：只写系统凭据库" },
+      "consulDatacenter": { "type": "string" },
+      "consulKeyPrefix": { "type": "string" },
+      "sshProfileId": { "type": "string", "description": "可选：已存在的 SSH 档案 ID" }
+    },
+    "required": ["name", "provider", "baseUrl"],
+    "additionalProperties": false
+  }
+}

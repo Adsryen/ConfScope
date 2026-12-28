@@ -1,0 +1,43 @@
+{
+  "name": "update_connection",
+  "title": "修改连接",
+  "description": "修改既有连接的白名单字段（名称、项目/环境、envRole、Base URL、用户名、默认命名空间/分组、默认忽略预设、serviceBaseUrl、sshProfileId、readonly 或新的敏感凭据）。必须先读取当前值并展示字段级变更预览，等待用户确认；敏感值只写系统凭据库且只在预览中显示“将更新/保持不变”，传空字符串表示清除旧凭据。禁止修改凭据指针等内部字段。",
+  "permission": "full",
+  "category": "connections",
+  "handler": "connections.update",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_update_connection",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "description": "要修改的连接 ID" },
+      "patch": {
+        "type": "object",
+        "description": "仅允许要修改的白名单字段；禁止修改内部凭据指针/来源伪造字段",
+        "properties": {
+          "name": { "type": "string" },
+          "projectName": { "type": "string" },
+          "environmentName": { "type": "string" },
+          "envRole": { "type": "string", "enum": ["development", "testing", "staging", "production"] },
+          "baseUrl": { "type": "string" },
+          "username": { "type": "string" },
+          "password": { "type": "string", "description": "敏感值：只写系统凭据库；空字符串清除" },
+          "defaultNamespace": { "type": "string" },
+          "defaultGroup": { "type": "string" },
+          "defaultIgnorePresetId": { "type": "string" },
+          "serviceBaseUrl": { "type": "string" },
+          "sshProfileId": { "type": "string", "description": "可选 SSH 档案 ID；空字符串清除引用" },
+          "readonly": { "type": "boolean" },
+          "accessKeyId": { "type": "string", "description": "敏感值：只写系统凭据库；空字符串清除" },
+          "accessKeySecret": { "type": "string", "description": "敏感值：只写系统凭据库；空字符串清除" },
+          "securityToken": { "type": "string", "description": "敏感值：只写系统凭据库；空字符串清除" },
+          "apolloToken": { "type": "string", "description": "敏感值：只写系统凭据库；空字符串清除" },
+          "consulToken": { "type": "string", "description": "敏感值：只写系统凭据库；空字符串清除" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required": ["id", "patch"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "list_ssh_profiles",
+  "title": "列出 SSH 档案",
+  "description": "只读列出 SSH 隧道档案摘要（id、名称、主机、端口、用户名、认证方式、是否已配置密码/私钥/口令）。可按 name/host 包含匹配过滤；绝不返回密码、私钥、口令明文或凭据指针。",
+  "permission": "readonly",
+  "category": "ssh",
+  "handler": "ssh_profiles.list",
+  "requiresConfirmation": false,
+  "auditKind": "ai_tool_list_ssh_profiles",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": { "type": "string", "description": "可选：按档案名称包含过滤（不区分大小写）" },
+      "host": { "type": "string", "description": "可选：按主机包含过滤（不区分大小写）" }
+    },
+    "additionalProperties": false
+  }
+}

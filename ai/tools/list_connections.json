@@ -1,0 +1,19 @@
+{
+  "name": "list_connections",
+  "title": "列出连接",
+  "description": "只读列出 ConfScope 已配置的连接摘要（项目、环境、来源、provider、Base URL 脱敏值、当前忽略预设、只读标识）。不返回密码、AccessKey、Token、私钥或凭据指针明文。",
+  "permission": "readonly",
+  "category": "connections",
+  "handler": "connections.list",
+  "requiresConfirmation": false,
+  "auditKind": "ai_tool_list_connections",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "project": { "type": "string", "description": "可选：按项目名过滤" },
+      "environment": { "type": "string", "description": "可选：按环境名过滤" },
+      "provider": { "type": "string", "enum": ["nacos", "apollo", "consul", "local-snapshot"], "description": "可选：按来源类型过滤" }
+    },
+    "additionalProperties": false
+  }
+}

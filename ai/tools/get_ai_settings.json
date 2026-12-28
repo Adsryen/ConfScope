@@ -1,0 +1,15 @@
+{
+  "name": "get_ai_settings",
+  "title": "查看 AI 设置摘要",
+  "description": "只读查看 AI 助手设置摘要：当前服务名、协议、Base URL（脱敏）、模型列表及输入类型/推理档位、当前选中的服务/模型/推理档位、全局参数与权限模式。不返回 API Key 或凭据指针明文。",
+  "permission": "readonly",
+  "category": "settings",
+  "handler": "ai_settings.get",
+  "requiresConfirmation": false,
+  "auditKind": "ai_tool_get_ai_settings",
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "name": "update_app_settings",
+  "title": "更新应用设置（白名单）",
+  "description": "更新应用设置白名单字段：compare.sortConnections/sortNamespaces、ignoreKeyRules.defaultPresetId/activePresetId、duplicateCheck.keyDupEnabled/exactBodyEnabled/ignoredKeyPatterns。其它字段一律拒绝；写入前必须展示字段级预览并取得用户确认，不开放任意 localStorage 或系统设置。",
+  "permission": "full",
+  "category": "settings",
+  "handler": "app_settings.update",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_update_app_settings",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "patch": {
+        "type": "object",
+        "properties": {
+          "compare": {
+            "type": "object",
+            "properties": {
+              "sortConnections": { "type": "boolean" },
+              "sortNamespaces": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          },
+          "ignoreKeyRules": {
+            "type": "object",
+            "properties": {
+              "defaultPresetId": { "type": "string", "description": "必须指向已存在的忽略预设" },
+              "activePresetId": { "type": "string", "description": "空字符串表示跟随连接默认；非空必须指向已存在预设" }
+            },
+            "additionalProperties": false
+          },
+          "duplicateCheck": {
+            "type": "object",
+            "properties": {
+              "keyDupEnabled": { "type": "boolean" },
+              "exactBodyEnabled": { "type": "boolean" },
+              "ignoredKeyPatterns": { "type": "array", "items": { "type": "string" } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required": ["patch"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "delete_connection",
+  "title": "删除连接",
+  "description": "删除一条连接及其系统凭据。属于危险操作：必须先展示目标连接、引用/影响说明，并取得用户明确确认；不得自动执行。",
+  "permission": "full",
+  "category": "connections",
+  "handler": "connections.delete",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_delete_connection",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string", "description": "要删除的连接 ID" },
+      "confirmName": { "type": "string", "description": "用户确认的目标连接名称，必须与当前名称一致" }
+    },
+    "required": ["id", "confirmName"],
+    "additionalProperties": false
+  }
+}

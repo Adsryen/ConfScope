@@ -1,0 +1,19 @@
+{
+  "name": "bind_ssh_profile_to_connection",
+  "title": "将 SSH 档案绑定到连接",
+  "description": "为连接设置或清除 sshProfileId 引用。sshProfileId 为空字符串表示解绑；非空时必须指向存在的 SSH 档案。执行前展示连接与档案名称并取得用户确认。",
+  "permission": "full",
+  "category": "ssh",
+  "handler": "ssh_profiles.bind_to_connection",
+  "requiresConfirmation": true,
+  "auditKind": "ai_tool_bind_ssh_profile_to_connection",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "connectionId": { "type": "string", "description": "目标连接 ID" },
+      "sshProfileId": { "type": "string", "description": "SSH 档案 ID；空字符串表示解绑/清除引用" }
+    },
+    "required": ["connectionId", "sshProfileId"],
+    "additionalProperties": false
+  }
+}
